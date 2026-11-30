@@ -1,2 +1,7 @@
-/app
+/unlocked-platform-provider
 .env
+*.env
+!.env.example
+*.key
+*.pem
+*.crt

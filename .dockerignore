@@ -1,3 +1,6 @@
 .git
-.github
-*.md
+.env
+*.env
+*.key
+*.pem
+*.crt
