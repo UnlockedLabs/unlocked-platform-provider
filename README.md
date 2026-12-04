@@ -14,9 +14,9 @@ It gives a product:
   core's. Point the Deployment's readiness probe at it.
 - **Routing under a path prefix:** every route lives under `PATH_PREFIX`, the
   path ingress sends this product's requests to.
-- **CI:** tests and golangci-lint on every push, govulncheck and
-  conventional-commit checks on every PR, and an image pushed to ECR from
-  `main` and from each release.
+- **CI:** tests and golangci-lint on every push, govulncheck on every PR,
+  every push to `main` and every Monday, conventional-commit checks on every
+  PR, and an image pushed to ECR from `main` and from each release.
 - **release-please:** versions and the changelog come from the commit messages.
 
 There's no Kubernetes chart here. Every product's templates live in the
@@ -94,12 +94,12 @@ In `unlocked-platform`:
 
 ## Vulnerability alerts in Slack
 
-`govulncheck` checks the code, its dependencies and the Go version against the
-Go vulnerability database on every PR, as unlocked-core's scan does. It's a
-required check, so vulnerabilities block the PR.
+`govulncheck` runs on every PR, on every push to `main`, every Monday, and on
+demand, against the Go version in `go.mod`. It's a required check, so
+vulnerabilities block the PR.
 
 When it finds vulnerabilities, it posts to #unlockedv2-alerts with the same
-message core sends: the repo, PR, author, branch, the govulncheck output and
+message core sends: the repo, the PR or branch, the govulncheck output and
 what to do. A scan that couldn't finish (such as a module download error)
 fails the check but doesn't post. It posts only if the repo can see a secret
 named `SLACK_WEBHOOK_URL`. It's a secret, not a variable, because anyone with
