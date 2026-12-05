@@ -40,7 +40,7 @@ registered until it has been tested against a Learn site.
    overrides only operations verified against the vendor's real API.
 3. Report only implemented methods from `SupportedOperations()`. Interface
    conformance alone is not capability proof.
-4. Register it in `internal/httpapi/registry.go` with a `Descriptor` whose
+4. Register it in `internal/providers/registry/registry.go` with a `Descriptor` whose
    `Operations` match what is implemented. A registration without a factory
    stays discoverable but cannot be invoked.
 5. Add the provider's exact API base URL to the allowed-origins setting.
@@ -64,7 +64,7 @@ registered until it has been tested against a Learn site.
 
 ## What the LMS workflow relies on
 
-The `/api/platform-provider` workflow (`internal/platpro`) calls connectors this way, so
+The `/api/platform-provider` workflow (`internal/handlers`) calls connectors this way, so
 an adapter used there must behave accordingly:
 
 - **Enrollment states.** `Enrollment.State` is `active`, `invited` or

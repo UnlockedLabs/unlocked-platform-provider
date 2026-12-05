@@ -10,7 +10,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,9 +21,12 @@ import (
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/httpapi"
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/platpro"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/handlers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/handlers/signed"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/registry"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/server"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/tasks"
 )
 
 const usage = "usage: app serve | app worker | app migrate | app migrate-reset"
@@ -102,53 +104,36 @@ func migrateReset(ctx context.Context) error {
 // are. Like UnlockEd's other services, /api/platform-provider is plain HTTP on
 // the private network and accepts only core's service token.
 func serve(ctx context.Context) error {
-	registry := httpapi.DefaultRegistry()
+	reg := registry.Default()
 	origins := allowedOrigins()
-	errs := make(chan error, 2)
-	var servers []*http.Server
+	var listeners []server.Listener
 	token, dsn := os.Getenv("PLATFORM_PROVIDER_TOKEN"), os.Getenv("PLATFORM_PROVIDER_DSN")
 	if token != "" || dsn != "" {
 		if token == "" || dsn == "" {
 			return errors.New("PLATFORM_PROVIDER_TOKEN and PLATFORM_PROVIDER_DSN must be set together")
 		}
-		cfg, closeDB, err := platformConfig(ctx, token, dsn, origins, registry)
+		cfg, closeDB, err := platformConfig(ctx, token, dsn, origins, reg)
 		if err != nil {
 			return err
 		}
 		defer closeDB()
-		go platpro.ReconcileSignOn(ctx, cfg)
+		go handlers.ReconcileSignOn(ctx, cfg)
 		s := &http.Server{Addr: envOr("PLATFORM_PROVIDER_LISTEN", ":8080"), Handler: apiMux(cfg), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024}
-		servers = append(servers, s)
-		go func() {
-			slog.Info("/api/platform-provider listening", "addr", s.Addr)
-			errs <- s.ListenAndServe()
-		}()
+		listeners = append(listeners, server.Listener{Name: "/api/platform-provider", Server: s})
 	} else {
 		slog.Info("PLATFORM_PROVIDER_TOKEN and PLATFORM_PROVIDER_DSN not set; /api/platform-provider is disabled")
 	}
-	signed, err := signedAPI(registry, origins, errs)
+	signedAPI, err := signedListener(reg, origins)
 	if err != nil {
 		return err
 	}
-	if signed != nil {
-		servers = append(servers, signed)
+	if signedAPI != nil {
+		listeners = append(listeners, *signedAPI)
 	}
-	if len(servers) == 0 {
+	if len(listeners) == 0 {
 		return errors.New("nothing to serve: set PLATFORM_PROVIDER_TOKEN and PLATFORM_PROVIDER_DSN for /api/platform-provider, or UNLOCKED_PLATFORM_PROVIDER_ISSUER and UNLOCKED_PLATFORM_PROVIDER_PUBLIC_KEY for the signed /v1 API")
 	}
-	select {
-	case <-ctx.Done():
-	case err := <-errs:
-		if !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	for _, s := range servers {
-		_ = s.Shutdown(shutdown)
-	}
-	return nil
+	return server.Serve(ctx, listeners...)
 }
 
 // work runs the worker: queued suspensions and resumes, the sweeps and
@@ -158,36 +143,36 @@ func work(ctx context.Context) error {
 	if dsn == "" {
 		return errors.New("PLATFORM_PROVIDER_DSN must be set")
 	}
-	cfg, closeDB, err := platformConfig(ctx, "", dsn, allowedOrigins(), httpapi.DefaultRegistry())
+	cfg, closeDB, err := platformConfig(ctx, "", dsn, allowedOrigins(), registry.Default())
 	if err != nil {
 		return err
 	}
 	defer closeDB()
 	slog.Info("worker started")
-	platpro.NewWorker(cfg).Run(ctx)
+	tasks.Work(ctx, handlers.NewWorker(cfg))
 	return nil
 }
 
 // platformConfig waits for the migrations and opens the database. APP_KEY is
 // required; APP_URL, HYDRA_ADMIN_URL, HYDRA_PUBLIC_URL and ORY_TOKEN enable
 // Canvas sign-on registration.
-func platformConfig(ctx context.Context, token, dsn string, origins []string, registry *providers.Registry) (platpro.Config, func(), error) {
+func platformConfig(ctx context.Context, token, dsn string, origins []string, reg *providers.Registry) (handlers.Config, func(), error) {
 	appKey := os.Getenv("APP_KEY")
 	if appKey == "" {
-		return platpro.Config{}, nil, errors.New("APP_KEY is required with PLATFORM_PROVIDER_DSN")
+		return handlers.Config{}, nil, errors.New("APP_KEY is required with PLATFORM_PROVIDER_DSN")
 	}
 	db, err := database.Open(ctx, dsn)
 	if err != nil {
-		return platpro.Config{}, nil, err
+		return handlers.Config{}, nil, err
 	}
 	if err := database.WaitForMigrations(ctx, db); err != nil {
 		_ = db.Close()
-		return platpro.Config{}, nil, err
+		return handlers.Config{}, nil, err
 	}
 	gdb, err := database.OpenAs(ctx, dsn, database.Role)
 	if err != nil {
 		_ = db.Close()
-		return platpro.Config{}, nil, err
+		return handlers.Config{}, nil, err
 	}
 	closeDB := func() {
 		_ = db.Close()
@@ -200,21 +185,21 @@ func platformConfig(ctx context.Context, token, dsn string, origins []string, re
 	if os.Getenv("SAML_IDP_KEY_FILE") != "" || os.Getenv("SAML_IDP_CERT_FILE") != "" {
 		slog.Warn("SAML_IDP_KEY_FILE and SAML_IDP_CERT_FILE are ignored; the SAML signing key is generated and stored in the database")
 	}
-	samlKeys, err := platpro.LoadOrCreateSAMLKey(ctx, gdb, appKey)
+	samlKeys, err := handlers.LoadOrCreateSAMLKey(ctx, gdb, appKey)
 	if err != nil {
 		slog.Warn("SAML sign-in is disabled", "error", err)
 	}
 	// SAML_IDP_ENTITY_ID gives the identity provider a permanent name when
 	// APP_URL isn't one, such as a local test setup.
 	if raw := os.Getenv("SAML_IDP_ENTITY_ID"); raw != "" {
-		if samlKeys.EntityID, err = platpro.ParseSAMLEntityID(raw); err != nil {
+		if samlKeys.EntityID, err = handlers.ParseSAMLEntityID(raw); err != nil {
 			closeDB()
-			return platpro.Config{}, nil, fmt.Errorf("SAML_IDP_ENTITY_ID: %w", err)
+			return handlers.Config{}, nil, fmt.Errorf("SAML_IDP_ENTITY_ID: %w", err)
 		}
 	}
-	return platpro.Config{
-		Token: token, Store: database.Store{DB: db}, Registry: registry, DB: gdb, AppKey: appKey,
-		OIDC: platpro.OIDCConfig{
+	return handlers.Config{
+		Token: token, Store: database.Store{DB: db}, Registry: reg, DB: gdb, AppKey: appKey,
+		OIDC: handlers.OIDCConfig{
 			AppURL: os.Getenv("APP_URL"), HydraAdminURL: os.Getenv("HYDRA_ADMIN_URL"),
 			HydraPublicURL: os.Getenv("HYDRA_PUBLIC_URL"), OryToken: os.Getenv("ORY_TOKEN"),
 			CanvasDevURL: os.Getenv("CANVAS_DEV_URL"),
@@ -224,30 +209,19 @@ func platformConfig(ctx context.Context, token, dsn string, origins []string, re
 	}, closeDB, nil
 }
 
-// apiMux serves /api/platform-provider with the template's health and
-// version routes.
-func apiMux(cfg platpro.Config) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	})
-	mux.HandleFunc("GET /api/healthcheck", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("OK"))
-	})
-	version := map[string]string{"version": envOr("APP_VERSION", "unknown"), "commit": envOr("GIT_COMMIT", "unknown"), "branch": envOr("GIT_BRANCH", "unknown")}
-	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(version)
-	})
-	mux.Handle("/api/platform-provider/", platpro.Handler(cfg))
-	return mux
+// apiMux serves /api/platform-provider with the health checks and the
+// version.
+func apiMux(cfg handlers.Config) http.Handler {
+	app := http.NewServeMux()
+	app.Handle("/api/platform-provider/", handlers.Handler(cfg))
+	return server.NewHandler(server.VersionFromEnv(), app)
 }
 
-// signedAPI starts the signed /v1 connector API when
+// signedListener is the signed /v1 connector API when
 // UNLOCKED_PLATFORM_PROVIDER_ISSUER and UNLOCKED_PLATFORM_PROVIDER_PUBLIC_KEY
-// are set. Core doesn't use it; it calls /api/platform-provider.
-func signedAPI(registry *providers.Registry, origins []string, errs chan<- error) (*http.Server, error) {
+// are set, and nil when neither is. Core doesn't use it; it calls
+// /api/platform-provider.
+func signedListener(reg *providers.Registry, origins []string) (*server.Listener, error) {
 	rawKey, issuer := os.Getenv("UNLOCKED_PLATFORM_PROVIDER_PUBLIC_KEY"), os.Getenv("UNLOCKED_PLATFORM_PROVIDER_ISSUER")
 	if rawKey == "" && issuer == "" {
 		slog.Info("UNLOCKED_PLATFORM_PROVIDER_ISSUER and UNLOCKED_PLATFORM_PROVIDER_PUBLIC_KEY not set; the signed /v1 API is disabled")
@@ -261,16 +235,11 @@ func signedAPI(registry *providers.Registry, origins []string, errs chan<- error
 	if (cert == "") != (keyFile == "") {
 		return nil, errors.New("both TLS certificate and key are required")
 	}
-	s := &http.Server{Addr: envOr("UNLOCKED_PLATFORM_PROVIDER_LISTEN", "127.0.0.1:4320"), Handler: httpapi.NewWithOptions(ed25519.PublicKey(key), issuer, httpapi.Options{AllowedOrigins: origins, Registry: registry}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
-	go func() {
-		slog.Info("signed /v1 API listening; credential requests require the TLS certificate and key", "addr", s.Addr)
-		if cert != "" {
-			errs <- s.ListenAndServeTLS(cert, keyFile)
-			return
-		}
-		errs <- s.ListenAndServe()
-	}()
-	return s, nil
+	if cert != "" {
+		slog.Info("signed /v1 API serves TLS; credential requests require it")
+	}
+	s := &http.Server{Addr: envOr("UNLOCKED_PLATFORM_PROVIDER_LISTEN", "127.0.0.1:4320"), Handler: signed.NewWithOptions(ed25519.PublicKey(key), issuer, signed.Options{AllowedOrigins: origins, Registry: reg}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
+	return &server.Listener{Name: "signed /v1 API", Server: s, CertFile: cert, KeyFile: keyFile}, nil
 }
 
 func allowedOrigins() []string {

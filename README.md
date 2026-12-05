@@ -25,20 +25,27 @@ One binary, one image:
 
 ## Code
 
+Laid out like Programs and Open Content:
+
 | Package | What it holds |
 |---|---|
 | `cmd/app` | The commands above. |
-| `internal/platpro` | The `/api/platform-provider` routes and their access checks, the agreement, seat, enrollment and launch workflow, resident sign-in (SAML identity provider, Kolibri one-time passwords, Canvas sign-on registration) and the worker. |
-| `internal/providers` | The connector contract every platform implements (`connector.go`, see `CONNECTORS.md`), its typed models and the registry. |
+| `internal/models` | The tables as Go types: the service's own `lms_*` tables, Provider Platforms' tables and the rows of core's `users` and `facilities` it reads. |
+| `internal/database` | The connection, which runs as the `provider` role, and the migrations. |
+| `internal/handlers` | The `/api/platform-provider` routes and their access checks, the agreement, seat, enrollment and launch workflow, resident sign-in (SAML identity provider, Kolibri one-time passwords, Canvas sign-on registration) and the worker's jobs. |
+| `internal/handlers/signed` | The optional signed `/v1` connector API. |
+| `internal/tasks` | The worker: runs the jobs on their schedule. |
+| `internal/server` | The HTTP servers: health checks, version, graceful stop. |
+| `internal/providers` | The connector contract every platform implements (`connector.go`, see `CONNECTORS.md`) and its typed models. |
+| `internal/providers/registry` | Where connectors are registered. |
 | `internal/providers/canvas`, `essentialed`, `kolibri` | One connector per platform: its API calls, data mapping and quirks. |
 | `internal/providers/blackboard` | Blackboard Learn, written but not registered until it's tested against a Learn site. |
-| `internal/httpapi` | The optional signed `/v1` API, and `registry.go`, where connectors are registered. |
-| `internal/database` | The connection, which runs as the `provider` role, and the migrations. |
 
 To add a platform, implement `providers.Connector` (embed
 `providers.Unimplemented` and add the optional interfaces it supports),
-register it in `internal/httpapi/registry.go` and give it a profile in core's
-`frontend/src/lms/providers`. `CONNECTORS.md` lists the interfaces.
+register it in `internal/providers/registry/registry.go` and give it a
+profile in core's `frontend/src/lms/providers`. `CONNECTORS.md` lists the
+interfaces.
 
 ## Run it locally
 
@@ -142,7 +149,7 @@ Postgres refuses anything else.
 
 ## Tests
 
-- The workflow tests in `internal/platpro` run the routes, the worker and
+- The workflow tests in `internal/handlers` run the routes, the worker and
   sign-in against a real Postgres through a fake platform. They need a
   server where they may create and drop databases, named by
   `PLATFORM_PROVIDER_TEST_DSN`; without it they're skipped. CI runs them
