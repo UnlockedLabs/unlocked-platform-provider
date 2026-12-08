@@ -48,19 +48,28 @@ func sameTime(a, b *time.Time) bool {
 	return a == nil && b == nil || a != nil && b != nil && a.Equal(*b)
 }
 
-func validateSubscription(s *subscription) error {
+// normalizeSubscription trims an agreement's text and defaults its policy
+// to "unverified", as save stores it. Save and Test setup both check the
+// normalized form, so they agree.
+func normalizeSubscription(s *subscription) {
 	for _, v := range []*string{&s.CustomerReference, &s.ContractReference, &s.Product, &s.RenewalNotes, &s.CountingRules, &s.ReassignmentRules, &s.EvidenceReference} {
 		*v = strings.TrimSpace(*v)
-		if len(*v) > 4000 {
+	}
+	if s.Policy == "" {
+		s.Policy = "unverified"
+	}
+}
+
+func validateSubscription(s *subscription) error {
+	normalizeSubscription(s)
+	for _, v := range []string{s.CustomerReference, s.ContractReference, s.Product, s.RenewalNotes, s.CountingRules, s.ReassignmentRules, s.EvidenceReference} {
+		if len(v) > 4000 {
 			return fail("Agreement text fields must be 4000 characters or fewer")
 		}
 	}
 	// Product is the agreement's name as the contract gives it, and optional.
 	if s.ProviderID == 0 || s.Quantity < 0 {
 		return fail("Choose a platform and a nonnegative quantity")
-	}
-	if s.Policy == "" {
-		s.Policy = "unverified"
 	}
 	if s.Policy != "unverified" && s.Policy != "non_reusable" && s.Policy != "term_reusable" {
 		return fail("Choose a valid license policy")
@@ -475,6 +484,7 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 	if !decode(w, r, 32768, &in) {
 		return fail("The agreement form could not be read. Check its field values.")
 	}
+	normalizeSubscription(&in)
 	ctx := r.Context()
 	db := s.DB.WithContext(ctx)
 	fields := subscriptionInputErrors(in)

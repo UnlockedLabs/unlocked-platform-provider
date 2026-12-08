@@ -728,3 +728,18 @@ func TestVerifiedAgreementNeedsItsDetails(t *testing.T) {
 	// Seat reuse not confirmed needs none of them.
 	f.ok(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 1, "product": "Courses", "quantity": 3, "policy": "unverified"})
 }
+
+// TestSetupCheckReadsTheFormAsSaveDoes checks Test setup treats an empty
+// policy and padded text as save does, so it doesn't flag a form save takes.
+func TestSetupCheckReadsTheFormAsSaveDoes(t *testing.T) {
+	f := newFixture(t)
+	form := map[string]any{"provider_id": 1, "product": strings.Repeat(" ", 10) + "Courses", "quantity": 1, "renewal_notes": strings.Repeat("x", 4000) + "  "}
+	var out struct {
+		FieldErrors map[string]string `json:"field_errors"`
+	}
+	_ = json.Unmarshal(f.ok(central, "POST", "/api/platform-provider/subscriptions/test", form), &out)
+	if len(out.FieldErrors) != 0 {
+		t.Fatal(out.FieldErrors)
+	}
+	f.ok(central, "PUT", "/api/platform-provider/subscriptions", form)
+}
