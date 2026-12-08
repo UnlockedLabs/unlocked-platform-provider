@@ -113,45 +113,60 @@ func rekeyAwaiting(tx *gorm.DB, provider uint, sp providers.SignInProvisioning, 
 	return nil
 }
 
+// confirmSignIns links the facility's residents awaiting a first sign-in who
+// have since signed in, and records the courses the platform gave them. One
+// resident's failure, such as two account links or a platform timeout, is
+// logged and retried later, without holding up the others or the caller.
 func (s *server) confirmSignIns(ctx context.Context, p platform, c providers.Connector, f uint) error {
 	sp, ok := signInProvisioning(c)
 	if !ok {
 		return nil
 	}
-	db := s.DB.WithContext(ctx)
 	var waiting []uint
-	if e := db.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND observed=?", p.ID, f, observedAwaitingSignIn).Distinct().Pluck("user_id", &waiting).Error; e != nil {
+	if e := s.DB.WithContext(ctx).Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND observed=?", p.ID, f, observedAwaitingSignIn).Distinct().Pluck("user_id", &waiting).Error; e != nil {
 		return e
 	}
 	for _, user := range waiting {
-		m, found, e := s.linkSignedIn(ctx, p, sp, f, user)
-		if e != nil {
-			return e
+		if e := s.confirmSignIn(ctx, p, sp, f, user); e != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			slog.Warn("sign-in confirmation failed; will retry", "provider_id", p.ID, "facility_id", f, "user_id", user, "error", e)
 		}
-		if !found {
+	}
+	return nil
+}
+
+// confirmSignIn does confirmSignIns' work for one resident.
+func (s *server) confirmSignIn(ctx context.Context, p platform, sp providers.SignInProvisioning, f, user uint) error {
+	db := s.DB.WithContext(ctx)
+	m, found, e := s.linkSignedIn(ctx, p, sp, f, user)
+	if e != nil {
+		return e
+	}
+	if !found {
+		return nil
+	}
+	list, e := sp.StudentEnrollments(ctx, m.ExternalUserID)
+	if e != nil {
+		return providerFailed(providers.OpListEnrollments, e, "The resident's platform courses could not be read")
+	}
+	for _, enrollment := range list {
+		if enrollment.State != "active" {
 			continue
 		}
-		list, e := sp.StudentEnrollments(ctx, m.ExternalUserID)
-		if e != nil {
-			return providerFailed(providers.OpListEnrollments, e, "The resident's platform courses could not be read")
-		}
-		for _, enrollment := range list {
-			if enrollment.State != "active" {
-				continue
-			}
-			e := db.Transaction(func(tx *gorm.DB) error {
-				if e := lockScope(tx, p.ID, f); e != nil {
-					return e
-				}
-				r := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND enrollment_id=? AND observed=?", p.ID, f, user, enrollment.ID, observedAwaitingSignIn).Updates(map[string]any{"observed": enrollment.State, "updated_at": time.Now()})
-				if r.Error != nil || r.RowsAffected == 0 {
-					return r.Error
-				}
-				return tx.Create(&courseEvent{ProviderID: p.ID, FacilityID: f, CourseID: enrollment.CourseID, UserID: user, ActorID: user, Action: "sign_in_verified"}).Error
-			})
-			if e != nil {
+		e := db.Transaction(func(tx *gorm.DB) error {
+			if e := lockScope(tx, p.ID, f); e != nil {
 				return e
 			}
+			r := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND enrollment_id=? AND observed=?", p.ID, f, user, enrollment.ID, observedAwaitingSignIn).Updates(map[string]any{"observed": enrollment.State, "updated_at": time.Now()})
+			if r.Error != nil || r.RowsAffected == 0 {
+				return r.Error
+			}
+			return tx.Create(&courseEvent{ProviderID: p.ID, FacilityID: f, CourseID: enrollment.CourseID, UserID: user, ActorID: user, Action: "sign_in_verified"}).Error
+		})
+		if e != nil {
+			return e
 		}
 	}
 	return nil

@@ -381,3 +381,28 @@ func TestCourseOnlyASignInCanAdd(t *testing.T) {
 	}
 	f.refused(residentOne, "GET", launchGED, nil, "This course has not been approved and assigned to you")
 }
+
+// TestOneResidentsSignInFailureHoldsUpNoOneElse checks a resident whose
+// sign-in can't be confirmed, here because they have two account links,
+// doesn't stop the sweep confirming others or a withdrawal of the course.
+func TestOneResidentsSignInFailureHoldsUpNoOneElse(t *testing.T) {
+	f, lms := signInFixture(t)
+	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
+	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 102, "course_id": "GED_ACADEMY"})
+	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
+	for _, id := range []string{"x1", "x2"} {
+		coreExec(t, f.owner, `INSERT INTO provider.provider_user_mappings(user_id,provider_platform_id,external_user_id,external_username) VALUES (102,2,$1,$1)`, id)
+	}
+	account := lms.signIn("k-101", "GED_ACADEMY")
+	f.worker().Sweep(context.Background())
+	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "active" || a.EnrollmentID != "GED_ACADEMY:"+account {
+		t.Fatal("another resident's failure stopped this sign-in being confirmed", a)
+	}
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "withdrawn"})
+	f.worker().ProcessOne(context.Background())
+	var op courseOperation
+	f.db.Where("action='suspend' AND provider_id=2").Take(&op)
+	if op.Status != "confirmed" {
+		t.Fatalf("withdrawal failed on another resident's sign-in: %+v", op)
+	}
+}
