@@ -832,3 +832,34 @@ func TestResumeWaitsForRestrictions(t *testing.T) {
 	want := "Apply resident restrictions for this facility on Platform Setup before enrolling residents or opening courses"
 	f.refused(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil, want)
 }
+
+// TestInstitutionSaysWhyEnrollingIsBlocked checks Resident Enrollment is
+// told when no resident can be enrolled on a platform, such as when its
+// agreement has ended, even a resident who still holds a seat.
+func TestInstitutionSaysWhyEnrollingIsBlocked(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	type view struct {
+		Platforms []struct {
+			ProviderID        uint   `json:"provider_id"`
+			Available         int    `json:"available"`
+			EnrollmentBlocked string `json:"enrollment_blocked"`
+		} `json:"platforms"`
+	}
+	read := func() view {
+		var v view
+		_ = json.Unmarshal(f.ok(warden, "GET", "/api/platform-provider/institution", nil), &v)
+		if len(v.Platforms) != 1 {
+			t.Fatal(v)
+		}
+		return v
+	}
+	if v := read(); v.Platforms[0].EnrollmentBlocked != "" || v.Platforms[0].Available == 0 {
+		t.Fatal(v)
+	}
+	f.db.Exec("UPDATE lms_subscriptions SET starts_at=now()-interval '400 days', ends_at=now()-interval '1 day', verified_on=now()-interval '400 days'")
+	v := read()
+	if v.Platforms[0].Available != 0 || v.Platforms[0].EnrollmentBlocked != "The configured agreement term is not active. Residents can't be enrolled until a system administrator updates it in Platform Setup." {
+		t.Fatal(v)
+	}
+}

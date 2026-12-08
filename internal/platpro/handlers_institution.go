@@ -30,6 +30,7 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 	if e != nil {
 		return e
 	}
+	const fixInSetup = "Residents can't be enrolled until a system administrator updates it in Platform Setup."
 	// gorm fills an embedded struct only when its type name is exported.
 	type AllocationFields allocation
 	type platformRow struct {
@@ -39,6 +40,10 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 		Used             int    `json:"used"`
 		Available        int    `json:"available" gorm:"-"`
 		EnrollmentPaused bool   `json:"enrollment_paused" gorm:"-"`
+		// EnrollmentBlocked is why no resident can be enrolled on the
+		// allocation, such as an agreement outside its term; empty when
+		// they can.
+		EnrollmentBlocked string `json:"enrollment_blocked,omitempty" gorm:"-"`
 	}
 	all := []platformRow{}
 	e = db.Table("lms_allocations a").Select("a.*,(SELECT count(*) FROM lms_seat_assignments s WHERE s.allocation_id=a.id AND s.status <> 'released') AS used").Where("a.facility_id=? AND a.enabled", f).Scan(&all).Error
@@ -58,9 +63,11 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 		}
 		if e := checkSubscription(db, allocation(row.AllocationFields)); e != nil {
 			row.Available = 0
+			row.EnrollmentBlocked = operationMessage(e) + ". " + fixInSetup
 		}
 		if row.StartsAt != nil && (time.Now().Before(*row.StartsAt) || !time.Now().Before(*row.EndsAt)) {
 			row.Available = 0
+			row.EnrollmentBlocked = "The license term is not active. " + fixInSetup
 		}
 		rows = append(rows, row)
 	}
