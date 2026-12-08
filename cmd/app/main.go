@@ -1,7 +1,8 @@
 // Command app is the platform provider's one binary: "app serve" runs the
 // /api/platform-provider API core forwards to (and the optional signed /v1
 // API), "app worker" applies queued platform changes and runs the sweeps, and
-// "app migrate" migrates the database. serve and worker wait for the
+// "app migrate" migrates the database ("app migrate-reset" rolls it back, for
+// development resets). serve and worker wait for the
 // migrations and stop cleanly on SIGINT or SIGTERM.
 package main
 
@@ -26,7 +27,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-const usage = "usage: app serve | app worker | app migrate"
+const usage = "usage: app serve | app worker | app migrate | app migrate-reset"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -54,6 +55,8 @@ func run(ctx context.Context, args []string) error {
 		return work(ctx)
 	case "migrate":
 		return migrate(ctx)
+	case "migrate-reset":
+		return migrateReset(ctx)
 	default:
 		return fmt.Errorf("unknown command %q: %s", args[0], usage)
 	}
@@ -71,6 +74,25 @@ func migrate(ctx context.Context) error {
 		return err
 	}
 	slog.Info("migrations completed")
+	return nil
+}
+
+// migrateReset rolls back every migration, for core's `make migrate-fresh`.
+// It drops every agreement, seat and enrollment record, so it runs only with
+// APP_ENV=dev, as Provider Platforms' does.
+func migrateReset(ctx context.Context) error {
+	if os.Getenv("APP_ENV") != "dev" {
+		return errors.New("migrate-reset drops the Learning Platforms tables, so it runs only with APP_ENV=dev")
+	}
+	db, err := database.Open(ctx, os.Getenv("PLATFORM_PROVIDER_DSN"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	if err := database.Reset(ctx, db); err != nil {
+		return err
+	}
+	slog.Info("migrations rolled back")
 	return nil
 }
 

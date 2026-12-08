@@ -58,6 +58,33 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// Reset rolls back every migration, newest first, dropping the workflow's
+// tables and returning the tables 00001 moved to public. It's for a
+// development database only: Provider Platforms shares the ledger and knows
+// only its own migrations, so core's `make migrate-fresh` runs this before
+// Provider Platforms' reset. It sets platform_provider.drop_workflow, which
+// 00003's rollback otherwise refuses, on db's one connection.
+func Reset(ctx context.Context, db *sql.DB) error {
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, "SET platform_provider.drop_workflow = 'on'"); err != nil {
+		return fmt.Errorf("reset %s: %w", Schema, err)
+	}
+	defer func() { _, _ = db.ExecContext(context.WithoutCancel(ctx), "RESET platform_provider.drop_workflow") }()
+	return RollbackTo(ctx, db, 0)
+}
+
+// RollbackTo rolls back the migrations newer than version, newest first.
+func RollbackTo(ctx context.Context, db *sql.DB, version int64) error {
+	provider, err := migrationProvider(db)
+	if err != nil {
+		return err
+	}
+	if _, err := provider.DownTo(ctx, version); err != nil {
+		return fmt.Errorf("roll back %s: %w", Schema, err)
+	}
+	return nil
+}
+
 // migrationPollInterval is how often WaitForMigrations checks the ledger.
 var migrationPollInterval = 2 * time.Second
 

@@ -126,7 +126,19 @@ CREATE TABLE lms_resident_policy_events (
 -- +goose Down
 -- Deliberately refuse automatic rollback, as the original migrations did:
 -- approvals, seats, subscription evidence, restriction policy and their
--- history must not be silently discarded.
+-- history must not be silently discarded. Only a development reset (app
+-- migrate-reset, which runs only with APP_ENV=dev) sets
+-- platform_provider.drop_workflow and drops them.
 -- +goose StatementBegin
-DO $$ BEGIN RAISE EXCEPTION 'Export and explicitly migrate LMS workflow state before rolling back this migration'; END $$;
+DO $$ BEGIN
+ IF current_setting('platform_provider.drop_workflow', true) IS DISTINCT FROM 'on' THEN
+  RAISE EXCEPTION 'Export and explicitly migrate LMS workflow state before rolling back this migration';
+ END IF;
+END $$;
 -- +goose StatementEnd
+SET LOCAL search_path = provider;
+DROP TABLE lms_resident_policy_events, lms_resident_policies, lms_launch_configs,
+ lms_enrollment_requests, lms_seat_assignments, lms_allocations,
+ lms_subscription_facilities, lms_subscriptions, lms_course_events,
+ lms_course_operations, lms_course_assignments, lms_course_settings,
+ lms_course_policies;
