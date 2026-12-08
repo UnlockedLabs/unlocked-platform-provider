@@ -700,3 +700,31 @@ func TestSignOnClientsCarryOnlyTheDeploymentsAddresses(t *testing.T) {
 		t.Fatalf("development: %v, want %v", got, want)
 	}
 }
+
+// TestVerifiedAgreementNeedsItsDetails checks a confirmed seat policy without
+// the details the table requires is refused with the fields named, by save
+// and by Test setup alike, rather than failing the database's check.
+func TestVerifiedAgreementNeedsItsDetails(t *testing.T) {
+	f := newFixture(t)
+	sub := map[string]any{
+		"provider_id": 1, "product": "Courses", "quantity": 3, "policy": "non_reusable",
+		"vendor_confirmed": true, "starts_at": day(-30), "ends_at": day(300), "covered_facility_ids": []uint{1},
+		"customer_reference": "CUST-1",
+	}
+	f.refused(central, "PUT", "/api/platform-provider/subscriptions", sub,
+		"A confirmed seat policy needs its agreement details. Fill in: Contract or order number, Vendor counting rules, Vendor reassignment rules, Contract evidence, Vendor rules verified on")
+	var out struct {
+		FieldErrors map[string]string `json:"field_errors"`
+	}
+	_ = json.Unmarshal(f.ok(central, "POST", "/api/platform-provider/subscriptions/test", sub), &out)
+	for _, key := range []string{"contract_reference", "counting_rules", "reassignment_rules", "evidence_reference", "verified_on"} {
+		if out.FieldErrors[key] != "Required for a confirmed seat policy." {
+			t.Error(key, out.FieldErrors)
+		}
+	}
+	if _, flagged := out.FieldErrors["customer_reference"]; flagged {
+		t.Error("filled field flagged")
+	}
+	// Seat reuse not confirmed needs none of them.
+	f.ok(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 1, "product": "Courses", "quantity": 3, "policy": "unverified"})
+}

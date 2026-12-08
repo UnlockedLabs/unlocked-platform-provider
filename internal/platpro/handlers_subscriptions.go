@@ -91,6 +91,13 @@ func validateSubscription(s *subscription) error {
 		if !s.VendorConfirmed || s.StartsAt == nil || s.EndsAt == nil || len(ids) == 0 {
 			return fail("Confirm the vendor terms and provide agreement dates and covered facilities before selecting a verified policy")
 		}
+		if missing := missingVerifiedDetails(*s); len(missing) > 0 {
+			labels := make([]string, len(missing))
+			for i, m := range missing {
+				labels[i] = m.label
+			}
+			return fail("A confirmed seat policy needs its agreement details. Fill in: " + strings.Join(labels, ", "))
+		}
 	} else {
 		s.VendorConfirmed = false
 		s.VerifiedBy = nil
@@ -223,6 +230,11 @@ func (s *server) handleSubscriptionSave(w http.ResponseWriter, r *http.Request) 
 		return nil
 	})
 	if e != nil {
+		// The checks above mirror the table's; a gap between them is the
+		// admin's input to fix, not a server error.
+		if strings.Contains(e.Error(), "lms_subscriptions_check") {
+			return fail("The agreement is missing details its seat policy needs. Run Test setup to see which.")
+		}
 		return e
 	}
 	writeData(w, http.StatusOK, in)
@@ -374,6 +386,35 @@ func (s *server) handleAllocationSave(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
+// verifiedDetail is an agreement detail a confirmed (verified) seat policy
+// must record, as the lms_subscriptions check requires; label is the field's
+// name on the agreement form.
+type verifiedDetail struct{ key, label string }
+
+// missingVerifiedDetails lists the details s, with a confirmed seat policy,
+// hasn't filled in.
+func missingVerifiedDetails(s subscription) []verifiedDetail {
+	var out []verifiedDetail
+	for _, d := range []struct {
+		verifiedDetail
+		value string
+	}{
+		{verifiedDetail{"customer_reference", "Vendor customer / account reference"}, s.CustomerReference},
+		{verifiedDetail{"contract_reference", "Contract or order number"}, s.ContractReference},
+		{verifiedDetail{"counting_rules", "Vendor counting rules"}, s.CountingRules},
+		{verifiedDetail{"reassignment_rules", "Vendor reassignment rules"}, s.ReassignmentRules},
+		{verifiedDetail{"evidence_reference", "Contract evidence"}, s.EvidenceReference},
+	} {
+		if strings.TrimSpace(d.value) == "" {
+			out = append(out, d.verifiedDetail)
+		}
+	}
+	if s.VerifiedOn == nil {
+		out = append(out, verifiedDetail{"verified_on", "Vendor rules verified on"})
+	}
+	return out
+}
+
 func subscriptionInputErrors(s subscription) map[string]string {
 	out := map[string]string{}
 	if s.ProviderID == 0 {
@@ -409,6 +450,11 @@ func subscriptionInputErrors(s subscription) map[string]string {
 		}
 		if !s.VendorConfirmed {
 			out["vendor_confirmed"] = "Confirm that the rules were checked against vendor evidence."
+		}
+		for _, d := range missingVerifiedDetails(s) {
+			if _, set := out[d.key]; !set {
+				out[d.key] = "Required for a confirmed seat policy."
+			}
 		}
 	}
 	for _, id := range s.CoveredFacilityIDs {
