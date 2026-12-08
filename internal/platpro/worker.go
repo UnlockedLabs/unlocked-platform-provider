@@ -151,8 +151,8 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 		if _, e := residentPolicyRole(db, o.ProviderID, o.FacilityID); e != nil {
 			return 0, e
 		}
-		if !resumeAllowed(db, o) {
-			return 0, errSuperseded
+		if e := stillResuming(db, o); e != nil {
+			return 0, e
 		}
 	}
 	mapping, e := mappings(db, o.ProviderID)
@@ -209,8 +209,8 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 		desired := "inactive"
 		if o.Action == "resume" {
 			desired = "active"
-			if !resumeAllowed(db, o) {
-				return unresolved, errSuperseded
+			if e := stillResuming(db, o); e != nil {
+				return unresolved, e
 			}
 		}
 		db.Model(&courseOperation{}).Where("id=?", o.ID).Update("updated_at", time.Now())
@@ -252,19 +252,39 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 	return 0, nil
 }
 
-func resumeAllowed(db *gorm.DB, o courseOperation) bool {
-	if !seatAllowsResume(db, o.ProviderID, o.FacilityID, o.UserID) {
-		return false
+// resumeAllowed reports whether a queued resume still applies: the seat,
+// the course's approval at the resume's revision and the resident's access
+// are unchanged. A database error is returned, so the resume is retried
+// rather than cancelled.
+func resumeAllowed(db *gorm.DB, o courseOperation) (bool, error) {
+	if problem, e := resumeSeatProblem(db, o.ProviderID, o.FacilityID, o.UserID); e != nil || problem != "" {
+		return false, e
 	}
 	var p coursePolicy
-	if db.Where("provider_id=? AND facility_id=? AND course_id=? AND decision='approved' AND revision=?", o.ProviderID, o.FacilityID, o.CourseID, o.Revision).First(&p).Error != nil {
-		return false
+	if e := db.Where("provider_id=? AND facility_id=? AND course_id=? AND decision='approved' AND revision=?", o.ProviderID, o.FacilityID, o.CourseID, o.Revision).First(&p).Error; e != nil {
+		if errors.Is(e, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, e
 	}
 	var n int64
-	if db.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND desired='active'", o.ProviderID, o.FacilityID, o.CourseID, o.UserID).Count(&n).Error != nil {
-		return false
+	if e := db.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND desired='active'", o.ProviderID, o.FacilityID, o.CourseID, o.UserID).Count(&n).Error; e != nil {
+		return false, e
 	}
-	return n > 0
+	return n > 0, nil
+}
+
+// stillResuming returns errSuperseded when a queued resume no longer
+// applies, or the error that stopped resumeAllowed checking.
+func stillResuming(db *gorm.DB, o courseOperation) error {
+	ok, e := resumeAllowed(db, o)
+	if e != nil {
+		return e
+	}
+	if !ok {
+		return errSuperseded
+	}
+	return nil
 }
 
 // applyEnrollment serializes each remote change with policy changes. A
@@ -279,8 +299,10 @@ func (w *Worker) applyEnrollment(ctx context.Context, o courseOperation, p platf
 		if e != nil || len(current[enrollment.StudentID]) != 1 || current[enrollment.StudentID][0].UserID != res.UserID || current[enrollment.StudentID][0].FacilityID != o.FacilityID {
 			return fail("Resident mapping changed; review and retry required")
 		}
-		if o.Action == "resume" && !resumeAllowed(tx, o) {
-			return errSuperseded
+		if o.Action == "resume" {
+			if e := stillResuming(tx, o); e != nil {
+				return e
+			}
 		}
 		if o.Action == "suspend" {
 			var policy coursePolicy
@@ -337,8 +359,8 @@ func (w *Worker) resumeAtSignIn(ctx context.Context, o courseOperation, p platfo
 		if e := lockScope(tx, o.ProviderID, o.FacilityID); e != nil {
 			return fail("Could not lock course access state")
 		}
-		if !resumeAllowed(tx, o) {
-			return errSuperseded
+		if e := stillResuming(tx, o); e != nil {
+			return e
 		}
 		r := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND enrollment_id=?", o.ProviderID, o.FacilityID, o.CourseID, o.UserID, awaitingEnrollmentID(o.CourseID, o.UserID)).Updates(map[string]any{"observed": observedAwaitingSignIn, "updated_at": time.Now()})
 		if r.Error != nil {

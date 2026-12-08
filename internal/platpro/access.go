@@ -114,8 +114,10 @@ func resume(ctx context.Context, db *gorm.DB, provider, facility, actor, user ui
 		if _, e := residentPolicyRole(tx, provider, facility); e != nil {
 			return e
 		}
-		if !seatAllowsResume(tx, provider, facility, user) {
-			return fail("This resident has no active seat. Enroll them in the course again instead.")
+		if problem, e := resumeSeatProblem(tx, provider, facility, user); e != nil {
+			return e
+		} else if problem != "" {
+			return fail(problem)
 		}
 		var p coursePolicy
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("provider_id=? AND facility_id=? AND course_id=? AND decision='approved'", provider, facility, course).First(&p).Error; e != nil {
@@ -301,23 +303,39 @@ func enable(ctx context.Context, db *gorm.DB, p platform, facility, actor uint, 
 	})
 }
 
-// seatAllowsResume requires an active, current seat when the platform has an
-// allocation at the institution. Integrations without one keep the original
-// resume behavior. Restrictions are checked separately, so missing ones hold a
-// resume back instead of cancelling it.
-func seatAllowsResume(db *gorm.DB, provider, facility, user uint) bool {
+// resumeSeatProblem is why the resident can't have access resumed on their
+// seat, or "" when they can: a platform with seat allocations needs the
+// resident's active seat, on an enabled allocation, within the allocation's
+// and its agreement's terms. Resuming and the worker's resume both use it.
+func resumeSeatProblem(db *gorm.DB, provider, facility, user uint) (string, error) {
 	var allocations int64
-	if db.Table("lms_allocations").Where("provider_id=? AND facility_id=?", provider, facility).Count(&allocations).Error != nil {
-		return false
+	if e := db.Table("lms_allocations").Where("provider_id=? AND facility_id=?", provider, facility).Count(&allocations).Error; e != nil {
+		return "", e
 	}
 	if allocations == 0 {
-		return true
+		return "", nil
 	}
-	var valid int64
+	seats := func() *gorm.DB {
+		return db.Table("lms_seat_assignments ss").Joins("JOIN lms_allocations a ON a.id=ss.allocation_id").
+			Where("a.provider_id=? AND a.facility_id=? AND a.enabled AND ss.user_id=? AND ss.status='active'", provider, facility, user)
+	}
+	var active int64
+	if e := seats().Count(&active).Error; e != nil {
+		return "", e
+	}
+	if active != 1 {
+		return "This resident has no active seat. Enroll them in the course again instead.", nil
+	}
 	now := time.Now()
-	query := db.Table("lms_seat_assignments ss").Joins("JOIN lms_allocations a ON a.id=ss.allocation_id").
-		Where("a.provider_id=? AND a.facility_id=? AND a.enabled AND ss.user_id=? AND ss.status='active' AND (a.starts_at IS NULL OR (a.starts_at<=? AND a.ends_at>?))", provider, facility, user, now, now).
+	var current int64
+	if e := seats().Where("a.starts_at IS NULL OR (a.starts_at<=? AND a.ends_at>?)", now, now).
 		Joins("LEFT JOIN lms_subscriptions sub ON sub.id=a.subscription_id").
-		Where("a.subscription_id IS NULL OR (sub.id IS NOT NULL AND (sub.starts_at IS NULL OR sub.starts_at<=?) AND (sub.ends_at IS NULL OR sub.ends_at>?))", now, now)
-	return query.Count(&valid).Error == nil && valid == 1
+		Where("a.subscription_id IS NULL OR (sub.id IS NOT NULL AND (sub.starts_at IS NULL OR sub.starts_at<=?) AND (sub.ends_at IS NULL OR sub.ends_at>?))", now, now).
+		Count(&current).Error; e != nil {
+		return "", e
+	}
+	if current != 1 {
+		return "The resident's seat is outside its license or agreement term, so access can't be resumed.", nil
+	}
+	return "", nil
 }

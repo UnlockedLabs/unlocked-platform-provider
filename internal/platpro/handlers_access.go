@@ -241,20 +241,6 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return fail("Invalid resident")
 	}
-	db := s.DB.WithContext(r.Context())
-	var allocated int64
-	if err := db.Model(&allocation{}).Where("provider_id=? AND facility_id=?", p.ID, f).Count(&allocated).Error; err != nil {
-		return err
-	}
-	if allocated > 0 {
-		var valid int64
-		if err := db.Table("lms_seat_assignments s").Joins("JOIN lms_allocations a ON a.id=s.allocation_id").Where("a.provider_id=? AND a.facility_id=? AND a.enabled AND s.user_id=? AND s.status='active' AND (a.starts_at IS NULL OR (a.starts_at<=now() AND a.ends_at>now()))", p.ID, f, user).Count(&valid).Error; err != nil {
-			return err
-		}
-		if valid != 1 {
-			return fail("An active platform seat is required before resuming a course")
-		}
-	}
 	if e = resume(r.Context(), s.DB, p.ID, f, claims.UserID, user, r.PathValue("course")); e != nil {
 		return e
 	}

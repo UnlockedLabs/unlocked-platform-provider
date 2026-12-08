@@ -371,6 +371,24 @@ func TestAmbiguousEnrollmentAtAnotherFacility(t *testing.T) {
 	}
 }
 
+// TestResumeSaysWhyTheSeatCantBeUsed checks a resume on an active seat
+// whose agreement has ended says so, instead of claiming there's no seat.
+func TestResumeSaysWhyTheSeatCantBeUsed(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	f.worker().ProcessOne(context.Background())
+	f.approve("5")
+	f.db.Exec("UPDATE lms_subscriptions SET starts_at=now()-interval '400 days', ends_at=now()-interval '1 day', verified_on=now()-interval '400 days'")
+	f.refused(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil,
+		"The resident's seat is outside its license or agreement term, so access can't be resumed.")
+	f.db.Exec("UPDATE lms_seat_assignments SET status='released'")
+	f.refused(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil,
+		"This resident has no active seat. Enroll them in the course again instead.")
+}
+
 func TestLostReplyReconcilesWithoutRepeatingTheChange(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)
