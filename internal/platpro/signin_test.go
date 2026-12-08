@@ -123,7 +123,7 @@ func signInFixture(t *testing.T) (*fixture, *signInLMS) {
 	f.cfg.OIDC.AppURL = "https://unlocked.example"
 	f.h = Handler(f.cfg)
 
-	f.ok(warden, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
+	f.ok(central, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
 	for _, product := range []string{"GED_ACADEMY", "WORK_ESSENTIALS"} {
 		f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/"+product+"/approval?facility_id=1", map[string]string{"decision": "approved"})
 	}

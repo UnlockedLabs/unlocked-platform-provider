@@ -141,7 +141,7 @@ func TestResidentLaunchPostsASignedAssertion(t *testing.T) {
 	f.refused(central, "PUT", "/api/platform-provider/providers/1/saml", map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"}, "Another platform already uses that SAML entity ID")
 
 	// Resident One has current, approved, seated access at a mapped facility.
-	f.ok(warden, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
+	f.ok(central, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "approved"})
 	coreExec(t, f.owner, `INSERT INTO provider.lms_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (2,1,5,'unverified',true,9)`)
 	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) SELECT id,101,'active',9 FROM provider.lms_allocations WHERE provider_id=2`)
@@ -254,7 +254,7 @@ func TestPlatformStartedSignIn(t *testing.T) {
 	f.h = Handler(f.cfg)
 	platform := signingSP(t)
 	f.ok(central, "PUT", "/api/platform-provider/providers/2/saml", map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs", "signing_certificate": string(pemEncode(platform.Certificate.Raw))})
-	f.ok(warden, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
+	f.ok(central, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "approved"})
 	coreExec(t, f.owner, `INSERT INTO provider.lms_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (2,1,5,'unverified',true,9)`)
 	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) SELECT id,101,'active',9 FROM provider.lms_allocations WHERE provider_id=2`)

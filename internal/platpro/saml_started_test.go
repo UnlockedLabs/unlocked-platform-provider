@@ -132,7 +132,7 @@ func TestPlatformStartedLaunch(t *testing.T) {
 		t.Fatal(saved)
 	}
 
-	f.ok(warden, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
+	f.ok(central, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
 	for _, course := range []string{"GED_ACADEMY", "MATH_ACADEMY"} {
 		f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/"+course+"/approval?facility_id=1", map[string]string{"decision": "approved"})
 	}

@@ -60,7 +60,7 @@ func TestFacilityChoosesItsSchoolBeforeApprovingProducts(t *testing.T) {
 	var found struct {
 		OrgUnits []providers.OrgUnit `json:"org_units"`
 	}
-	_ = json.Unmarshal(f.ok(warden, "POST", "/api/platform-provider/providers/2/org-units", map[string]any{}), &found)
+	_ = json.Unmarshal(f.ok(central, "POST", "/api/platform-provider/providers/2/org-units", map[string]any{}), &found)
 	if len(found.OrgUnits) != 2 || found.OrgUnits[0].ID != "6592" {
 		t.Fatal(found)
 	}
@@ -69,15 +69,15 @@ func TestFacilityChoosesItsSchoolBeforeApprovingProducts(t *testing.T) {
 	f.refused(warden, "POST", courses, map[string]any{}, string(errNoOrgUnit))
 	f.refused(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "approved"}, string(errNoOrgUnit))
 
-	f.refused(warden, "PUT", units, map[string]string{"org_unit_id": "9999"}, "That school wasn't found, or the platform's API token can't see it")
-	f.refused(warden, "PUT", units, map[string]string{"org_unit_id": "65 92"}, "Enter the school ID from Essential Education")
-	f.refused(warden, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=2", map[string]string{"org_unit_id": "6592"}, "Facility is outside your scope")
-	f.ok(warden, "PUT", units, map[string]string{"org_unit_id": "6592"})
+	f.refused(central, "PUT", units, map[string]string{"org_unit_id": "9999"}, "That school wasn't found, or the platform's API token can't see it")
+	f.refused(central, "PUT", units, map[string]string{"org_unit_id": "65 92"}, "Enter the school ID from Essential Education")
+	f.refused(warden, "PUT", units, map[string]string{"org_unit_id": "6592"}, "System administrator access required")
+	f.ok(central, "PUT", units, map[string]string{"org_unit_id": "6592"})
 
 	var rows struct {
 		Rows []facilityOrgUnit `json:"facility_org_units"`
 	}
-	_ = json.Unmarshal(f.ok(warden, "GET", "/api/platform-provider/providers/2/facility-org-units", nil), &rows)
+	_ = json.Unmarshal(f.ok(central, "GET", "/api/platform-provider/providers/2/facility-org-units", nil), &rows)
 	if len(rows.Rows) != 1 || rows.Rows[0].FacilityID != 1 || rows.Rows[0].OrgUnitID != "6592" {
 		t.Fatal(rows)
 	}
@@ -93,18 +93,21 @@ func TestFacilityChoosesItsSchoolBeforeApprovingProducts(t *testing.T) {
 	f.refused(warden, "PATCH", "/api/platform-provider/providers/2/courses/WORK_ESSENTIALS/approval?facility_id=1", map[string]string{"decision": "approved"}, "Published course not found")
 
 	// The school can change until residents have access through it.
-	f.ok(warden, "PUT", units, map[string]string{"org_unit_id": "6593"})
-	f.ok(warden, "PUT", units, map[string]string{"org_unit_id": "6592"})
+	f.ok(central, "PUT", units, map[string]string{"org_unit_id": "6593"})
+	f.ok(central, "PUT", units, map[string]string{"org_unit_id": "6592"})
 	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired) VALUES (2,1,'GED_ACADEMY',101,'GED_ACADEMY:1','active')`)
-	f.refused(warden, "PUT", units, map[string]string{"org_unit_id": "6593"}, "Residents at this facility already have access through school 6592; their accounts can't move to another school")
-	f.ok(warden, "PUT", units, map[string]string{"org_unit_id": "6592"})
+	f.refused(central, "PUT", units, map[string]string{"org_unit_id": "6593"}, "Residents at this facility already have access through school 6592; their accounts can't move to another school")
+	f.ok(central, "PUT", units, map[string]string{"org_unit_id": "6592"})
 
 	// Platforms without schools are unaffected and refuse the directory.
-	f.refused(warden, "POST", "/api/platform-provider/providers/1/org-units", map[string]any{}, "This platform doesn't place residents in schools or organizational units.")
+	f.refused(central, "POST", "/api/platform-provider/providers/1/org-units", map[string]any{}, "This platform doesn't place residents in schools or organizational units.")
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses?facility_id=1", map[string]any{})
 }
 
-func TestFacilityAdminSeesOnlyTheirOwnSchoolMapping(t *testing.T) {
+// TestOnlySystemAdminsMapSchools checks a facility's school is set and read
+// only on Platform Setup: a facility admin could otherwise put their
+// residents in another facility's school.
+func TestOnlySystemAdminsMapSchools(t *testing.T) {
 	f, _ := orgFixture(t)
 	f.ok(central, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
 	f.ok(central, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=2", map[string]string{"org_unit_id": "6593"})
@@ -115,16 +118,14 @@ func TestFacilityAdminSeesOnlyTheirOwnSchoolMapping(t *testing.T) {
 	if len(rows.Rows) != 2 {
 		t.Fatal(rows)
 	}
-	_ = json.Unmarshal(f.ok(warden, "GET", "/api/platform-provider/providers/2/facility-org-units", nil), &rows)
-	if len(rows.Rows) != 1 || rows.Rows[0].FacilityID != 1 {
-		t.Fatal(rows)
-	}
-	f.refused(residentOne, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6593"}, "Administrator access required")
+	f.refused(warden, "GET", "/api/platform-provider/providers/2/facility-org-units", nil, "System administrator access required")
+	f.refused(warden, "POST", "/api/platform-provider/providers/2/org-units", map[string]any{}, "System administrator access required")
+	f.refused(residentOne, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6593"}, "System administrator access required")
 }
 
 func TestResidentsSeeTheirSchoolsProductNames(t *testing.T) {
 	f, org := orgFixture(t)
-	f.ok(warden, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
+	f.ok(central, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "approved"})
 	var sub subscription
 	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 2, "product": "GED Academy", "quantity": 2, "policy": "unverified", "covered_facility_ids": []uint{1}}), &sub)
