@@ -241,8 +241,9 @@ func TestResidentWhoNeverSignedInLeavesNothingBehind(t *testing.T) {
 	}
 	var seat seat
 	f.db.Joins("JOIN provider.lms_allocations al ON al.id=lms_seat_assignments.allocation_id").Where("al.provider_id=2 AND lms_seat_assignments.user_id=102").First(&seat)
-	if seat.Status != "consumed" && seat.Status != "released" {
-		t.Fatal("seat not closed", seat)
+	// The seat gave no access, so it's free again whatever the policy.
+	if seat.Status != "released" {
+		t.Fatal("seat not released", seat)
 	}
 }
 

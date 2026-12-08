@@ -573,12 +573,14 @@ func (s *server) endAccess(ctx context.Context, p platform, f, user, actor uint,
 		// With no account link and no enrollment ever confirmed, the platform
 		// never enrolled the resident (an enrollment needs the link), so the
 		// seat gave no access and is released whatever the allocation's
-		// policy. A confirmed enrollment whose link has gone needs review.
+		// policy. That includes a sign-in platform's resident who never
+		// signed in: the link was looked for just above. A confirmed
+		// enrollment whose link has gone needs review.
 		neverEnrolled := false
 		switch {
-		case !found && !signIn:
+		case !found:
 			var confirmed int64
-			if e := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND observed<>'inactive'", p.ID, f, user).Count(&confirmed).Error; e != nil {
+			if e := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND observed NOT IN ('inactive',?)", p.ID, f, user, observedAwaitingSignIn).Count(&confirmed).Error; e != nil {
 				return e
 			}
 			if confirmed > 0 {
@@ -588,7 +590,7 @@ func (s *server) endAccess(ctx context.Context, p platform, f, user, actor uint,
 			if e := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=?", p.ID, f, user).Updates(map[string]any{"desired": "inactive", "observed": "inactive", "updated_at": time.Now()}).Error; e != nil {
 				return e
 			}
-		case signIn && found:
+		case signIn:
 			list, e := sp.StudentEnrollments(ctx, account.ExternalUserID)
 			if e != nil {
 				return providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
