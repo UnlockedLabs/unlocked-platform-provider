@@ -51,14 +51,8 @@ var routes = []route{
 	{"/v1/enrollments/query", providers.OpListEnrollments, call(providers.Connector.ListEnrollments)},
 	{"/v1/enrollments/create", providers.OpCreateEnrollment, call(providers.Connector.CreateEnrollment)},
 	{"/v1/enrollments/state", providers.OpChangeEnrollmentState, call(providers.Connector.ChangeEnrollmentState)},
-	{"/v1/seats/query", providers.OpListSeats, call(providers.Connector.ListSeats)},
-	{"/v1/seats/assign", providers.OpAssignSeat, call(providers.Connector.AssignSeat)},
-	{"/v1/seats/release", providers.OpReleaseSeat, call(providers.Connector.ReleaseSeat)},
 	{"/v1/launch", providers.OpLaunchStudent, call(providers.Connector.LaunchStudent)},
 	{"/v1/progress/query", providers.OpReadProgress, call(providers.Connector.ReadProgress)},
-	{"/v1/grades/query", providers.OpReadGrades, call(providers.Connector.ReadGrades)},
-	{"/v1/certificates/query", providers.OpListCertificates, call(providers.Connector.ListCertificates)},
-	{"/v1/certificates/download", providers.OpDownloadCertificate, call(providers.Connector.DownloadCertificate)},
 	{"/v1/restrictions/apply", providers.OpApplyRestrictions, call(providers.Connector.ApplyRestrictions)},
 }
 

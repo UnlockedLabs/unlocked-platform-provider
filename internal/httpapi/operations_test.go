@@ -132,7 +132,7 @@ func TestOperationRequestBoundary(t *testing.T) {
 		{"missing auth", "/v1/courses/query", providers.OpListCourses, good, nil, "https", false, 401, 0},
 		{"wrong operation", "/v1/courses/query", providers.OpListStudents, good, nil, "https", true, 401, 0},
 		{"unknown provider", "/v1/courses/query", providers.OpListCourses, body("unknown", map[string]any{}), nil, "https", true, 422, 0},
-		{"unsupported operation", "/v1/grades/query", providers.OpReadGrades, body("fake_lms", map[string]any{"student_id": "s1"}), nil, "https", true, 422, 0},
+		{"unsupported operation", "/v1/progress/query", providers.OpReadProgress, body("fake_lms", map[string]any{"student_id": "s1"}), nil, "https", true, 422, 0},
 		{"unknown request field", "/v1/courses/query", providers.OpListCourses, body("fake_lms", map[string]any{"role_id": "5"}), nil, "https", true, 400, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

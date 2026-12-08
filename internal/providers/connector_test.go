@@ -36,15 +36,9 @@ func TestUnimplementedConnectorFailsClosed(t *testing.T) {
 			_, e := a.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{})
 			return e
 		},
-		"ListSeats":           func() error { _, e := a.ListSeats(ctx, providers.SeatQuery{}); return e },
-		"AssignSeat":          func() error { _, e := a.AssignSeat(ctx, providers.SeatRequest{}); return e },
-		"ReleaseSeat":         func() error { _, e := a.ReleaseSeat(ctx, providers.SeatRequest{}); return e },
-		"LaunchStudent":       func() error { _, e := a.LaunchStudent(ctx, providers.LaunchRequest{}); return e },
-		"ReadProgress":        func() error { _, e := a.ReadProgress(ctx, providers.LearningRecordQuery{}); return e },
-		"ReadGrades":          func() error { _, e := a.ReadGrades(ctx, providers.LearningRecordQuery{}); return e },
-		"ListCertificates":    func() error { _, e := a.ListCertificates(ctx, providers.LearningRecordQuery{}); return e },
-		"DownloadCertificate": func() error { _, e := a.DownloadCertificate(ctx, providers.CertificateRequest{}); return e },
-		"ApplyRestrictions":   func() error { _, e := a.ApplyRestrictions(ctx, providers.RestrictionRequest{}); return e },
+		"LaunchStudent":     func() error { _, e := a.LaunchStudent(ctx, providers.LaunchRequest{}); return e },
+		"ReadProgress":      func() error { _, e := a.ReadProgress(ctx, providers.LearningRecordQuery{}); return e },
+		"ApplyRestrictions": func() error { _, e := a.ApplyRestrictions(ctx, providers.RestrictionRequest{}); return e },
 	}
 	if len(calls) != len(providers.Operations()) {
 		t.Fatalf("test covers %d of %d operations", len(calls), len(providers.Operations()))

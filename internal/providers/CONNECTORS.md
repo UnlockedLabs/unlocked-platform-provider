@@ -1,8 +1,9 @@
 # Common connector contract
 
 `Connector` in `connector.go` is the provider contract. It composes
-configuration, student, course, enrollment, seat, launch, progress, grade,
-certificate and restriction interfaces. Every operation takes a context and a
+configuration, student, course, enrollment, launch, progress and restriction
+interfaces. Seat, grade and certificate operations aren't in it yet; they're
+added with the first connector that implements them. Every operation takes a context and a
 typed request and returns a typed result plus an error. `connector_models.go`
 defines the requests and results; their JSON form is the `request` and `data` of
 the matching v1 route.
@@ -57,7 +58,6 @@ registered until it has been tested against a Learn site.
   and level it can enforce. Report unenforceable restrictions as `Unsupported`.
 - Progress counts are not universal percentages; keep unknown distinct from zero.
 - A launch URL does not prove an authenticated browser session.
-- Seat assignment is distinct from course enrollment and depends on each vendor.
 - Before enabling a provider, obtain its API and authentication documentation and
   verify against an authorized vendor environment. Unit tests with fakes only
   establish interface and failure behavior.

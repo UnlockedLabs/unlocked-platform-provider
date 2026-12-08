@@ -60,25 +60,6 @@ type EnrollmentStateRequest struct {
 	Options      ProviderOptions `json:"options,omitempty"`
 }
 
-type SeatQuery struct {
-	ProductID string          `json:"product_id,omitempty"`
-	Options   ProviderOptions `json:"options,omitempty"`
-}
-
-type SeatRequest struct {
-	StudentID string          `json:"student_id"`
-	ProductID string          `json:"product_id,omitempty"`
-	SeatID    string          `json:"seat_id,omitempty"`
-	Options   ProviderOptions `json:"options,omitempty"`
-}
-
-type Seat struct {
-	ID        string `json:"id"`
-	ProductID string `json:"product_id,omitempty"`
-	StudentID string `json:"student_id,omitempty"`
-	State     string `json:"state"`
-}
-
 type LaunchRequest struct {
 	StudentID string          `json:"student_id"`
 	CourseID  string          `json:"course_id"`
@@ -115,38 +96,6 @@ type LearningProgress struct {
 	Total     *int     `json:"total,omitempty"`
 	Percent   *float64 `json:"percent,omitempty"`
 	Status    string   `json:"status,omitempty"`
-}
-
-type Grade struct {
-	ID           string   `json:"id"`
-	StudentID    string   `json:"student_id"`
-	CourseID     string   `json:"course_id"`
-	ActivityID   string   `json:"activity_id,omitempty"`
-	DisplayValue string   `json:"display_value,omitempty"`
-	Score        *float64 `json:"score,omitempty"`
-	Maximum      *float64 `json:"maximum,omitempty"`
-}
-
-type Certificate struct {
-	ID              string     `json:"id"`
-	StudentID       string     `json:"student_id"`
-	CourseID        string     `json:"course_id,omitempty"`
-	Name            string     `json:"name"`
-	VerificationURL string     `json:"verification_url,omitempty"`
-	IssuedAt        *time.Time `json:"issued_at,omitempty"`
-}
-
-type CertificateRequest struct {
-	StudentID     string          `json:"student_id"`
-	CourseID      string          `json:"course_id,omitempty"`
-	CertificateID string          `json:"certificate_id"`
-	Options       ProviderOptions `json:"options,omitempty"`
-}
-
-type CertificateDocument struct {
-	Filename  string `json:"filename"`
-	MediaType string `json:"media_type"`
-	Data      []byte `json:"data"`
 }
 
 // RestrictionRequest maps a feature name chosen by UnlockEd to a level such as

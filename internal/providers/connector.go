@@ -22,14 +22,8 @@ const (
 	OpListEnrollments       Operation = "ListEnrollments"
 	OpCreateEnrollment      Operation = "CreateEnrollment"
 	OpChangeEnrollmentState Operation = "ChangeEnrollmentState"
-	OpListSeats             Operation = "ListSeats"
-	OpAssignSeat            Operation = "AssignSeat"
-	OpReleaseSeat           Operation = "ReleaseSeat"
 	OpLaunchStudent         Operation = "LaunchStudent"
 	OpReadProgress          Operation = "ReadProgress"
-	OpReadGrades            Operation = "ReadGrades"
-	OpListCertificates      Operation = "ListCertificates"
-	OpDownloadCertificate   Operation = "DownloadCertificate"
 	OpApplyRestrictions     Operation = "ApplyRestrictions"
 )
 
@@ -37,8 +31,7 @@ func Operations() []Operation {
 	return []Operation{
 		OpCheckConfiguration, OpListStudents, OpCreateStudent, OpDeactivateStudent,
 		OpListCourses, OpListEnrollments, OpCreateEnrollment, OpChangeEnrollmentState,
-		OpListSeats, OpAssignSeat, OpReleaseSeat, OpLaunchStudent, OpReadProgress,
-		OpReadGrades, OpListCertificates, OpDownloadCertificate, OpApplyRestrictions,
+		OpLaunchStudent, OpReadProgress, OpApplyRestrictions,
 	}
 }
 
@@ -48,7 +41,7 @@ func Operations() []Operation {
 func Mutating(op Operation) bool {
 	switch op {
 	case OpCreateStudent, OpDeactivateStudent, OpCreateEnrollment, OpChangeEnrollmentState,
-		OpAssignSeat, OpReleaseSeat, OpLaunchStudent, OpApplyRestrictions:
+		OpLaunchStudent, OpApplyRestrictions:
 		return true
 	}
 	return false
@@ -63,11 +56,8 @@ type Connector interface {
 	StudentConnector
 	CourseConnector
 	EnrollmentConnector
-	SeatConnector
 	LaunchConnector
 	ProgressConnector
-	GradeConnector
-	CertificateConnector
 	RestrictionConnector
 }
 
@@ -99,27 +89,12 @@ type SuspendRemoves interface {
 	SuspendedEnrollment(studentID, courseID string) Enrollment
 }
 
-type SeatConnector interface {
-	ListSeats(context.Context, SeatQuery) ([]Seat, error)
-	AssignSeat(context.Context, SeatRequest) (Seat, error)
-	ReleaseSeat(context.Context, SeatRequest) (OperationResult, error)
-}
-
 type LaunchConnector interface {
 	LaunchStudent(context.Context, LaunchRequest) (LaunchResult, error)
 }
 
 type ProgressConnector interface {
 	ReadProgress(context.Context, LearningRecordQuery) (LearningProgress, error)
-}
-
-type GradeConnector interface {
-	ReadGrades(context.Context, LearningRecordQuery) ([]Grade, error)
-}
-
-type CertificateConnector interface {
-	ListCertificates(context.Context, LearningRecordQuery) ([]Certificate, error)
-	DownloadCertificate(context.Context, CertificateRequest) (CertificateDocument, error)
 }
 
 // PasswordSignIn is implemented by connectors whose launches sign the
@@ -191,29 +166,11 @@ func (u Unimplemented) CreateEnrollment(context.Context, EnrollmentRequest) (Enr
 func (u Unimplemented) ChangeEnrollmentState(context.Context, EnrollmentStateRequest) (Enrollment, error) {
 	return Enrollment{}, u.missing(OpChangeEnrollmentState)
 }
-func (u Unimplemented) ListSeats(context.Context, SeatQuery) ([]Seat, error) {
-	return nil, u.missing(OpListSeats)
-}
-func (u Unimplemented) AssignSeat(context.Context, SeatRequest) (Seat, error) {
-	return Seat{}, u.missing(OpAssignSeat)
-}
-func (u Unimplemented) ReleaseSeat(context.Context, SeatRequest) (OperationResult, error) {
-	return OperationResult{}, u.missing(OpReleaseSeat)
-}
 func (u Unimplemented) LaunchStudent(context.Context, LaunchRequest) (LaunchResult, error) {
 	return LaunchResult{}, u.missing(OpLaunchStudent)
 }
 func (u Unimplemented) ReadProgress(context.Context, LearningRecordQuery) (LearningProgress, error) {
 	return LearningProgress{}, u.missing(OpReadProgress)
-}
-func (u Unimplemented) ReadGrades(context.Context, LearningRecordQuery) ([]Grade, error) {
-	return nil, u.missing(OpReadGrades)
-}
-func (u Unimplemented) ListCertificates(context.Context, LearningRecordQuery) ([]Certificate, error) {
-	return nil, u.missing(OpListCertificates)
-}
-func (u Unimplemented) DownloadCertificate(context.Context, CertificateRequest) (CertificateDocument, error) {
-	return CertificateDocument{}, u.missing(OpDownloadCertificate)
 }
 func (u Unimplemented) ApplyRestrictions(context.Context, RestrictionRequest) (RestrictionResult, error) {
 	return RestrictionResult{}, u.missing(OpApplyRestrictions)

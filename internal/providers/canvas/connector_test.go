@@ -51,7 +51,7 @@ func TestAdapterOperationsAndOptions(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	for _, op := range []providers.Operation{providers.OpListStudents, providers.OpDeactivateStudent, providers.OpListSeats, providers.OpReadGrades, providers.OpListCertificates} {
+	for _, op := range []providers.Operation{providers.OpListStudents, providers.OpDeactivateStudent} {
 		if providers.Supports(c, op) {
 			t.Fatal("advertised", op)
 		}
