@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -187,7 +188,11 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 		}
 		m := mapping[enrollment.StudentID]
 		if len(m) != 1 {
-			if enrollment.State == "active" || enrollment.State == "invited" {
+			// An unmapped or ambiguous enrollment blocks only an operation
+			// it could belong to: one for the whole course, or one for a
+			// resident among its candidates.
+			mine := o.UserID == 0 || slices.ContainsFunc(m, func(r residentMapping) bool { return r.UserID == o.UserID })
+			if mine && (enrollment.State == "active" || enrollment.State == "invited") {
 				unresolved++
 			}
 			continue

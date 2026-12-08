@@ -307,6 +307,36 @@ func TestWithdrawalSuspendsMatchingEnrollmentsOnly(t *testing.T) {
 	}
 }
 
+// TestUnmappedEnrollmentBlocksOnlyItsOwnOperations checks another student's
+// unmapped enrollment doesn't fail one resident's resume, while a withdrawal
+// of the whole course still reports it.
+func TestUnmappedEnrollmentBlocksOnlyItsOwnOperations(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	w := f.worker()
+	w.ProcessOne(context.Background())
+	// Someone UnlockEd doesn't know takes course 5 in the LMS.
+	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("999x", "999", "5", "active"))
+	f.approve("5")
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
+	w.ProcessOne(context.Background())
+	var op courseOperation
+	f.db.Where("action='resume'").Take(&op)
+	if op.Status != "confirmed" || op.Unresolved != 0 {
+		t.Fatalf("one resident's resume failed on another's enrollment: %+v", op)
+	}
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	w.ProcessOne(context.Background())
+	var suspend courseOperation
+	f.db.Where("action='suspend'").Order("id DESC").Take(&suspend)
+	if suspend.Status != "failed" || suspend.Unresolved != 1 {
+		t.Fatalf("whole-course withdrawal didn't report the unmapped enrollment: %+v", suspend)
+	}
+}
+
 func TestLostReplyReconcilesWithoutRepeatingTheChange(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)
