@@ -14,8 +14,9 @@ import (
 )
 
 // Worker applies queued suspensions and resumes to the LMS and sweeps
-// enforced platforms. Claims are row-level, so a second instance would not
-// double-apply.
+// enforced platforms. Run one: operations are claimed row by row, but the
+// sweep re-queues one running longer than its lease, which a second worker
+// could still be applying.
 type Worker struct {
 	s *server
 }
