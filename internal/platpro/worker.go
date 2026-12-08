@@ -189,9 +189,13 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 		m := mapping[enrollment.StudentID]
 		if len(m) != 1 {
 			// An unmapped or ambiguous enrollment blocks only an operation
-			// it could belong to: one for the whole course, or one for a
+			// it could belong to: one for the whole course, unless every
+			// resident it may be is at another facility, or one for a
 			// resident among its candidates.
-			mine := o.UserID == 0 || slices.ContainsFunc(m, func(r residentMapping) bool { return r.UserID == o.UserID })
+			mine := len(m) == 0 || slices.ContainsFunc(m, func(r residentMapping) bool { return r.FacilityID == o.FacilityID })
+			if o.UserID != 0 {
+				mine = slices.ContainsFunc(m, func(r residentMapping) bool { return r.UserID == o.UserID })
+			}
 			if mine && (enrollment.State == "active" || enrollment.State == "invited") {
 				unresolved++
 			}

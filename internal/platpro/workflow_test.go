@@ -337,6 +337,40 @@ func TestUnmappedEnrollmentBlocksOnlyItsOwnOperations(t *testing.T) {
 	}
 }
 
+// TestAmbiguousEnrollmentAtAnotherFacility checks an LMS enrollment linked
+// to more than one resident doesn't fail a facility's withdrawal when every
+// one of them is at another facility, and does when one is at this one.
+func TestAmbiguousEnrollmentAtAnotherFacility(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	// LMS account 777 is linked twice, both times to resident 103, at
+	// facility 2; 888 to residents 101 and 102, at facility 1.
+	f.link(1, 103, "777")
+	f.link(1, 103, "777")
+	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("777x", "777", "5", "active"))
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	w := f.worker()
+	w.ProcessOne(context.Background())
+	var op courseOperation
+	f.db.Where("action='suspend'").Order("id DESC").Take(&op)
+	if op.Status != "confirmed" || op.Unresolved != 0 {
+		t.Fatalf("another facility's ambiguous enrollment failed the withdrawal: %+v", op)
+	}
+	f.link(1, 101, "888")
+	f.link(1, 102, "888")
+	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("888x", "888", "5", "active"))
+	f.approve("5")
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	w.ProcessOne(context.Background())
+	var again courseOperation
+	f.db.Where("action='suspend'").Order("id DESC").Take(&again)
+	if again.ID == op.ID || again.Status != "failed" || again.Unresolved != 1 {
+		t.Fatalf("this facility's ambiguous enrollment wasn't reported: %+v", again)
+	}
+}
+
 func TestLostReplyReconcilesWithoutRepeatingTheChange(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)
