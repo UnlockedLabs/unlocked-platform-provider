@@ -32,7 +32,6 @@ One binary, one image:
 | `internal/providers/canvas`, `essentialed`, `kolibri` | One connector per platform: its API calls, data mapping and quirks. |
 | `internal/providers/blackboard` | Blackboard Learn, written but not registered until it's tested against a Learn site. |
 | `internal/httpapi` | The optional signed `/v1` API, and `registry.go`, where connectors are registered. |
-| `internal/licenses` | Seat accounting rules (`non_reusable`, `term_reusable`), not yet used by the workflow. |
 | `internal/database` | The connection, which runs as the `provider` role, and the migrations. |
 
 To add a platform, implement `providers.Connector` (embed
