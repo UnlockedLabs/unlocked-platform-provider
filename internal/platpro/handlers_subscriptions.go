@@ -28,6 +28,22 @@ func providerFilter(q *gorm.DB, r *http.Request) (*gorm.DB, error) {
 	return q.Where("provider_id=?", id), nil
 }
 
+// historyLocked reports whether editing an agreement from saved to in
+// changes what its seat history depends on: a recorded customer or contract
+// reference, the product, or a verified policy and its term. Save and Test
+// setup both use it, on input trimmed and defaulted as save does.
+func historyLocked(saved, in subscription) bool {
+	policy := in.Policy
+	if policy == "" {
+		policy = "unverified"
+	}
+	changed := func(old, next string) bool { return old != strings.TrimSpace(next) }
+	return (saved.CustomerReference != "" && changed(saved.CustomerReference, in.CustomerReference)) ||
+		(saved.ContractReference != "" && changed(saved.ContractReference, in.ContractReference)) ||
+		changed(saved.Product, in.Product) ||
+		(saved.Policy != "unverified" && (saved.Policy != policy || !sameTime(saved.StartsAt, in.StartsAt) || !sameTime(saved.EndsAt, in.EndsAt)))
+}
+
 func sameTime(a, b *time.Time) bool {
 	return a == nil && b == nil || a != nil && b != nil && a.Equal(*b)
 }
@@ -164,7 +180,7 @@ func (s *server) handleSubscriptionSave(w http.ResponseWriter, r *http.Request) 
 			if e := tx.Model(&seat{}).Where("allocation_id=?", a.ID).Count(&used).Error; e != nil {
 				return e
 			}
-			if used > 0 && ((old.CustomerReference != "" && old.CustomerReference != in.CustomerReference) || (old.ContractReference != "" && old.ContractReference != in.ContractReference) || old.Product != in.Product || old.Policy != "unverified" && (old.Policy != in.Policy || !sameTime(old.StartsAt, in.StartsAt) || !sameTime(old.EndsAt, in.EndsAt))) {
+			if used > 0 && historyLocked(old, in) {
 				return fail("This agreement has seat history; preserve its customer/contract references, product, verified policy and term")
 			}
 		}
@@ -480,7 +496,7 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 						var history int64
 						if db.Model(&seat{}).Where("allocation_id=?", a.ID).Count(&history).Error != nil {
 							add("history", "Agreement history", "fail", "Existing seat history could not be checked.")
-						} else if history > 0 && ((saved.CustomerReference != "" && saved.CustomerReference != strings.TrimSpace(in.CustomerReference)) || (saved.ContractReference != "" && saved.ContractReference != strings.TrimSpace(in.ContractReference)) || saved.Product != strings.TrimSpace(in.Product) || saved.Policy != "unverified" && (saved.Policy != in.Policy || !sameTime(saved.StartsAt, in.StartsAt) || !sameTime(saved.EndsAt, in.EndsAt))) {
+						} else if history > 0 && historyLocked(saved, in) {
 							add("history", "Agreement history", "fail", "This agreement has seat history. These edits would change protected customer/contract references, product, verified policy or term and cannot be saved.")
 						}
 						total += int64(a.Quantity)
