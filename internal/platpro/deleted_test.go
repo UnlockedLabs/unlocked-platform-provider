@@ -103,3 +103,26 @@ func TestMovedThenDeletedResidentLosesPlatformAccess(t *testing.T) {
 		t.Fatal("access ending not recorded")
 	}
 }
+
+// TestMovedResidentKeepsTheNewFacilitysEnrollment checks ending a moved
+// resident's access at the old facility leaves alone a Canvas enrollment
+// their new facility wants active, since Canvas courses span facilities.
+func TestMovedResidentKeepsTheNewFacilitysEnrollment(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	var old courseAssignment
+	f.db.Where("user_id=101").Take(&old)
+	coreExec(t, f.owner, "UPDATE public.users SET facility_id=2 WHERE id=101")
+	// The new facility enrolled them in the same course before the old
+	// facility's access was ended.
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,2,'5',101,$1,'active','active',now())`, old.EnrollmentID)
+	NewWorker(f.cfg).Sweep(context.Background())
+	if f.count("lms_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
+		t.Fatal("old facility's seat not closed")
+	}
+	if f.lms.state(old.EnrollmentID) != "active" {
+		t.Fatal("suspended the enrollment the new facility wants active")
+	}
+}

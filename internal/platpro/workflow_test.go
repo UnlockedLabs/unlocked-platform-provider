@@ -925,3 +925,30 @@ func TestInstitutionSaysWhyEnrollingIsBlocked(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+// TestEndAccessReleasesASeatNeverUsed checks a seat reserved for an
+// enrollment that failed after the resident's account was made is released
+// when access ends, not kept as used.
+func TestEndAccessReleasesASeatNeverUsed(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.lms.mu.Lock()
+	f.lms.failEnroll = true
+	f.lms.mu.Unlock()
+	if code, _, _ := f.enroll(101, "5"); code == 200 {
+		t.Fatal("enrollment should have failed")
+	}
+	if f.count("provider_user_mappings", "user_id=101") != 1 || f.count("lms_seat_assignments", "user_id=101 AND status='reserved'") != 1 {
+		t.Fatal("expected the account link made and the seat still reserved")
+	}
+	f.lms.mu.Lock()
+	f.lms.failEnroll = false
+	f.lms.mu.Unlock()
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/residents/101/end-access", map[string]any{})
+	if f.count("lms_seat_assignments", "user_id=101 AND status='released'") != 1 {
+		var st seat
+		f.db.Where("user_id=101").Take(&st)
+		t.Fatalf("seat that gave no access not released: %+v", st)
+	}
+}

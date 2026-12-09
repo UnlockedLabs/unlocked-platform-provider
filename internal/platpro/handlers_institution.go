@@ -642,7 +642,25 @@ func (s *server) endAccess(ctx context.Context, p platform, f, user, actor uint,
 				}
 			}
 		}
+		// With an account but no enrollment confirmed here and none on the
+		// platform, enrolling never got as far as the platform (it failed
+		// after the account was made), so the seat gave no access.
+		var confirmedHere int64
+		if e := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND observed NOT IN ('inactive',?)", p.ID, f, user, observedAwaitingSignIn).Count(&confirmedHere).Error; e != nil {
+			return e
+		}
+		touched := false
 		for _, row := range rows {
+			// Canvas courses span facilities: an enrollment the resident's
+			// new facility wants active isn't this facility's to end.
+			var elsewhere int64
+			if e := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id<>? AND user_id=? AND enrollment_id=? AND desired='active'", p.ID, f, user, row.ID).Count(&elsewhere).Error; e != nil {
+				return e
+			}
+			if elsewhere > 0 {
+				continue
+			}
+			touched = true
 			if row.State != "inactive" {
 				verified, e := conn.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: row.StudentID, CourseID: row.CourseID, EnrollmentID: row.ID, State: "inactive"})
 				if e != nil || verified.State != "inactive" {
@@ -660,6 +678,9 @@ func (s *server) endAccess(ctx context.Context, p platform, f, user, actor uint,
 		// platform.
 		if e := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND observed=?", p.ID, f, user, observedAwaitingSignIn).Updates(map[string]any{"desired": "inactive", "observed": "inactive", "updated_at": time.Now()}).Error; e != nil {
 			return e
+		}
+		if found && !touched && confirmedHere == 0 {
+			neverEnrolled = true
 		}
 		st.Status = "consumed"
 		if a.Policy == "term_reusable" || neverEnrolled {
