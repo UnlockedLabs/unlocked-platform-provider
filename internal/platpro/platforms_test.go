@@ -319,6 +319,12 @@ func TestFailedCanvasRegistrationCanBeFinished(t *testing.T) {
 		t.Fatalf("not finished: provider %q, clients %d, %+v", p.ExternalAuthProviderID, clients, resp)
 	}
 	f.refused(central, "POST", "/api/platform-provider/oidc/clients", register, "Client already registered")
+	// The list leaves the secret out.
+	var listed []oidcClient
+	_ = json.Unmarshal(f.ok(central, "GET", "/api/platform-provider/oidc/clients", nil), &listed)
+	if len(listed) != 1 || listed[0].ClientSecret != "" {
+		t.Fatalf("client list: %+v", listed)
+	}
 }
 
 func TestCanvasRegistrationOnlyToAllowedOrigin(t *testing.T) {
@@ -740,4 +746,14 @@ func TestSetupCheckReadsTheFormAsSaveDoes(t *testing.T) {
 		t.Fatal(out.FieldErrors)
 	}
 	f.ok(central, "PUT", "/api/platform-provider/subscriptions", form)
+}
+
+// TestHugeSeatQuantityIsRefused checks a seat count past what the tables
+// hold is a clear refusal, not a failed save.
+func TestHugeSeatQuantityIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.refused(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 1, "product": "Courses", "quantity": 3000000000, "policy": "unverified"}, "Choose a platform and a seat quantity from 0 to 1,000,000")
+	if e := validateAllocation(allocation{ProviderID: 1, FacilityID: 1, Quantity: 3000000000, Policy: "unverified"}); e == nil || e.Error() != "Seat quantities must be 1,000,000 or fewer" {
+		t.Fatal(e)
+	}
 }

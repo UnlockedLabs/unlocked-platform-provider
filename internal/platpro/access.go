@@ -167,7 +167,15 @@ func retry(ctx context.Context, db *gorm.DB, provider, facility, actor, id uint)
 		if e := tx.Create(&courseEvent{ProviderID: provider, FacilityID: facility, CourseID: o.CourseID, UserID: o.UserID, ActorID: actor, Action: "operation_retry"}).Error; e != nil {
 			return e
 		}
-		return tx.Model(&o).Updates(map[string]any{"status": "pending", "attempts": 0, "next_at": time.Now(), "actor_id": actor}).Error
+		// Only while still failed: the worker may have claimed it since.
+		r := tx.Model(&courseOperation{}).Where("id=? AND status='failed'", o.ID).Updates(map[string]any{"status": "pending", "attempts": 0, "next_at": time.Now(), "actor_id": actor})
+		if r.Error != nil {
+			return r.Error
+		}
+		if r.RowsAffected == 0 {
+			return fail("This operation is already being retried")
+		}
+		return nil
 	})
 }
 

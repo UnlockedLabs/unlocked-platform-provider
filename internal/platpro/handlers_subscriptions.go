@@ -51,6 +51,10 @@ func sameTime(a, b *time.Time) bool {
 // normalizeSubscription trims an agreement's text and defaults its policy
 // to "unverified", as save stores it. Save and Test setup both check the
 // normalized form, so they agree.
+// maxSeats bounds seat quantities, well inside the integer columns, so a
+// mistyped number is refused rather than failing the save.
+const maxSeats = 1_000_000
+
 func normalizeSubscription(s *subscription) {
 	for _, v := range []*string{&s.CustomerReference, &s.ContractReference, &s.Product, &s.RenewalNotes, &s.CountingRules, &s.ReassignmentRules, &s.EvidenceReference} {
 		*v = strings.TrimSpace(*v)
@@ -68,8 +72,8 @@ func validateSubscription(s *subscription) error {
 		}
 	}
 	// Product is the agreement's name as the contract gives it, and optional.
-	if s.ProviderID == 0 || s.Quantity < 0 {
-		return fail("Choose a platform and a nonnegative quantity")
+	if s.ProviderID == 0 || s.Quantity < 0 || s.Quantity > maxSeats {
+		return fail("Choose a platform and a seat quantity from 0 to 1,000,000")
 	}
 	if s.Policy != "unverified" && s.Policy != "non_reusable" && s.Policy != "term_reusable" {
 		return fail("Choose a valid license policy")
@@ -284,6 +288,9 @@ func validateAllocation(a allocation) error {
 	if a.Quantity < 1 {
 		return fail("Assign at least 1 seat to this facility")
 	}
+	if a.Quantity > maxSeats {
+		return fail("Seat quantities must be 1,000,000 or fewer")
+	}
 	if a.Policy == "non_reusable" || a.Policy == "unverified" {
 		if a.StartsAt != nil || a.EndsAt != nil {
 			return fail("Non-reusable seats do not use a license term")
@@ -431,6 +438,8 @@ func subscriptionInputErrors(s subscription) map[string]string {
 	}
 	if s.Quantity < 0 {
 		out["quantity"] = "Purchased seats must be zero or a positive whole number."
+	} else if s.Quantity > maxSeats {
+		out["quantity"] = "Purchased seats must be 1,000,000 or fewer."
 	}
 	if s.Policy != "unverified" && s.Policy != "non_reusable" && s.Policy != "term_reusable" {
 		out["policy"] = "Select a license policy."

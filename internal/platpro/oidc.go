@@ -582,6 +582,11 @@ func (s *server) handleClients(w http.ResponseWriter, r *http.Request) error {
 	if err := s.DB.WithContext(r.Context()).Order("id").Find(&clients).Error; err != nil {
 		return err
 	}
+	// The list leaves out secrets; one client's own read has its secret,
+	// which Canvas setup shows.
+	for i := range clients {
+		clients[i].ClientSecret = ""
+	}
 	writeData(w, http.StatusOK, clients)
 	return nil
 }
