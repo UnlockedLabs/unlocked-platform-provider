@@ -183,6 +183,7 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 		return 0, providerFailed(providers.OpListEnrollments, e, "LMS enrollment lookup failed; access remains unverified")
 	}
 	unresolved, matched := 0, 0
+	var failed error
 	for _, enrollment := range list {
 		if ctx.Err() != nil {
 			return unresolved, fail("Operation interrupted; retry required")
@@ -216,7 +217,14 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 		}
 		db.Model(&courseOperation{}).Where("id=?", o.ID).Update("updated_at", time.Now())
 		if e := w.applyEnrollment(ctx, o, p, c, res, enrollment, desired); e != nil {
-			return unresolved, e
+			// One resident's failure doesn't stop the others' changes; the
+			// operation still fails, and its retry redoes only what's left.
+			if errors.Is(e, errSuperseded) || ctx.Err() != nil {
+				return unresolved, e
+			}
+			if failed == nil {
+				failed = e
+			}
 		}
 	}
 	if signIn && o.Action == "suspend" {
@@ -246,6 +254,9 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 		if e := w.applyEnrollment(ctx, o, p, c, res, sr.SuspendedEnrollment(res.ExternalUserID, o.CourseID), "active"); e != nil {
 			return unresolved, e
 		}
+	}
+	if failed != nil {
+		return unresolved, failed
 	}
 	if unresolved > 0 {
 		return unresolved, fail("Mapped enrollments processed; unmapped or ambiguous LMS enrollments remain unverified")

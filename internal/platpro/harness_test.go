@@ -117,19 +117,21 @@ type fakeLMS struct {
 	failEnroll  bool
 	failCreate  bool
 	// drift is what RestrictionsChanged reports as changed on the platform.
-	drift       []string
-	failChange  bool
-	loseReply   bool
-	launchURL   string
-	progress    providers.LearningProgress
-	restriction providers.RestrictionResult
-	lastEnroll  providers.EnrollmentRequest
-	nextID      int
-	lastSetup   providers.SetupRequest
-	lastStudent providers.StudentRequest
-	lastLaunch  providers.LaunchRequest
-	signIn      *providers.SignInForm
-	endSignIns  []string
+	drift      []string
+	failChange bool
+	// failChangeFor fails state changes to this one enrollment only.
+	failChangeFor string
+	loseReply     bool
+	launchURL     string
+	progress      providers.LearningProgress
+	restriction   providers.RestrictionResult
+	lastEnroll    providers.EnrollmentRequest
+	nextID        int
+	lastSetup     providers.SetupRequest
+	lastStudent   providers.StudentRequest
+	lastLaunch    providers.LaunchRequest
+	signIn        *providers.SignInForm
+	endSignIns    []string
 	// duringEndSignIn, when set, runs while a rotation is in progress.
 	duringEndSignIn func()
 }
@@ -211,7 +213,7 @@ func (f *fakeLMS) CreateEnrollment(_ context.Context, r providers.EnrollmentRequ
 func (f *fakeLMS) ChangeEnrollmentState(_ context.Context, r providers.EnrollmentStateRequest) (providers.Enrollment, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.failChange {
+	if f.failChange || (f.failChangeFor != "" && r.EnrollmentID == f.failChangeFor) {
 		return providers.Enrollment{}, errors.New("upstream offline")
 	}
 	for i := range f.enrollments {

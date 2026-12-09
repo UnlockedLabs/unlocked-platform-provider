@@ -389,6 +389,33 @@ func TestResumeSaysWhyTheSeatCantBeUsed(t *testing.T) {
 		"This resident has no active seat. Enroll them in the course again instead.")
 }
 
+// TestOneFailedSuspensionDoesNotStopTheOthers checks a withdrawal suspends
+// every other resident's enrollment when one resident's change fails, and
+// still reports the failure.
+func TestOneFailedSuspensionDoesNotStopTheOthers(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	f.enroll(102, "5")
+	var first, second courseAssignment
+	f.db.Where("user_id=101").Take(&first)
+	f.db.Where("user_id=102").Take(&second)
+	f.lms.mu.Lock()
+	f.lms.failChangeFor = first.EnrollmentID
+	f.lms.mu.Unlock()
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	f.worker().ProcessOne(context.Background())
+	if f.lms.state(second.EnrollmentID) != "inactive" {
+		t.Fatal("one resident's failure stopped another's suspension")
+	}
+	var op courseOperation
+	f.db.Where("action='suspend'").Take(&op)
+	if op.Status != "failed" {
+		t.Fatalf("failure not reported: %+v", op)
+	}
+}
+
 func TestLostReplyReconcilesWithoutRepeatingTheChange(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)
