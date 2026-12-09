@@ -123,8 +123,11 @@ func resume(ctx context.Context, db *gorm.DB, provider, facility, actor, user ui
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("provider_id=? AND facility_id=? AND course_id=? AND decision='approved'", provider, facility, course).First(&p).Error; e != nil {
 			return fail("course must be approved before resuming")
 		}
+		// A withdrawal from before the course was approved again still runs,
+		// but skips residents whose access is wanted again, so it doesn't
+		// hold up a resume; one from this approval's revision does.
 		var pending int64
-		if e := tx.Model(&courseOperation{}).Where("provider_id=? AND facility_id=? AND course_id=? AND action='suspend' AND status IN ?", provider, facility, course, []string{"pending", "running", "failed"}).Count(&pending).Error; e != nil {
+		if e := tx.Model(&courseOperation{}).Where("provider_id=? AND facility_id=? AND course_id=? AND action='suspend' AND status IN ? AND revision >= ?", provider, facility, course, []string{"pending", "running", "failed"}, p.Revision).Count(&pending).Error; e != nil {
 			return e
 		}
 		if pending > 0 {

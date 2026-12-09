@@ -416,6 +416,30 @@ func TestOneFailedSuspensionDoesNotStopTheOthers(t *testing.T) {
 	}
 }
 
+// TestOldFailedWithdrawalDoesNotBlockEnrolling checks a withdrawal that
+// failed before the course was approved again doesn't stop enrolling in it.
+func TestOldFailedWithdrawalDoesNotBlockEnrolling(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	f.lms.mu.Lock()
+	f.lms.failChange = true
+	f.lms.mu.Unlock()
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	f.worker().ProcessOne(context.Background())
+	if f.count("lms_course_operations", "action='suspend' AND status='failed'") != 1 {
+		t.Fatal("withdrawal didn't fail")
+	}
+	f.lms.mu.Lock()
+	f.lms.failChange = false
+	f.lms.mu.Unlock()
+	f.approve("5")
+	if code, msg, _ := f.enroll(102, "5"); code != 200 {
+		t.Fatal("an old failed withdrawal blocked enrolling:", msg)
+	}
+}
+
 func TestLostReplyReconcilesWithoutRepeatingTheChange(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)

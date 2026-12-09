@@ -372,10 +372,16 @@ func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) er
 }
 
 // enrollmentBlocked refuses an enrollment while the course has suspensions
-// pending or the resident's earlier access to it is still closing.
+// pending from its current approval or the resident's earlier access to it
+// is still closing. A withdrawal from before the course was approved again
+// skips residents enrolled since, so it doesn't block.
 func enrollmentBlocked(tx *gorm.DB, provider, f, user uint, course string) error {
+	var revision int64
+	if e := tx.Model(&coursePolicy{}).Where("provider_id=? AND facility_id=? AND course_id=?", provider, f, course).Select("COALESCE(MAX(revision),0)").Scan(&revision).Error; e != nil {
+		return e
+	}
 	var pendingSuspensions int64
-	if e := tx.Model(&courseOperation{}).Where("provider_id=? AND facility_id=? AND course_id=? AND action='suspend' AND status IN ?", provider, f, course, []string{"pending", "running", "failed"}).Count(&pendingSuspensions).Error; e != nil {
+	if e := tx.Model(&courseOperation{}).Where("provider_id=? AND facility_id=? AND course_id=? AND action='suspend' AND status IN ? AND revision >= ?", provider, f, course, []string{"pending", "running", "failed"}, revision).Count(&pendingSuspensions).Error; e != nil {
 		return e
 	}
 	if pendingSuspensions > 0 {
