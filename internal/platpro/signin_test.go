@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
@@ -398,11 +399,29 @@ func TestOneResidentsSignInFailureHoldsUpNoOneElse(t *testing.T) {
 	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "active" || a.EnrollmentID != "GED_ACADEMY:"+account {
 		t.Fatal("another resident's failure stopped this sign-in being confirmed", a)
 	}
+	// A withdrawal still ends the access of everyone it can check. The
+	// resident whose sign-in couldn't be checked may have signed in, so
+	// their course stays awaiting, not marked ended, and the withdrawal
+	// fails to be retried.
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "withdrawn"})
 	f.worker().ProcessOne(context.Background())
+	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "inactive" {
+		t.Fatal("another resident's failure stopped this withdrawal", a)
+	}
+	if a := f.assignment(102, "GED_ACADEMY"); a.Observed != observedAwaitingSignIn {
+		t.Fatal("an unchecked resident's course was marked ended", a)
+	}
 	var op courseOperation
 	f.db.Where("action='suspend' AND provider_id=2").Take(&op)
+	if op.Status != "failed" || !strings.Contains(op.Message, "couldn't be checked") {
+		t.Fatalf("withdrawal didn't report the unchecked resident: %+v", op)
+	}
+	// Once the resident's links are fixed, a retry finishes it.
+	coreExec(t, f.owner, `DELETE FROM provider.provider_user_mappings WHERE user_id=102 AND external_user_id='x2'`)
+	f.ok(warden, "POST", "/api/platform-provider/providers/2/operations/"+itoa(op.ID)+"/retry?facility_id=1", nil)
+	f.worker().ProcessOne(context.Background())
+	f.db.Where("id=?", op.ID).Take(&op)
 	if op.Status != "confirmed" {
-		t.Fatalf("withdrawal failed on another resident's sign-in: %+v", op)
+		t.Fatalf("retry didn't finish the withdrawal: %+v", op)
 	}
 }

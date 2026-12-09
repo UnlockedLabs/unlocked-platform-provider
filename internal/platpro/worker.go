@@ -167,9 +167,16 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 	// On a sign-in provisioning platform, residents who have signed in since
 	// the last check are linked first, so their enrollments are found below.
 	sp, signIn := signInProvisioning(c)
+	// Residents whose first sign-in couldn't be checked: they may have
+	// signed in and have access, so they're left as awaiting and the
+	// operation is retried.
+	var unchecked []uint
 	if signIn {
-		if e := w.s.confirmSignIns(ctx, p, c, o.FacilityID); e != nil {
+		if unchecked, e = w.s.confirmSignIns(ctx, p, c, o.FacilityID); e != nil {
 			return 0, e
+		}
+		if o.UserID != 0 && slices.Contains(unchecked, o.UserID) {
+			return 0, fail("This resident's sign-in to the platform couldn't be checked; retry required")
 		}
 		if o.Action == "resume" {
 			return 0, w.resumeAtSignIn(ctx, o, p, c, sp)
@@ -236,6 +243,9 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 			if o.UserID != 0 {
 				q = q.Where("user_id=?", o.UserID)
 			}
+			if len(unchecked) > 0 {
+				q = q.Where("user_id NOT IN ?", unchecked)
+			}
 			// Never created at the platform: the resident hasn't signed in.
 			return q.Updates(map[string]any{"observed": "inactive", "updated_at": time.Now()}).Error
 		}); e != nil {
@@ -257,6 +267,9 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 	}
 	if failed != nil {
 		return unresolved, failed
+	}
+	if o.Action == "suspend" && len(unchecked) > 0 {
+		return unresolved, fail("Some residents' sign-in to the platform couldn't be checked, so their access isn't confirmed ended; retry required")
 	}
 	if unresolved > 0 {
 		return unresolved, fail("Mapped enrollments processed; unmapped or ambiguous LMS enrollments remain unverified")

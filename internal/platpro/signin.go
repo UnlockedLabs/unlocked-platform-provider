@@ -116,25 +116,28 @@ func rekeyAwaiting(tx *gorm.DB, provider uint, sp providers.SignInProvisioning, 
 // confirmSignIns links the facility's residents awaiting a first sign-in who
 // have since signed in, and records the courses the platform gave them. One
 // resident's failure, such as two account links or a platform timeout, is
-// logged and retried later, without holding up the others or the caller.
-func (s *server) confirmSignIns(ctx context.Context, p platform, c providers.Connector, f uint) error {
+// logged and doesn't hold up the others; those residents are returned, since
+// whether they've signed in is unknown until a retry succeeds.
+func (s *server) confirmSignIns(ctx context.Context, p platform, c providers.Connector, f uint) ([]uint, error) {
 	sp, ok := signInProvisioning(c)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	var waiting []uint
 	if e := s.DB.WithContext(ctx).Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND observed=?", p.ID, f, observedAwaitingSignIn).Distinct().Pluck("user_id", &waiting).Error; e != nil {
-		return e
+		return nil, e
 	}
+	var unchecked []uint
 	for _, user := range waiting {
 		if e := s.confirmSignIn(ctx, p, sp, f, user); e != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return nil, ctx.Err()
 			}
 			slog.Warn("sign-in confirmation failed; will retry", "provider_id", p.ID, "facility_id", f, "user_id", user, "error", e)
+			unchecked = append(unchecked, user)
 		}
 	}
-	return nil
+	return unchecked, nil
 }
 
 // confirmSignIn does confirmSignIns' work for one resident.
@@ -183,7 +186,7 @@ func (s *server) sweepSignIns(ctx context.Context) {
 	for _, scope := range scopes {
 		p, c, e := s.openPlatform(ctx, scope.ProviderID, providers.OpListCourses)
 		if e == nil {
-			e = s.confirmSignIns(ctx, p, c, scope.FacilityID)
+			_, e = s.confirmSignIns(ctx, p, c, scope.FacilityID)
 		}
 		if e != nil {
 			slog.Warn("sign-in confirmation failed; will retry", "provider_id", scope.ProviderID, "facility_id", scope.FacilityID, "error", e)
