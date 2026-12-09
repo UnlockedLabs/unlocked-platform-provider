@@ -104,8 +104,8 @@ func redirectURIs(p platform, browserOrigin string) []string {
 }
 
 // outsideCallTimeout bounds each call registration makes to Hydra or Canvas.
-// Registration makes at most three (recreate: delete, create, Canvas), so it
-// answers well within Platform Setup's 30-second request limit.
+// Registration makes at most two (create, Canvas), so it answers well within
+// Platform Setup's 30-second request limit.
 const outsideCallTimeout = 8 * time.Second
 
 func (s *server) hydraClient() *http.Client {
@@ -264,23 +264,6 @@ func (s *server) syncRedirectURIs(ctx context.Context, p platform) error {
 		}
 	}
 	return nil
-}
-
-// deleteHydraClient removes a client from Hydra. As in Provider Platforms, a
-// failure is only logged: the client is replaced either way.
-func (s *server) deleteHydraClient(ctx context.Context, clientID string) {
-	req, err := http.NewRequestWithContext(ctx, "DELETE", s.OIDC.HydraAdminURL+"/admin/clients/"+url.PathEscape(clientID), nil)
-	if err != nil {
-		slog.Warn("hydra client delete failed", "error", err)
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+s.OIDC.OryToken)
-	resp, err := s.hydraClient().Do(req)
-	if err != nil {
-		slog.Warn("hydra client delete failed", "error", err)
-		return
-	}
-	_ = resp.Body.Close()
 }
 
 // registerCanvasLogin creates the Canvas authentication provider that sends
@@ -559,42 +542,6 @@ func (s *server) clientByPath(r *http.Request) (oidcClient, error) {
 		return oidcClient{}, fail("Client not found")
 	}
 	return c, err
-}
-
-func (s *server) handleRecreateClient(w http.ResponseWriter, r *http.Request) error {
-	if err := s.requireOIDC(); err != nil {
-		return err
-	}
-	existing, err := s.clientByPath(r)
-	if err != nil {
-		return err
-	}
-	p, found, err := s.anyPlatform(r.Context(), existing.ProviderPlatformID)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return fail("Platform not found")
-	}
-	if p.Type == providerplatforms.Kolibri {
-		return errKolibriSignIn
-	}
-	s.deleteHydraClient(r.Context(), existing.ClientID)
-	err = s.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Delete(&oidcClient{}, existing.ID).Error; err != nil {
-			return err
-		}
-		return tx.Model(&platform{}).Where("id = ?", p.ID).Updates(map[string]any{"external_auth_provider_id": "", "updated_at": time.Now()}).Error
-	})
-	if err != nil {
-		return err
-	}
-	c, err := s.newClient(r.Context(), p, true, callerClaims(r).UserID)
-	if err != nil {
-		return err
-	}
-	writeData(w, http.StatusCreated, s.clientToResponse(c))
-	return nil
 }
 
 func (s *server) handleClients(w http.ResponseWriter, r *http.Request) error {

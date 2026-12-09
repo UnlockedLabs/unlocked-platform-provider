@@ -150,7 +150,6 @@ func (s *server) routes(mux *http.ServeMux) {
 	s.handle(mux, "GET /api/platform-provider/oidc/clients", systemAdmin, s.handleClients)
 	s.handle(mux, "POST /api/platform-provider/oidc/clients", systemAdmin, s.handleRegisterClient)
 	s.handle(mux, "GET /api/platform-provider/oidc/clients/{id}", systemAdmin, s.handleClient)
-	s.handle(mux, "POST /api/platform-provider/oidc/clients/{id}/recreate", systemAdmin, s.handleRecreateClient)
 	s.handle(mux, "GET /api/platform-provider/subscriptions", systemAdmin, s.handleSubscriptions)
 	s.handle(mux, "POST /api/platform-provider/subscriptions/test", systemAdmin, s.handleSetupCheck)
 	s.handle(mux, "PUT /api/platform-provider/subscriptions", systemAdmin, s.handleSubscriptionSave)

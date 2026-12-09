@@ -292,23 +292,6 @@ func TestSignOnRegistration(t *testing.T) {
 	if got := f.ssoCheck(); got != "pass" {
 		t.Fatal("sso_registration after registering:", got)
 	}
-
-	// Recreate replaces the Hydra client and the Canvas registration.
-	var clients []oidcClient
-	_ = json.Unmarshal(f.ok(central, "GET", "/api/platform-provider/oidc/clients", nil), &clients)
-	if len(clients) != 1 {
-		t.Fatal(clients)
-	}
-	_ = json.Unmarshal(f.ok(central, "POST", "/api/platform-provider/oidc/clients/"+itoa(clients[0].ID)+"/recreate", nil), &resp)
-	_, _, deleted := hydra.seen()
-	if resp.ClientID != "client-2" || len(deleted) != 1 || deleted[0] != "client-1" || cv.form.Get("client_id") != "client-2" {
-		t.Fatalf("%+v deleted=%v", resp, deleted)
-	}
-	var live int
-	_ = f.owner.QueryRow("SELECT count(*) FROM provider.oidc_clients WHERE deleted_at IS NULL").Scan(&live)
-	if live != 1 {
-		t.Fatal("old client not removed:", live)
-	}
 }
 
 func TestFailedCanvasRegistrationKeepsClient(t *testing.T) {
