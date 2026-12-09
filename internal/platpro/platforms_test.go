@@ -294,22 +294,37 @@ func TestSignOnRegistration(t *testing.T) {
 	}
 }
 
-func TestFailedCanvasRegistrationKeepsClient(t *testing.T) {
+// TestFailedCanvasRegistrationCanBeFinished checks a registration whose
+// Canvas step fails keeps the client and says so, and that registering again
+// finishes only the Canvas step, with the same client.
+func TestFailedCanvasRegistrationCanBeFinished(t *testing.T) {
 	f, _, cv := oidcFixture(t)
 	cv.fail = true
-	f.ok(central, "POST", "/api/platform-provider/oidc/clients", map[string]any{"provider_platform_id": 1, "auto_register": true})
+	register := map[string]any{"provider_platform_id": 1, "auto_register": true}
+	f.refused(central, "POST", "/api/platform-provider/oidc/clients", register, errCanvasLoginNotRegistered.Error())
 	p, _, _ := (&server{Config: f.cfg}).anyPlatform(t.Context(), 1)
 	var clients int
 	_ = f.owner.QueryRow("SELECT count(*) FROM provider.oidc_clients").Scan(&clients)
 	if p.ExternalAuthProviderID != "" || clients != 1 {
 		t.Fatal(p.ExternalAuthProviderID, clients)
 	}
+	// Still failing: the same answer, and no second client.
+	f.refused(central, "POST", "/api/platform-provider/oidc/clients", register, errCanvasLoginNotRegistered.Error())
+	cv.fail = false
+	var resp clientResponse
+	_ = json.Unmarshal(f.ok(central, "POST", "/api/platform-provider/oidc/clients", register), &resp)
+	p, _, _ = (&server{Config: f.cfg}).anyPlatform(t.Context(), 1)
+	_ = f.owner.QueryRow("SELECT count(*) FROM provider.oidc_clients").Scan(&clients)
+	if p.ExternalAuthProviderID == "" || clients != 1 || resp.ClientID != "client-1" || cv.form.Get("client_id") != "client-1" {
+		t.Fatalf("not finished: provider %q, clients %d, %+v", p.ExternalAuthProviderID, clients, resp)
+	}
+	f.refused(central, "POST", "/api/platform-provider/oidc/clients", register, "Client already registered")
 }
 
 func TestCanvasRegistrationOnlyToAllowedOrigin(t *testing.T) {
 	f, _, cv := oidcFixture(t)
 	f.setPlatform(1, map[string]any{"base_url": "https://elsewhere.example.org"})
-	f.ok(central, "POST", "/api/platform-provider/oidc/clients", map[string]any{"provider_platform_id": 1, "auto_register": true})
+	f.refused(central, "POST", "/api/platform-provider/oidc/clients", map[string]any{"provider_platform_id": 1, "auto_register": true}, errCanvasLoginNotRegistered.Error())
 	if cv.target != "" {
 		t.Fatal("contacted a platform outside the allowed list:", cv.target)
 	}

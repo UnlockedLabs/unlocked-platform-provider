@@ -458,10 +458,15 @@ func numericID(s string) bool {
 	return err == nil && n > 0
 }
 
+// errCanvasLoginNotRegistered is the answer when UnlockEd's client is saved
+// but Canvas refused its authentication provider; registering again retries
+// only the Canvas step.
+var errCanvasLoginNotRegistered = fail("UnlockEd's sign-in client is saved, but Canvas didn't accept UnlockEd as a sign-in provider. Check that the platform's access token can manage authentication providers and that its address is allowed, then register resident sign-in again.")
+
 // newClient registers p with Hydra, records the client, and with autoRegister
 // stores the Canvas authentication provider's ID. As in Provider Platforms, a
-// failed Canvas registration still keeps the client; the setup check reports
-// the empty external_auth_provider_id.
+// failed Canvas registration still keeps the client, and the caller is told:
+// registering again finishes only the Canvas step (finishCanvasLogin).
 func (s *server) newClient(ctx context.Context, p platform, autoRegister bool, actor uint) (oidcClient, error) {
 	c, err := s.createHydraClient(ctx, p)
 	if err != nil {
@@ -469,9 +474,10 @@ func (s *server) newClient(ctx context.Context, p platform, autoRegister bool, a
 		return oidcClient{}, fail("UnlockEd's sign-in server could not register this platform. Try again, and contact support if it continues.")
 	}
 	external := ""
-	if autoRegister && (p.Type == providerplatforms.CanvasOSS || p.Type == providerplatforms.CanvasCloud) {
-		if external, err = s.registerCanvasLogin(ctx, p, c); err != nil {
-			slog.Warn("Canvas authentication provider registration failed", "platform", p.ID, "error", err)
+	var canvasErr error
+	if autoRegister && isCanvas(p.Type) {
+		if external, canvasErr = s.registerCanvasLogin(ctx, p, c); canvasErr != nil {
+			slog.Warn("Canvas authentication provider registration failed", "platform", p.ID, "error", canvasErr)
 		}
 	}
 	if actor != 0 {
@@ -483,6 +489,25 @@ func (s *server) newClient(ctx context.Context, p platform, autoRegister bool, a
 		}
 		return tx.Model(&platform{}).Where("id = ?", p.ID).Updates(map[string]any{"external_auth_provider_id": external, "updated_at": time.Now()}).Error
 	})
+	if err == nil && canvasErr != nil {
+		return c, errCanvasLoginNotRegistered
+	}
+	return c, err
+}
+
+// finishCanvasLogin registers Canvas's authentication provider for p's saved
+// client, for a registration whose Canvas step failed.
+func (s *server) finishCanvasLogin(ctx context.Context, p platform, oidcID uint) (oidcClient, error) {
+	var c oidcClient
+	if err := s.DB.WithContext(ctx).Where("id = ?", oidcID).Take(&c).Error; err != nil {
+		return oidcClient{}, err
+	}
+	external, err := s.registerCanvasLogin(ctx, p, c)
+	if err != nil {
+		slog.Warn("Canvas authentication provider registration failed", "platform", p.ID, "error", err)
+		return oidcClient{}, errCanvasLoginNotRegistered
+	}
+	err = s.DB.WithContext(ctx).Model(&platform{}).Where("id = ? AND external_auth_provider_id = ''", p.ID).Updates(map[string]any{"external_auth_provider_id": external, "updated_at": time.Now()}).Error
 	return c, err
 }
 
@@ -519,6 +544,14 @@ func (s *server) handleRegisterClient(w http.ResponseWriter, r *http.Request) er
 	list := []platform{p}
 	if err := withOidcIDs(s.DB.WithContext(r.Context()), list); err != nil {
 		return err
+	}
+	if list[0].OidcID != 0 && p.ExternalAuthProviderID == "" && in.AutoRegister && isCanvas(p.Type) {
+		c, err := s.finishCanvasLogin(r.Context(), p, list[0].OidcID)
+		if err != nil {
+			return err
+		}
+		writeData(w, http.StatusOK, s.clientToResponse(c))
+		return nil
 	}
 	if list[0].OidcID != 0 || p.ExternalAuthProviderID != "" {
 		return fail("Client already registered")
