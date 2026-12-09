@@ -152,7 +152,11 @@ func (s *server) handleResidentPolicyApply(w http.ResponseWriter, r *http.Reques
 		if existing > 0 && reference != "" && reference != current.RoleID {
 			issues = append(issues, "Existing resident enrollments require a verified migration that preserves academic history. No enrollment was replaced; already-open LMS sessions may retain their current access.")
 		}
-		p.RoleID = reference
+		// The role is recorded once verified: an apply that needed a
+		// migration mustn't make the next one look like the same role.
+		if verified && len(issues) == 0 {
+			p.RoleID = reference
+		}
 		if verified && len(issues) == 0 {
 			p.Status = "verified"
 			now := time.Now()

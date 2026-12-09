@@ -839,14 +839,6 @@ func TestSeatsAreNotStrandedByFailedEnrollments(t *testing.T) {
 	if code, msg, _ := f.enroll(101, "5"); code != 200 {
 		t.Fatal("couldn't enroll after the seat was released:", msg)
 	}
-	// A course with a suspension pending refuses before reserving a seat.
-	coreExec(t, f.owner, "INSERT INTO provider.lms_course_operations(operation_key,provider_id,facility_id,course_id,action,revision,status,actor_id) VALUES ('test-suspend',1,1,'5','suspend',1,'pending',9)")
-	if _, msg, _ := f.enroll(102, "5"); msg != "Resolve pending course suspensions before enrolling residents" {
-		t.Fatal(msg)
-	}
-	if f.count("lms_seat_assignments", "user_id=102") != 0 {
-		t.Fatal("a refused enrollment reserved a seat")
-	}
 }
 
 // TestChangedPlatformSettingsPauseEnrollment: when a platform-wide
@@ -950,5 +942,53 @@ func TestEndAccessReleasesASeatNeverUsed(t *testing.T) {
 		var st seat
 		f.db.Where("user_id=101").Take(&st)
 		t.Fatalf("seat that gave no access not released: %+v", st)
+	}
+}
+
+// TestEndAccessKeepsAUsedSeatUsed checks a seat whose enrollment was used
+// and later removed on the platform (as Kolibri's suspension removes it)
+// stays used when access ends, under one-resident-per-seat.
+func TestEndAccessKeepsAUsedSeatUsed(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	if code, msg, _ := f.enroll(101, "5"); code != 200 {
+		t.Fatal(msg)
+	}
+	// The course is withdrawn and its suspension removes the enrollment on
+	// the platform, as on Kolibri.
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	f.worker().ProcessOne(context.Background())
+	if f.count("lms_course_assignments", "user_id=101 AND observed='inactive'") != 1 {
+		t.Fatal("withdrawal not applied")
+	}
+	f.lms.mu.Lock()
+	f.lms.enrollments = nil
+	f.lms.mu.Unlock()
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/residents/101/end-access", map[string]any{})
+	if f.count("lms_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
+		var st seat
+		f.db.Where("user_id=101").Take(&st)
+		t.Fatalf("a used seat was given back: %+v", st)
+	}
+}
+
+// TestRestrictionsNeedingMigrationStayFlagged checks enrollments recorded
+// before the facility's resident role existed keep restrictions flagged on
+// every apply, not only the first: the role is recorded once it verifies.
+func TestRestrictionsNeedingMigrationStayFlagged(t *testing.T) {
+	f := newFixture(t)
+	alloc := f.subscribe("non_reusable", 3)
+	coreExec(t, f.owner, `DELETE FROM provider.lms_resident_policies`)
+	// An enrollment recorded before any restriction role, as turning on
+	// enforcement records existing ones.
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,1,'5',101,'e-old','active','active',now())`)
+	f.lms.restriction = providers_RestrictionResult("role-9", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	for n := 1; n <= 2; n++ {
+		var p residentPolicy
+		_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"}), &p)
+		if p.Status != "needs_attention" || !strings.Contains(p.Message, "Existing resident enrollments require a verified migration") {
+			t.Fatalf("apply %d: %+v", n, p)
+		}
 	}
 }

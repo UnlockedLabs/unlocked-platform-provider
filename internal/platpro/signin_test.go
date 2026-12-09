@@ -425,3 +425,23 @@ func TestOneResidentsSignInFailureHoldsUpNoOneElse(t *testing.T) {
 		t.Fatalf("retry didn't finish the withdrawal: %+v", op)
 	}
 }
+
+// TestUncheckedSignInFailsOnlyItsOwnCourse checks a resident whose sign-in
+// can't be checked holds up only the withdrawal of a course they're waiting
+// on, not another course's at the same facility.
+func TestUncheckedSignInFailsOnlyItsOwnCourse(t *testing.T) {
+	f, _ := signInFixture(t)
+	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
+	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 102, "course_id": "GED_ACADEMY"})
+	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "WORK_ESSENTIALS"})
+	for _, id := range []string{"x1", "x2"} {
+		coreExec(t, f.owner, `INSERT INTO provider.provider_user_mappings(user_id,provider_platform_id,external_user_id,external_username) VALUES (102,2,$1,$1)`, id)
+	}
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/WORK_ESSENTIALS/approval?facility_id=1", map[string]string{"decision": "withdrawn"})
+	f.worker().ProcessOne(context.Background())
+	var op courseOperation
+	f.db.Where("action='suspend' AND provider_id=2 AND course_id='WORK_ESSENTIALS'").Take(&op)
+	if op.Status != "confirmed" {
+		t.Fatalf("another course's unchecked resident failed this withdrawal: %+v", op)
+	}
+}

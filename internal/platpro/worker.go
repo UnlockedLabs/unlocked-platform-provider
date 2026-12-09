@@ -175,6 +175,12 @@ func (w *Worker) process(ctx context.Context, o courseOperation) (int, error) {
 		if unchecked, e = w.s.confirmSignIns(ctx, p, c, o.FacilityID); e != nil {
 			return 0, e
 		}
+		// Only those waiting on this course concern this operation.
+		if len(unchecked) > 0 {
+			if e := db.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND observed=? AND user_id IN ?", o.ProviderID, o.FacilityID, o.CourseID, observedAwaitingSignIn, unchecked).Distinct().Pluck("user_id", &unchecked).Error; e != nil {
+				return 0, fail("Course access state could not be read; retry required")
+			}
+		}
 		if o.UserID != 0 && slices.Contains(unchecked, o.UserID) {
 			return 0, fail("This resident's sign-in to the platform couldn't be checked; retry required")
 		}

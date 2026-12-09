@@ -371,22 +371,11 @@ func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
-// enrollmentBlocked refuses an enrollment while the course has suspensions
-// pending from its current approval or the resident's earlier access to it
-// is still closing. A withdrawal from before the course was approved again
-// skips residents enrolled since, so it doesn't block.
+// enrollmentBlocked refuses an enrollment while the resident's earlier
+// access to the course is still closing. A withdrawal still running or
+// failed doesn't block: it's from an older approval than the one the
+// course has now, and it skips residents whose access is wanted again.
 func enrollmentBlocked(tx *gorm.DB, provider, f, user uint, course string) error {
-	var revision int64
-	if e := tx.Model(&coursePolicy{}).Where("provider_id=? AND facility_id=? AND course_id=?", provider, f, course).Select("COALESCE(MAX(revision),0)").Scan(&revision).Error; e != nil {
-		return e
-	}
-	var pendingSuspensions int64
-	if e := tx.Model(&courseOperation{}).Where("provider_id=? AND facility_id=? AND course_id=? AND action='suspend' AND status IN ? AND revision >= ?", provider, f, course, []string{"pending", "running", "failed"}, revision).Count(&pendingSuspensions).Error; e != nil {
-		return e
-	}
-	if pendingSuspensions > 0 {
-		return fail("Resolve pending course suspensions before enrolling residents")
-	}
 	var existing courseAssignment
 	if e := tx.Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=?", provider, f, course, user).Order("id DESC").First(&existing).Error; e != nil && !errors.Is(e, gorm.ErrRecordNotFound) {
 		return e
@@ -642,14 +631,15 @@ func (s *server) endAccess(ctx context.Context, p platform, f, user, actor uint,
 				}
 			}
 		}
-		// With an account but no enrollment confirmed here and none on the
-		// platform, enrolling never got as far as the platform (it failed
-		// after the account was made), so the seat gave no access.
-		var confirmedHere int64
-		if e := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND observed NOT IN ('inactive',?)", p.ID, f, user, observedAwaitingSignIn).Count(&confirmedHere).Error; e != nil {
+		// With an account but no enrollment ever recorded here (awaiting
+		// sign-in placeholders aside), enrolling failed after the account
+		// was made, so the seat gave no access. An enrollment recorded and
+		// later removed on the platform, as Kolibri's suspension does, keeps
+		// its row here and still used the seat.
+		var recordedHere int64
+		if e := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND enrollment_id NOT LIKE ?", p.ID, f, user, "%:awaiting-sign-in:%").Count(&recordedHere).Error; e != nil {
 			return e
 		}
-		touched := false
 		for _, row := range rows {
 			// Canvas courses span facilities: an enrollment the resident's
 			// new facility wants active isn't this facility's to end.
@@ -660,7 +650,6 @@ func (s *server) endAccess(ctx context.Context, p platform, f, user, actor uint,
 			if elsewhere > 0 {
 				continue
 			}
-			touched = true
 			if row.State != "inactive" {
 				verified, e := conn.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: row.StudentID, CourseID: row.CourseID, EnrollmentID: row.ID, State: "inactive"})
 				if e != nil || verified.State != "inactive" {
@@ -679,7 +668,7 @@ func (s *server) endAccess(ctx context.Context, p platform, f, user, actor uint,
 		if e := tx.Model(&courseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND observed=?", p.ID, f, user, observedAwaitingSignIn).Updates(map[string]any{"desired": "inactive", "observed": "inactive", "updated_at": time.Now()}).Error; e != nil {
 			return e
 		}
-		if found && !touched && confirmedHere == 0 {
+		if found && recordedHere == 0 {
 			neverEnrolled = true
 		}
 		st.Status = "consumed"
