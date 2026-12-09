@@ -527,11 +527,22 @@ func TestResidentRestrictionsGateEnrollmentAndLaunch(t *testing.T) {
 	if f.lms.lastEnroll.Options[RestrictionReferenceOption] != "role-7" {
 		t.Fatalf("restriction reference not passed: %+v", f.lms.lastEnroll)
 	}
-	// With an enrollment recorded, a new revision can't be verified.
+	// With an enrollment recorded, applying again updates the same role in
+	// place, which the enrollment already has, so it stays verified.
 	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"}), &p)
-	if p.Status != "needs_attention" || f.count("lms_resident_policy_events", "true") != 6 {
+	if p.Status != "verified" || p.RoleID != "role-7" || f.count("lms_resident_policy_events", "true") != 6 {
 		t.Fatalf("%+v", p)
 	}
+	if code, msg, _ := f.enroll(102, "5"); code != 200 {
+		t.Fatal("re-applying the same role blocked enrolling:", msg)
+	}
+	// A different role doesn't reach the enrollments made with the old one.
+	f.lms.restriction = providers_RestrictionResult("role-8", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"}), &p)
+	if p.Status != "needs_attention" || !strings.Contains(p.Message, "Existing resident enrollments require a verified migration") {
+		t.Fatalf("%+v", p)
+	}
+	f.lms.restriction = providers_RestrictionResult("role-7", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
 	f.refused(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "loud"}, "Choose a valid discussion restriction")
 	// Platform-wide restrictions (no reference, as Kolibri's) cover existing
 	// enrollments, so applying them again with enrollments recorded verifies.

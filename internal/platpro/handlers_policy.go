@@ -144,10 +144,12 @@ func (s *server) handleResidentPolicyApply(w http.ResponseWriter, r *http.Reques
 		if e := tx.Table("lms_course_assignments").Where("provider_id=? AND facility_id=?", a.ProviderID, a.FacilityID).Count(&existing).Error; e != nil {
 			return e
 		}
-		// Restrictions carried by each enrollment (a Canvas role) don't reach
-		// enrollments made earlier. Platform-wide ones, with no reference
-		// (Kolibri's sign-in settings), cover every enrollment at once.
-		if existing > 0 && reference != "" {
+		// Restrictions carried by each enrollment (a Canvas role) reach
+		// earlier enrollments only when the role is the one they already
+		// have, updated in place; a different role doesn't. Platform-wide
+		// ones, with no reference (Kolibri's sign-in settings), cover every
+		// enrollment at once.
+		if existing > 0 && reference != "" && reference != current.RoleID {
 			issues = append(issues, "Existing resident enrollments require a verified migration that preserves academic history. No enrollment was replaced; already-open LMS sessions may retain their current access.")
 		}
 		p.RoleID = reference
