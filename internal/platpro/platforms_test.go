@@ -17,6 +17,8 @@ import (
 	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
+
+	"github.com/UnlockedLabs/unlocked-contracts/identity"
 )
 
 func TestAccessKeyRoundTripAndPlaintextKeys(t *testing.T) {
@@ -756,4 +758,26 @@ func TestHugeSeatQuantityIsRefused(t *testing.T) {
 	if e := validateAllocation(allocation{ProviderID: 1, FacilityID: 1, Quantity: 3000000000, Policy: "unverified"}); e == nil || e.Error() != "Seat quantities must be 1,000,000 or fewer" {
 		t.Fatal(e)
 	}
+}
+
+// TestFailedLaunchShowsAPage checks Open course, which the browser opens as
+// a page, gets a readable page when the launch can't go ahead, and a page's
+// own request still gets JSON.
+func TestFailedLaunchShowsAPage(t *testing.T) {
+	f := newFixture(t)
+	path := "/api/platform-provider/providers/1/courses/5/launch"
+	req := httptest.NewRequest("GET", path, nil)
+	req.Header.Set("Authorization", "Bearer svc")
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	if err := identity.SetClaimsHeader(req, residentOne); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, req)
+	body := w.Body.String()
+	if w.Code != 400 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") ||
+		!strings.Contains(body, "<p>Apply resident restrictions for this facility on Platform Setup before enrolling residents or opening courses</p>") || !strings.Contains(body, `href="/learning-platforms/my-learning"`) {
+		t.Fatalf("%d %s %s", w.Code, w.Header().Get("Content-Type"), body)
+	}
+	f.refused(residentOne, "GET", path, nil, "Apply resident restrictions for this facility on Platform Setup before enrolling residents or opening courses")
 }

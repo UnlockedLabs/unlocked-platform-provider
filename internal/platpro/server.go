@@ -11,8 +11,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
@@ -177,7 +179,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	s.handle(mux, "POST /api/platform-provider/providers/{id}/enroll", admin, s.handleResidentEnroll)
 	s.handle(mux, "POST /api/platform-provider/providers/{id}/residents/{user}/end-access", admin, s.handleEndAccess)
 	s.handle(mux, "GET /api/platform-provider/my-learning", anyUser, s.handleMyLearning)
-	s.handle(mux, "GET /api/platform-provider/providers/{id}/courses/{course}/launch", anyUser, s.handleLaunch)
+	s.handle(mux, "GET /api/platform-provider/providers/{id}/courses/{course}/launch", anyUser, s.pageErrors(s.handleLaunch))
 	s.handle(mux, "GET /api/platform-provider/providers/{id}/courses/{course}/progress", anyUser, s.handleCourseProgress)
 }
 
@@ -198,6 +200,40 @@ func (s *server) writeFailure(w http.ResponseWriter, r *http.Request, err error)
 	}
 	slog.Error("platpro request failed", "method", r.Method, "path", r.URL.Path, "error", err)
 	writeError(w, http.StatusInternalServerError, "The request could not be completed. Try again, and contact support if it continues.")
+}
+
+// launchErrorPage is what a resident's Open course window shows when the
+// launch can't go ahead, instead of the JSON a page's request gets.
+var launchErrorPage = template.Must(template.New("launch-error").Parse(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Course unavailable</title>
+<style>body{font-family:system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 1rem;line-height:1.5}</style></head>
+<body><h1>This course couldn't be opened</h1><p>{{.Message}}</p>
+<p><a href="{{.Back}}">Back to My Learning</a></p></body></html>`))
+
+// pageErrors answers h's failures with launchErrorPage when the browser is
+// opening the address as a page, as Open course does; other requests get
+// the usual JSON.
+func (s *server) pageErrors(h func(http.ResponseWriter, *http.Request) error) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		err := h(w, r)
+		if err == nil || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+			return err
+		}
+		code, message := http.StatusBadRequest, ""
+		var ue userError
+		if errors.As(err, &ue) {
+			message = string(ue)
+		} else {
+			slog.Error("platpro request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+			code, message = http.StatusInternalServerError, "Something went wrong opening this course. Try again, and contact support if it continues."
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(code)
+		_ = launchErrorPage.Execute(w, map[string]string{"Message": message, "Back": myLearningPath})
+		return nil
+	}
 }
 
 // writeData uses UnlockEd's {message, data} shape so its pages read the
