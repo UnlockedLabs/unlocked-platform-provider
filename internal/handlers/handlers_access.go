@@ -51,9 +51,8 @@ func (s *server) accessScope(r *http.Request) (models.Platform, uint, *identity.
 	if f == 0 {
 		return models.Platform{}, 0, claims, fail("Select a facility before changing course access")
 	}
-	var fac models.Facility
-	if s.DB.WithContext(r.Context()).First(&fac, f).Error != nil {
-		return models.Platform{}, 0, claims, fail("Facility not found")
+	if _, e := s.store.GetFacilityByID(r.Context(), f); e != nil {
+		return models.Platform{}, 0, claims, e
 	}
 	p, e := s.enabledPlatform(r.Context(), id)
 	return p, f, claims, e
@@ -106,30 +105,11 @@ func (s *server) handleAccess(w http.ResponseWriter, r *http.Request) error {
 	if e != nil {
 		return e
 	}
-	db := s.DB.WithContext(r.Context())
-	policies := []models.CoursePolicy{}
-	operations := []models.CourseOperation{}
-	var setting models.CourseSetting
-	if e = db.Where("provider_id=? AND facility_id=?", p.ID, f).Find(&policies).Error; e != nil {
+	access, e := s.store.GetCourseAccess(r.Context(), p.ID, f)
+	if e != nil {
 		return e
 	}
-	if e = db.Where("provider_id=? AND facility_id=?", p.ID, f).Order("id DESC").Limit(100).Find(&operations).Error; e != nil {
-		return e
-	}
-	if e = db.Where("provider_id=? AND facility_id=?", p.ID, f).Limit(1).Find(&setting).Error; e != nil {
-		return e
-	}
-	// gorm fills an embedded struct only when its type name is exported.
-	type CourseAssignment models.CourseAssignment
-	type assignmentView struct {
-		CourseAssignment
-		ResidentName string `json:"resident_name"`
-	}
-	assignments := []assignmentView{}
-	if e = db.Table("lms_course_assignments a").Select("a.*,u.name_first || ' ' || u.name_last AS resident_name").Joins("JOIN users u ON u.id=a.user_id").Where("a.provider_id=? AND a.facility_id=?", p.ID, f).Scan(&assignments).Error; e != nil {
-		return e
-	}
-	writeData(w, http.StatusOK, map[string]any{"policies": policies, "operations": operations, "assignments": assignments, "enabled": setting.Enabled, "facility_id": f})
+	writeData(w, http.StatusOK, map[string]any{"policies": access.Policies, "operations": access.Operations, "assignments": access.Assignments, "enabled": access.Enabled, "facility_id": f})
 	return nil
 }
 
@@ -171,7 +151,7 @@ func (s *server) handleDecision(w http.ResponseWriter, r *http.Request) error {
 			return fail("Published course not found")
 		}
 	}
-	if e = decide(r.Context(), s.DB, p.ID, f, claims.UserID, course, in.Decision); e != nil {
+	if e = s.store.SaveCourseDecision(r.Context(), p.ID, f, claims.UserID, course, in.Decision); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "saved"})
@@ -198,7 +178,7 @@ func (s *server) reviewAccess(r *http.Request) (models.Platform, uint, *identity
 	if e != nil {
 		return p, f, claims, review{}, providerFailed(providers.OpListCourses, e, "Course inventory could not be verified")
 	}
-	rv, e := buildReview(r.Context(), s.DB.WithContext(r.Context()), p, c, f, courses, options)
+	rv, e := s.buildReview(r.Context(), p, c, f, courses, options)
 	return p, f, claims, rv, e
 }
 
@@ -226,7 +206,7 @@ func (s *server) handleEnable(w http.ResponseWriter, r *http.Request) error {
 	if in.Token == "" || in.Token != rv.Token {
 		return fail("Course approvals or enrollments changed; review again")
 	}
-	if e = enable(r.Context(), s.DB, p, f, claims.UserID, rv); e != nil {
+	if e = s.enable(r.Context(), p, f, claims.UserID, rv); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "enabled"})
@@ -242,7 +222,7 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return fail("Invalid resident")
 	}
-	if e = resume(r.Context(), s.DB, p.ID, f, claims.UserID, user, r.PathValue("course")); e != nil {
+	if e = s.store.ResumeCourseAccess(r.Context(), p.ID, f, claims.UserID, user, r.PathValue("course")); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "pending"})
@@ -258,7 +238,7 @@ func (s *server) handleRetry(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return fail("Invalid operation")
 	}
-	if e = retry(r.Context(), s.DB, p.ID, f, claims.UserID, id); e != nil {
+	if e = s.store.RetryCourseOperation(r.Context(), p.ID, f, claims.UserID, id); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "pending"})

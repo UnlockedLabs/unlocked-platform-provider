@@ -60,7 +60,7 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 		}
 		row.Name, row.Type = p.Name, string(p.Type)
 		row.Available = row.Quantity - row.Used
-		if _, err := residentPolicyRole(db, row.ProviderID, f); err != nil {
+		if _, err := database.ResidentPolicyRole(db, row.ProviderID, f); err != nil {
 			row.EnrollmentPaused = true
 		}
 		if e := database.CheckSubscription(db, models.Allocation(row.AllocationFields)); e != nil {
@@ -122,7 +122,7 @@ func enrollmentGate(tx *gorm.DB, p models.Platform, f, user, actor uint, course 
 	if tx.Where("provider_id=? AND facility_id=? AND enabled", p.ID, f).First(&a).Error != nil {
 		return res, st, fail("Seats must be allocated for this platform and facility")
 	}
-	if _, e := residentPolicyRole(tx, p.ID, f); e != nil {
+	if _, e := database.ResidentPolicyRole(tx, p.ID, f); e != nil {
 		return res, st, e
 	}
 	if e := database.CheckSubscription(tx, a); e != nil {
@@ -435,7 +435,7 @@ func reenrollAtPlatform(ctx context.Context, tx *gorm.DB, p models.Platform, con
 	if !found {
 		return providers.Enrollment{}, fail("LMS account link changed; retry the enrollment")
 	}
-	if _, e := residentPolicyRole(tx, p.ID, f); e != nil {
+	if _, e := database.ResidentPolicyRole(tx, p.ID, f); e != nil {
 		return providers.Enrollment{}, e
 	}
 	if e := require(conn, providers.OpChangeEnrollmentState); e != nil {
@@ -755,7 +755,7 @@ func (s *server) handleMyLearning(w http.ResponseWriter, r *http.Request) error 
 				_, row.SignInLaunch = c.(providers.PasswordSignIn)
 			}
 		}
-		if _, err := residentPolicyRole(db, row.ProviderID, c.FacilityID); err != nil {
+		if _, err := database.ResidentPolicyRole(db, row.ProviderID, c.FacilityID); err != nil {
 			row.LaunchReady = false
 			row.RestrictionMessage = "This platform's resident feature restrictions need attention. Launch is temporarily unavailable."
 		}

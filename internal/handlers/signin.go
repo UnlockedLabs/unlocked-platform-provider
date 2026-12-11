@@ -225,7 +225,7 @@ func enrollAtPlatform(ctx context.Context, tx *gorm.DB, p models.Platform, conn 
 	if !found {
 		return providers.Enrollment{}, fail("LMS account link changed; retry the enrollment")
 	}
-	role, e := residentPolicyRole(tx, p.ID, f)
+	role, e := database.ResidentPolicyRole(tx, p.ID, f)
 	if e != nil {
 		return providers.Enrollment{}, e
 	}

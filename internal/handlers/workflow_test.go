@@ -555,6 +555,62 @@ func TestReviewAndEnableEnforcement(t *testing.T) {
 	}
 }
 
+// TestReviewReadsThePlatformWithNoFacilityLock checks enabling enforcement
+// lists enrollments before its transaction takes the facility's scope lock.
+func TestReviewReadsThePlatformWithNoFacilityLock(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.link(1, 101, "500")
+	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "500", "5", "active")}
+	f.approve("5")
+	var rv review
+	_ = json.Unmarshal(f.ok(warden, "POST", "/api/platform-provider/providers/1/access/review", nil), &rv)
+	calls, held := 0, 0
+	f.lms.duringList = func() {
+		calls++
+		tx, err := f.owner.Begin()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		var got bool
+		if err := tx.QueryRow("SELECT pg_try_advisory_lock(hashtextextended('lms-access/1/1',0))").Scan(&got); err != nil {
+			t.Error(err)
+		}
+		if got {
+			_, _ = tx.Exec("SELECT pg_advisory_unlock(hashtextextended('lms-access/1/1',0))")
+		} else {
+			held++
+		}
+	}
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": rv.Token, "confirm": true})
+	if calls == 0 || held != 0 {
+		t.Fatalf("enrollments listed %d times, %d with the facility lock held", calls, held)
+	}
+}
+
+// TestCourseAccessDatabaseFailureIsNotAUserMessage checks a failed
+// operation or facility that can't be read answers 500, not the 400 for
+// one that doesn't exist.
+func TestCourseAccessDatabaseFailureIsNotAUserMessage(t *testing.T) {
+	f := newFixture(t)
+	retry := "/api/platform-provider/providers/1/operations/999/retry"
+	f.refused(warden, "POST", retry, nil, "Failed operation not found in this facility")
+	coreExec(t, f.owner, "ALTER TABLE provider.lms_course_operations RENAME TO lms_course_operations_gone")
+	code, msg, _ := f.call(warden, "POST", retry, nil)
+	if code != http.StatusInternalServerError || msg == "Failed operation not found in this facility" {
+		t.Fatalf("retry: got %d %q, want a 500", code, msg)
+	}
+	access := "/api/platform-provider/providers/1/access?facility_id=2"
+	f.refused(central, "GET", "/api/platform-provider/providers/1/access?facility_id=99", nil, "Facility not found")
+	coreExec(t, f.owner, "ALTER TABLE public.facilities RENAME TO facilities_gone")
+	code, msg, _ = f.call(central, "GET", access, nil)
+	if code != http.StatusInternalServerError || msg == "Facility not found" {
+		t.Fatalf("access: got %d %q, want a 500", code, msg)
+	}
+}
+
 func TestResidentRestrictionsGateEnrollmentAndLaunch(t *testing.T) {
 	f := newFixture(t)
 	alloc := f.subscribe("non_reusable", 3)

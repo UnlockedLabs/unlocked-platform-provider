@@ -128,6 +128,8 @@ type fakeLMS struct {
 	restriction   providers.RestrictionResult
 	// duringApply, when set, runs while the LMS applies restrictions.
 	duringApply func()
+	// duringList, when set, runs while the LMS lists enrollments.
+	duringList  func()
 	lastEnroll  providers.EnrollmentRequest
 	nextID      int
 	lastSetup   providers.SetupRequest
@@ -181,6 +183,9 @@ func (f *fakeLMS) ListCourses(context.Context, providers.CourseQuery) ([]provide
 }
 
 func (f *fakeLMS) ListEnrollments(_ context.Context, q providers.EnrollmentQuery) ([]providers.Enrollment, error) {
+	if f.duringList != nil {
+		f.duringList()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := []providers.Enrollment{}

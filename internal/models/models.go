@@ -180,6 +180,17 @@ type CourseAssignment struct {
 
 func (CourseAssignment) TableName() string { return "lms_course_assignments" }
 
+// CourseAssignmentView is an assignment with the resident's name, for the
+// course access page.
+type CourseAssignmentView struct {
+	CourseAssignmentFields
+	ResidentName string `json:"resident_name"`
+}
+
+// CourseAssignmentFields is CourseAssignment's columns: gorm fills an
+// embedded struct only when its type name is exported.
+type CourseAssignmentFields CourseAssignment
+
 type CourseOperation struct {
 	ID         uint      `json:"id" gorm:"primaryKey"`
 	Key        string    `json:"-" gorm:"column:operation_key"`

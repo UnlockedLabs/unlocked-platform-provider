@@ -54,7 +54,7 @@ func (w *Worker) Sweep(ctx context.Context) {
 		for _, course := range courses {
 			var count int64
 			if db.Model(&models.CoursePolicy{}).Where("provider_id=? AND facility_id=? AND course_id=?", setting.ProviderID, setting.FacilityID, course.ID).Count(&count).Error == nil && count == 0 {
-				_ = decide(ctx, w.s.DB, setting.ProviderID, setting.FacilityID, setting.ActorID, course.ID, "withdrawn")
+				_ = w.s.store.SaveCourseDecision(ctx, setting.ProviderID, setting.FacilityID, setting.ActorID, course.ID, "withdrawn")
 			}
 		}
 	}
@@ -125,7 +125,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 	if o.Action == "resume" {
 		// Restrictions that aren't applied and verified hold a resume back
 		// (retried, and shown as failed) rather than cancel it.
-		if _, e := residentPolicyRole(db, o.ProviderID, o.FacilityID); e != nil {
+		if _, e := database.ResidentPolicyRole(db, o.ProviderID, o.FacilityID); e != nil {
 			return 0, e
 		}
 		if e := stillResuming(db, o); e != nil {
@@ -264,7 +264,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 // are unchanged. A database error is returned, so the resume is retried
 // rather than cancelled.
 func resumeAllowed(db *gorm.DB, o models.CourseOperation) (bool, error) {
-	if problem, e := resumeSeatProblem(db, o.ProviderID, o.FacilityID, o.UserID); e != nil || problem != "" {
+	if problem, e := database.ResumeSeatProblem(db, o.ProviderID, o.FacilityID, o.UserID); e != nil || problem != "" {
 		return false, e
 	}
 	var p models.CoursePolicy

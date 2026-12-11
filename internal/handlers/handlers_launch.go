@@ -82,7 +82,7 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 	}
 	course := r.PathValue("course")
 	ctx := r.Context()
-	if _, e := residentPolicyRole(s.DB.WithContext(ctx), id, c.FacilityID); e != nil {
+	if _, e := s.store.GetResidentPolicyRole(ctx, id, c.FacilityID); e != nil {
 		return e
 	}
 	allowed, e := s.residentHasCourse(r, id, course)
