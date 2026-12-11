@@ -11,8 +11,6 @@ import (
 type Jobs interface {
 	// Sweep recovers interrupted operations and runs the minute's checks.
 	Sweep(context.Context)
-	// RotateSignIns replaces Kolibri sign-in passwords that are due.
-	RotateSignIns(context.Context)
 	// ProcessOne applies one queued operation and reports whether there was
 	// one.
 	ProcessOne(context.Context) bool
@@ -27,8 +25,7 @@ var (
 )
 
 // Work runs jobs until ctx is canceled: each tick it sweeps if a minute has
-// passed since the last sweep, replaces due sign-in passwords, and applies up
-// to perTick queued operations.
+// passed since the last sweep and applies up to perTick queued operations.
 func Work(ctx context.Context, jobs Jobs) {
 	ticker := time.NewTicker(tick)
 	defer ticker.Stop()
@@ -42,9 +39,6 @@ func Work(ctx context.Context, jobs Jobs) {
 				jobs.Sweep(ctx)
 				lastSweep = time.Now()
 			}
-			// A launch's sign-in password is replaced within seconds of
-			// being due, not at the next minute's sweep.
-			jobs.RotateSignIns(ctx)
 			for n := 0; n < perTick; n++ {
 				if !jobs.ProcessOne(ctx) {
 					break

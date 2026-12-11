@@ -19,7 +19,7 @@ One binary, one image:
 | Command | What it does |
 |---|---|
 | `app serve` | The API core forwards to, on `PLATFORM_PROVIDER_LISTEN`, and, when its settings are given, the signed `/v1` connector API. Waits until the database is migrated. |
-| `app worker` | Applies queued course withdrawals and resumes and retries them, sweeps enforced platforms, ends access for residents deleted in UnlockEd or moved to another facility, links accounts created at a first sign-in, re-checks Kolibri's sign-in settings, and replaces Kolibri sign-in passwords two minutes after a launch. Run one replica. Waits until the database is migrated. |
+| `app worker` | Applies queued course withdrawals and resumes and retries them, sweeps enforced platforms, ends access for residents deleted in UnlockEd or moved to another facility, links accounts created at a first sign-in, and re-checks Kolibri's sign-in settings. Run one replica. Waits until the database is migrated. |
 | `app migrate` | Runs the migrations. Run it after core's: the first moves tables core created into the `provider` schema. |
 | `app migrate-reset` | Rolls every migration back, dropping the Learning Platforms records, for core's `make migrate-fresh`. It runs only with `APP_ENV=dev`. |
 
@@ -115,9 +115,10 @@ Settings, all from the environment:
   account.
 - **Kolibri** (0.19.5, checked by the setup test) has no single sign-on. A
   launch sets a random password on the resident's own learner account and
-  serves a page that posts it to Kolibri's sign-in; two minutes later the
-  worker replaces it with one nobody is told. UnlockEd stores no Kolibri
-  passwords.
+  serves a page that posts it to Kolibri's sign-in. The password works until
+  the resident's next launch sets another; changing it sooner would sign them
+  out, since Kolibri ends a user's sessions when their password changes.
+  UnlockEd stores no Kolibri passwords.
 - **Deleted and moved residents:** when core deletes a resident or moves
   them to another facility, the worker ends their access at the old facility
   as End access would. A deleted resident's account links are removed once

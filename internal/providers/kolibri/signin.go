@@ -19,8 +19,8 @@ var SupportedVersions = []string{"0.19.5"}
 
 // SignInLaunch sets a one-time password on student's account and returns the
 // sign-in form the browser posts before opening the class. Kolibri has no
-// single sign-on; EndSignIn soon replaces the password, so UnlockEd never
-// stores one and none works twice.
+// single sign-on. UnlockEd never stores the password; the next launch replaces
+// it, which also ends the session this one started.
 func (c *Client) SignInLaunch(ctx context.Context, origin, student, class string) (providers.LaunchResult, error) {
 	base, err := browserBase(origin)
 	if err != nil {
@@ -50,17 +50,6 @@ func (c *Client) SignInLaunch(ctx context.Context, origin, student, class string
 			Fields: map[string]string{"username": a.Username, "password": password, "facility": c.facility},
 		},
 	}, nil
-}
-
-func (c *Client) EndSignIn(ctx context.Context, student string) error {
-	if !kolibriID.MatchString(student) {
-		return errors.New("Invalid Kolibri account")
-	}
-	if _, err := c.residentAccountDetails(ctx, student); err != nil {
-		return err
-	}
-	_, err := c.setPassword(ctx, student)
-	return err
 }
 
 func (c *Client) setPassword(ctx context.Context, student string) (string, error) {

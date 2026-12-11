@@ -731,7 +731,8 @@ func TestInstitutionListsActiveEnrollments(t *testing.T) {
 }
 
 // TestPasswordSignInLaunch checks that the launch page posts the one-time
-// sign-in form, and that the password is retired once due and only then.
+// sign-in form, and that nothing changes the password before the next launch,
+// since that would sign the resident out of the session the form started.
 func TestPasswordSignInLaunch(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)
@@ -753,40 +754,6 @@ func TestPasswordSignInLaunch(t *testing.T) {
 	}
 	if strings.Contains(body, `one"time<pw>`) || !strings.Contains(body, "one&#34;time&lt;pw&gt;") {
 		t.Fatal("the password must be escaped in the page", body)
-	}
-	if f.count("lms_sign_in_rotations", "provider_id=1 AND due_at > now()") != 1 {
-		t.Fatal("the launch's password rotation isn't recorded")
-	}
-	ctx := context.Background()
-	f.worker().s.rotateSignIns(ctx)
-	if len(f.lms.endSignIns) != 0 {
-		t.Fatal("rotated before it was due")
-	}
-	coreExec(t, f.owner, `UPDATE provider.lms_sign_in_rotations SET due_at = now() - interval '1 minute'`)
-	f.worker().s.rotateSignIns(ctx)
-	if len(f.lms.endSignIns) != 1 || f.count("lms_sign_in_rotations", "true") != 0 {
-		t.Fatal("due rotation not done", f.lms.endSignIns)
-	}
-	// A launch while a rotation is under way sets a new password and pushes
-	// the row out; the rotation in progress must leave that row in place.
-	coreExec(t, f.owner, `INSERT INTO provider.lms_sign_in_rotations(provider_id,student_id,due_at) SELECT provider_id,student_id,now() - interval '1 minute' FROM (VALUES (1,'`+f.lms.endSignIns[0]+`')) v(provider_id,student_id)`)
-	f.lms.duringEndSignIn = func() {
-		coreExec(t, f.owner, `UPDATE provider.lms_sign_in_rotations SET due_at = now() + interval '2 minutes'`)
-	}
-	f.worker().s.rotateSignIns(ctx)
-	f.lms.duringEndSignIn = nil
-	if f.count("lms_sign_in_rotations", "due_at > now()") != 1 {
-		t.Fatal("a newer launch's rotation was removed by the rotation in progress")
-	}
-	// A platform deleted from Platform Setup after a launch still has its
-	// password replaced.
-	rotated := len(f.lms.endSignIns)
-	coreExec(t, f.owner, `UPDATE provider.lms_sign_in_rotations SET due_at = now() - interval '1 minute'`)
-	coreExec(t, f.owner, `UPDATE provider.provider_platforms SET deleted_at = now() WHERE id = 1`)
-	f.worker().s.rotateSignIns(ctx)
-	coreExec(t, f.owner, `UPDATE provider.provider_platforms SET deleted_at = NULL WHERE id = 1`)
-	if len(f.lms.endSignIns) != rotated+1 || f.count("lms_sign_in_rotations", "true") != 0 {
-		t.Fatal("a deleted platform's sign-in password wasn't replaced")
 	}
 	// A sign-in form posting anywhere but the platform's browser address is
 	// refused.

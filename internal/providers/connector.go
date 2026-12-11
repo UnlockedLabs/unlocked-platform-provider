@@ -98,11 +98,10 @@ type ProgressConnector interface {
 }
 
 // PasswordSignIn is implemented by connectors whose launches sign the
-// student in with a one-time password (LaunchResult.SignIn). EndSignIn sets
-// a new random password nobody is told, so the one a launch used stops
-// working; the service calls it shortly after each such launch.
+// student in with a one-time password (LaunchResult.SignIn), so My Learning
+// knows to open the sign-in page before the course.
 type PasswordSignIn interface {
-	EndSignIn(ctx context.Context, studentID string) error
+	SignsInWithPassword()
 }
 
 // RestrictionsDrift is implemented by a connector whose restrictions are

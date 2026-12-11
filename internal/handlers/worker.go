@@ -25,11 +25,6 @@ type Worker struct {
 // NewWorker returns the worker for cfg. cfg.DB must be set.
 func NewWorker(cfg Config) *Worker { return &Worker{s: &server{Config: cfg}} }
 
-// RotateSignIns replaces Kolibri sign-in passwords that are due. The worker
-// runs it every few seconds, so a password is replaced soon after it's due,
-// not at the next sweep.
-func (w *Worker) RotateSignIns(ctx context.Context) { w.s.rotateSignIns(ctx) }
-
 // Sweep recovers interrupted operations, withdraws courses that appeared on an
 // enforced platform without a decision, and re-checks withdrawn courses for
 // new LMS-side enrollments.

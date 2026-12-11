@@ -132,9 +132,6 @@ type fakeLMS struct {
 	lastStudent   providers.StudentRequest
 	lastLaunch    providers.LaunchRequest
 	signIn        *providers.SignInForm
-	endSignIns    []string
-	// duringEndSignIn, when set, runs while a rotation is in progress.
-	duringEndSignIn func()
 }
 
 func newFakeLMS() *fakeLMS {
@@ -243,15 +240,7 @@ func (f *fakeLMS) RestrictionsChanged(context.Context) ([]string, error) {
 	return f.drift, nil
 }
 
-func (f *fakeLMS) EndSignIn(_ context.Context, student string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.endSignIns = append(f.endSignIns, student)
-	if f.duringEndSignIn != nil {
-		f.duringEndSignIn()
-	}
-	return nil
-}
+func (f *fakeLMS) SignsInWithPassword() {}
 
 func (f *fakeLMS) ReadProgress(context.Context, providers.LearningRecordQuery) (providers.LearningProgress, error) {
 	return f.progress, nil

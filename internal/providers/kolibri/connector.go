@@ -187,12 +187,9 @@ func (a *Adapter) LaunchStudent(ctx context.Context, r providers.LaunchRequest) 
 	return a.client.SignInLaunch(ctx, r.Options[OptionBrowserOrigin], r.StudentID, r.CourseID)
 }
 
-func (a *Adapter) EndSignIn(ctx context.Context, student string) error {
-	if a.client == nil {
-		return a.UnimplementedError(providers.OpLaunchStudent)
-	}
-	return a.client.EndSignIn(ctx, student)
-}
+// SignsInWithPassword marks Kolibri launches as signing the resident in
+// with a one-time password.
+func (*Adapter) SignsInWithPassword() {}
 
 var (
 	_ providers.Connector      = (*Adapter)(nil)

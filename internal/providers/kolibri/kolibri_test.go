@@ -700,12 +700,11 @@ func TestSignInLaunch(t *testing.T) {
 	if fields["username"] != "ue42" || fields["facility"] != facility || fields["password"] == "" || fields["password"] != mine.Password {
 		t.Fatal("the form must carry the account's new password", fields)
 	}
+	// The next launch replaces the password; until then the session the
+	// form started keeps working.
 	used := fields["password"]
-	if err := a.EndSignIn(ctx, created.ID); err != nil || mine.Password == used || mine.Password == "" {
-		t.Fatal("the launch's password must stop working", err)
-	}
 	again, err := a.LaunchStudent(ctx, providers.LaunchRequest{StudentID: created.ID, Options: providers.ProviderOptions{OptionBrowserOrigin: "https://kolibri.example"}})
-	if err != nil || again.SignIn.Fields["password"] == used || again.URL != "https://kolibri.example/learn/#/home" {
+	if err != nil || again.SignIn.Fields["password"] == used || mine.Password != again.SignIn.Fields["password"] || again.URL != "https://kolibri.example/learn/#/home" {
 		t.Fatal(again, err)
 	}
 	// The service's own account, a bad address and bad IDs are refused.
@@ -717,9 +716,6 @@ func TestSignInLaunch(t *testing.T) {
 		if _, err := a.LaunchStudent(ctx, bad); err == nil {
 			t.Fatal("accepted", bad)
 		}
-	}
-	if err := a.EndSignIn(ctx, f.users[0].ID); err == nil {
-		t.Fatal("changed the service account's password")
 	}
 }
 
