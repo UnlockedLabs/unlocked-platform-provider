@@ -19,12 +19,11 @@ var ErrEnrollmentNotFound = errors.New("enrollment not found")
 // student enrollment isn't converted to the resident role (see CONNECTORS.md).
 var ErrStaffEnrollment = errors.New("student also has a staff enrollment in the course")
 
-// Operation names a Connector method; signed requests are bound to it.
+// Operation names a Connector method.
 type Operation string
 
 const (
 	OpCheckConfiguration    Operation = "CheckConfiguration"
-	OpListStudents          Operation = "ListStudents"
 	OpCreateStudent         Operation = "CreateStudent"
 	OpDeactivateStudent     Operation = "DeactivateStudent"
 	OpListCourses           Operation = "ListCourses"
@@ -38,22 +37,10 @@ const (
 
 func Operations() []Operation {
 	return []Operation{
-		OpCheckConfiguration, OpListStudents, OpCreateStudent, OpDeactivateStudent,
+		OpCheckConfiguration, OpCreateStudent, OpDeactivateStudent,
 		OpListCourses, OpListEnrollments, OpCreateEnrollment, OpChangeEnrollmentState,
 		OpLaunchStudent, OpReadProgress, OpApplyRestrictions,
 	}
-}
-
-// Mutating reports whether an operation can change provider state, so its
-// requests need single-use request IDs. Launch counts because providers may
-// create sessions or one-time links.
-func Mutating(op Operation) bool {
-	switch op {
-	case OpCreateStudent, OpDeactivateStudent, OpCreateEnrollment, OpChangeEnrollmentState,
-		OpLaunchStudent, OpApplyRestrictions:
-		return true
-	}
-	return false
 }
 
 // Connector is the provider contract. SupportedOperations reports implemented
@@ -75,7 +62,6 @@ type ConfigurationConnector interface {
 }
 
 type StudentConnector interface {
-	ListStudents(context.Context, StudentQuery) ([]User, error)
 	CreateStudent(context.Context, StudentRequest) (ProvisionedUser, error)
 	DeactivateStudent(context.Context, StudentRef) (OperationResult, error)
 }
@@ -152,9 +138,6 @@ func (u Unimplemented) UnimplementedError(op Operation) error { return u.missing
 func (u Unimplemented) SupportedOperations() []Operation { return nil }
 func (u Unimplemented) CheckConfiguration(context.Context, SetupRequest) ([]SetupCheck, error) {
 	return nil, u.missing(OpCheckConfiguration)
-}
-func (u Unimplemented) ListStudents(context.Context, StudentQuery) ([]User, error) {
-	return nil, u.missing(OpListStudents)
 }
 func (u Unimplemented) CreateStudent(context.Context, StudentRequest) (ProvisionedUser, error) {
 	return ProvisionedUser{}, u.missing(OpCreateStudent)

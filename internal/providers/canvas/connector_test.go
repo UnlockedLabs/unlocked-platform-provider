@@ -2,7 +2,6 @@ package canvas
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -51,13 +50,10 @@ func TestAdapterOperationsAndOptions(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	for _, op := range []providers.Operation{providers.OpListStudents, providers.OpDeactivateStudent} {
+	for _, op := range []providers.Operation{providers.OpDeactivateStudent} {
 		if providers.Supports(c, op) {
 			t.Fatal("advertised", op)
 		}
-	}
-	if _, err := c.ListStudents(ctx, providers.StudentQuery{}); !errors.Is(err, providers.ErrNotImplemented) {
-		t.Fatal(err)
 	}
 	courses, err := c.ListCourses(ctx, providers.CourseQuery{})
 	if err != nil || len(courses) != 1 || courses[0].Name != "Carpentry" {

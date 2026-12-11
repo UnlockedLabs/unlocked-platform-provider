@@ -26,7 +26,6 @@ func TestUnimplementedConnectorFailsClosed(t *testing.T) {
 	ctx := context.Background()
 	calls := map[string]func() error{
 		"CheckConfiguration": func() error { _, e := a.CheckConfiguration(ctx, providers.SetupRequest{}); return e },
-		"ListStudents":       func() error { _, e := a.ListStudents(ctx, providers.StudentQuery{}); return e },
 		"CreateStudent":      func() error { _, e := a.CreateStudent(ctx, providers.StudentRequest{}); return e },
 		"DeactivateStudent":  func() error { _, e := a.DeactivateStudent(ctx, providers.StudentRef{}); return e },
 		"ListCourses":        func() error { _, e := a.ListCourses(ctx, providers.CourseQuery{}); return e },

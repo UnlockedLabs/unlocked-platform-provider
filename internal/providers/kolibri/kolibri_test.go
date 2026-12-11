@@ -439,26 +439,6 @@ func TestLongNameTruncated(t *testing.T) {
 	}
 }
 
-func TestStudentByIdentity(t *testing.T) {
-	f, c := setup(t)
-	ctx := context.Background()
-	if _, found, err := c.StudentByIdentity(ctx, identity); found || err != nil {
-		t.Fatal(found, err)
-	}
-	for i := 0; i < 250; i++ {
-		f.add(&fakeUser{Username: fmt.Sprintf("x%d", i)})
-	}
-	u := f.add(&fakeUser{Username: "ue42", IDNumber: "unlocked:" + identity})
-	got, found, err := c.StudentByIdentity(ctx, identity)
-	if err != nil || !found || got.ID != u.ID || !got.Active {
-		t.Fatal(got, found, err)
-	}
-	f.add(&fakeUser{Username: "dup", IDNumber: "unlocked:" + identity})
-	if _, _, err := c.StudentByIdentity(ctx, identity); !errors.Is(err, errSeveral) {
-		t.Fatal(err)
-	}
-}
-
 func TestEnrollment(t *testing.T) {
 	f, c := setup(t)
 	ctx := context.Background()

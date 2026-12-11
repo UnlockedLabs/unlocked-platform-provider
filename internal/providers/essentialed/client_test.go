@@ -320,7 +320,7 @@ func TestAdapterAdvertisesWhatItImplements(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, op := range providers.Operations() {
-		want := op == providers.OpCheckConfiguration || op == providers.OpListStudents || op == providers.OpListCourses || op == providers.OpListEnrollments || op == providers.OpChangeEnrollmentState || op == providers.OpReadProgress || op == providers.OpDeactivateStudent
+		want := op == providers.OpCheckConfiguration || op == providers.OpListCourses || op == providers.OpListEnrollments || op == providers.OpChangeEnrollmentState || op == providers.OpReadProgress || op == providers.OpDeactivateStudent
 		if providers.Supports(conn, op) != want {
 			t.Errorf("%s advertised %v", op, !want)
 		}
@@ -337,13 +337,10 @@ func TestAdapterAdvertisesWhatItImplements(t *testing.T) {
 	if _, err := conn.CreateStudent(context.Background(), providers.StudentRequest{ExternalID: "x"}); !errors.Is(err, providers.ErrNotImplemented) {
 		t.Fatal("CreateStudent must be not implemented", err)
 	}
-	if _, err := conn.ListStudents(context.Background(), providers.StudentQuery{ExternalID: "x"}); !errors.Is(err, providers.ErrNotImplemented) {
-		t.Fatal("filtered ListStudents must be not implemented", err)
-	}
 	if _, err := Open(providers.Connection{BaseURL: "http://api.example", AccessKey: "token"}, nil); err == nil {
 		t.Fatal("accepted plain http")
 	}
-	if d := Descriptor(); d.ID != "essential_ed" || len(d.Operations) != 7 {
+	if d := Descriptor(); d.ID != "essential_ed" || len(d.Operations) != 6 {
 		t.Fatal(d)
 	}
 }

@@ -60,6 +60,9 @@ var ErrGrantedAtSignIn = errors.New("the platform adds this course only when the
 // Switching the account off can still end it.
 var ErrPlatformRefusedWithdrawal = errors.New("the platform won't remove this course while the account keeps one only a sign-in can add")
 
+// OpFindStudent names SignInProvisioning.FindStudent in errors and logs.
+const OpFindStudent Operation = "FindStudent"
+
 // SignInProvisioning is implemented by connectors whose platform creates a
 // student's account and grants the launched course at their first SAML
 // sign-in (just-in-time provisioning). Enrolling creates nothing; the service

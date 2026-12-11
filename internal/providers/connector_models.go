@@ -11,11 +11,6 @@ type SetupRequest struct {
 	Options ProviderOptions `json:"options,omitempty"`
 }
 
-type StudentQuery struct {
-	ExternalID string          `json:"external_id,omitempty"`
-	Options    ProviderOptions `json:"options,omitempty"`
-}
-
 // StudentRequest creates a provider account. ExternalID is UnlockEd's stable
 // identifier for the student; UserNumber is for providers whose usernames
 // can't hold UnlockEd usernames.

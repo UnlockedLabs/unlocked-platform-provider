@@ -51,7 +51,7 @@ type Config struct {
 	// SAML, when empty, refuses SAML sign-in only.
 	SAML SAMLConfig
 	// AllowedOrigins lists the exact provider base URLs connectors may
-	// contact, the same list the /v1 API enforces.
+	// contact.
 	AllowedOrigins []string
 	Transport      http.RoundTripper
 	// WithdrawnRecheck is how long the worker leaves a withdrawn course

@@ -29,8 +29,7 @@ sign-in configuration, a browser address, a tenant) goes in the request's
 
 Registered providers: Canvas (`canvas/`), Essential Education
 (`essentialed/`) and Kolibri (`kolibri/`); their operations and options are
-listed in the README. Blackboard Learn (`blackboard/`) is written but not
-registered until it has been tested against a Learn site.
+listed in the README.
 
 ## Adding a provider
 
@@ -52,8 +51,7 @@ registered until it has been tested against a Learn site.
 - `ProviderOptions` carries vendor configuration identifiers, never credentials.
   Credentials arrive in the connection and go to the provider's own client
   constructor. The workflow keeps each platform's credentials encrypted on its
-  platform record; the signed `/v1` API receives them per request and keeps
-  nothing.
+  platform record.
 - Document every `Options` key the provider reads, and every restriction name
   and level it can enforce. Report unenforceable restrictions as `Unsupported`.
 - Progress counts are not universal percentages; keep unknown distinct from zero.

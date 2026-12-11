@@ -16,7 +16,6 @@ const ID = "essential_ed"
 // (providers.SignInProvisioning).
 var operations = []providers.Operation{
 	providers.OpCheckConfiguration,
-	providers.OpListStudents,
 	providers.OpListCourses,
 	providers.OpListEnrollments,
 	providers.OpChangeEnrollmentState,
@@ -61,15 +60,6 @@ func (a *Adapter) CheckConfiguration(ctx context.Context, _ providers.SetupReque
 		return nil, a.UnimplementedError(providers.OpCheckConfiguration)
 	}
 	return a.client.CheckSetup(ctx), nil
-}
-
-// ListStudents lists every student; accounts carry no UnlockEd identity to
-// filter by.
-func (a *Adapter) ListStudents(ctx context.Context, r providers.StudentQuery) ([]providers.User, error) {
-	if a.client == nil || r.ExternalID != "" {
-		return nil, a.UnimplementedError(providers.OpListStudents)
-	}
-	return a.client.Users(ctx)
 }
 
 func (a *Adapter) ListCourses(ctx context.Context, r providers.CourseQuery) ([]providers.Course, error) {

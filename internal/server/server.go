@@ -48,12 +48,10 @@ func NewHandler(v Version, app http.Handler) http.Handler {
 	return mux
 }
 
-// Listener is one server for Serve to run. With CertFile and KeyFile it
-// serves TLS.
+// Listener is one server for Serve to run.
 type Listener struct {
-	Name              string
-	Server            *http.Server
-	CertFile, KeyFile string
+	Name   string
+	Server *http.Server
 }
 
 // Serve runs the listeners until ctx is canceled or one of them fails, then
@@ -66,10 +64,6 @@ func Serve(ctx context.Context, listeners ...Listener) error {
 	for _, l := range listeners {
 		go func() {
 			slog.Info(l.Name+" listening", "addr", l.Server.Addr)
-			if l.CertFile != "" {
-				errs <- l.Server.ListenAndServeTLS(l.CertFile, l.KeyFile)
-				return
-			}
 			errs <- l.Server.ListenAndServe()
 		}()
 	}

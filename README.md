@@ -18,7 +18,7 @@ One binary, one image:
 
 | Command | What it does |
 |---|---|
-| `app serve` | The API core forwards to, on `PLATFORM_PROVIDER_LISTEN`, and, when its settings are given, the signed `/v1` connector API. Waits until the database is migrated. |
+| `app serve` | The API core forwards to, on `PLATFORM_PROVIDER_LISTEN`. Waits until the database is migrated. |
 | `app worker` | Applies queued course withdrawals and resumes and retries them, sweeps enforced platforms, ends access for residents deleted in UnlockEd or moved to another facility, links accounts created at a first sign-in, and re-checks Kolibri's sign-in settings. Run one replica. Waits until the database is migrated. |
 | `app migrate` | Runs the migrations. Run it after core's: the first moves tables core created into the `provider` schema. |
 | `app migrate-reset` | Rolls every migration back, dropping the Learning Platforms records, for core's `make migrate-fresh`. It runs only with `APP_ENV=dev`. |
@@ -33,13 +33,11 @@ Laid out like Programs and Open Content:
 | `internal/models` | The tables as Go types: the service's own `lms_*` tables, Provider Platforms' tables and the rows of core's `users` and `facilities` it reads. |
 | `internal/database` | The connection, which runs as the `provider` role (with a pool of its own for the locks held across platform calls), the migrations, and every query, as `*database.DB` methods in one `<area>_store.go` file per area. A method that checks and writes runs its own transaction, and refuses with a named error such as `ErrNoSeatsLeft`. |
 | `internal/handlers` | The `/api/platform-provider` routes and their access checks, and the HTTP side of the agreement, seat, enrollment and launch workflow, resident sign-in (SAML identity provider, Kolibri one-time passwords, Canvas sign-on registration) and the worker's jobs. They call the platforms and `internal/database`, never a query of their own, and word what the page shows, the store's refusals included (`messages.go`). |
-| `internal/handlers/signed` | The optional signed `/v1` connector API. |
 | `internal/tasks` | The worker: runs the jobs on their schedule. |
 | `internal/server` | The HTTP servers: health checks, version, graceful stop. |
 | `internal/providers` | The connector contract every platform implements (`connector.go`, see `CONNECTORS.md`) and its typed models. |
 | `internal/providers/registry` | Where connectors are registered. |
 | `internal/providers/canvas`, `essentialed`, `kolibri` | One connector per platform: its API calls, data mapping and quirks. |
-| `internal/providers/blackboard` | Blackboard Learn, written but not registered until it's tested against a Learn site. |
 
 To add a platform, implement `providers.Connector` (embed
 `providers.Unimplemented` and add the optional interfaces it supports),
@@ -78,8 +76,6 @@ Settings, all from the environment:
 | `HYDRA_ADMIN_URL`, `HYDRA_PUBLIC_URL`, `ORY_TOKEN` | UnlockEd's Hydra, where Canvas's sign-on client is registered. |
 | `CANVAS_DEV_URL` | Development only: the Hydra address Canvas's servers use when they can't reach `APP_URL`. Leave it unset in production. |
 | `SAML_IDP_ENTITY_ID` | The SAML identity provider's permanent name when `APP_URL` isn't one, such as in a local test setup. |
-| `UNLOCKED_PLATFORM_PROVIDER_ISSUER`, `UNLOCKED_PLATFORM_PROVIDER_PUBLIC_KEY` | Turn on the signed `/v1` API (an Ed25519 public key, base64). Core doesn't use it. |
-| `UNLOCKED_PLATFORM_PROVIDER_LISTEN`, `UNLOCKED_PLATFORM_PROVIDER_TLS_CERT`, `UNLOCKED_PLATFORM_PROVIDER_TLS_KEY` | Where the `/v1` API listens (the image sets `:4320`) and its TLS certificate and key, which credential requests need. |
 | `APP_VERSION`, `GIT_COMMIT`, `GIT_BRANCH` | What `/api/version` reports. CI bakes them into the image. |
 
 ## How it works with core

@@ -141,8 +141,7 @@ func (s *server) openPlatform(ctx context.Context, id uint, op providers.Operati
 }
 
 // providerFailed logs a connector error and returns msg for the page. Provider
-// errors can carry upstream detail, so they are never echoed, as the /v1 API
-// never echoes them.
+// errors can carry upstream detail, so they are never echoed.
 func providerFailed(op providers.Operation, err error, msg string) error {
 	if _, _, ok := pageMessage(err); ok {
 		return err

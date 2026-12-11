@@ -18,7 +18,6 @@ const (
 
 var operations = []providers.Operation{
 	providers.OpCheckConfiguration,
-	providers.OpListStudents,
 	providers.OpCreateStudent,
 	providers.OpListCourses,
 	providers.OpListEnrollments,
@@ -103,17 +102,6 @@ func (a *Adapter) CheckConfiguration(ctx context.Context, r providers.SetupReque
 		return nil, a.UnimplementedError(providers.OpCheckConfiguration)
 	}
 	return a.client.CheckSetup(ctx), nil
-}
-
-func (a *Adapter) ListStudents(ctx context.Context, r providers.StudentQuery) ([]providers.User, error) {
-	if a.client == nil || r.ExternalID == "" {
-		return nil, a.UnimplementedError(providers.OpListStudents)
-	}
-	u, found, err := a.client.StudentByIdentity(ctx, r.ExternalID)
-	if err != nil || !found {
-		return []providers.User{}, err
-	}
-	return []providers.User{u}, nil
 }
 
 func (a *Adapter) CreateStudent(ctx context.Context, r providers.StudentRequest) (providers.ProvisionedUser, error) {

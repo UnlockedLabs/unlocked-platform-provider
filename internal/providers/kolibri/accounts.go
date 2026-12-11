@@ -44,10 +44,6 @@ func (a account) resident(facility string) bool {
 	return kolibriID.MatchString(a.ID) && a.Facility == facility && strings.HasPrefix(a.IDNumber, markerPrefix) && len(a.Roles) == 0 && !a.IsSuperuser
 }
 
-func (a account) user(facility string) providers.User {
-	return providers.User{ID: a.ID, Username: a.Username, FirstName: a.FullName, Active: a.resident(facility)}
-}
-
 // scan returns the accounts carrying marker and the one named username.
 // Kolibri can't filter by Identifier, so every account is read.
 func (c *Client) scan(ctx context.Context, marker, username string) ([]account, *account, error) {
@@ -63,22 +59,6 @@ func (c *Client) scan(ctx context.Context, marker, username string) ([]account, 
 		}
 	})
 	return marked, named, err
-}
-
-func (c *Client) StudentByIdentity(ctx context.Context, identity string) (providers.User, bool, error) {
-	if !residentIdentity.MatchString(identity) {
-		return providers.User{}, false, errors.New("Invalid resident identity")
-	}
-	marked, _, err := c.scan(ctx, markerPrefix+identity, "")
-	switch {
-	case err != nil:
-		return providers.User{}, false, err
-	case len(marked) == 0:
-		return providers.User{}, false, nil
-	case len(marked) > 1:
-		return providers.User{}, false, errSeveral
-	}
-	return marked[0].user(c.facility), true, nil
 }
 
 var errSeveral = errors.New("Several Kolibri accounts carry this resident's UnlockEd ID. Review them in Kolibri; the resident can't sign in until only one does.")

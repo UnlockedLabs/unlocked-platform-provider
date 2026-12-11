@@ -1,6 +1,5 @@
 // Command app is the platform provider's one binary: "app serve" runs the
-// /api/platform-provider API core forwards to (and the optional signed /v1
-// API), "app worker" applies queued platform changes and runs the sweeps, and
+// /api/platform-provider API core forwards to, "app worker" applies queued platform changes and runs the sweeps, and
 // "app migrate" migrates the database ("app migrate-reset" rolls it back, for
 // development resets). serve and worker wait for the
 // migrations and stop cleanly on SIGINT or SIGTERM.
@@ -8,8 +7,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,7 +19,6 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/handlers"
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/handlers/signed"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/registry"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/server"
@@ -98,42 +94,22 @@ func migrateReset(ctx context.Context) error {
 	return nil
 }
 
-// serve runs /api/platform-provider when PLATFORM_PROVIDER_TOKEN and
-// PLATFORM_PROVIDER_DSN are set, and the signed /v1 API when
-// UNLOCKED_PLATFORM_PROVIDER_ISSUER and UNLOCKED_PLATFORM_PROVIDER_PUBLIC_KEY
-// are. Like UnlockEd's other services, /api/platform-provider is plain HTTP on
+// serve runs /api/platform-provider, which needs PLATFORM_PROVIDER_TOKEN
+// and PLATFORM_PROVIDER_DSN. Like UnlockEd's other services, /api/platform-provider is plain HTTP on
 // the private network and accepts only core's service token.
 func serve(ctx context.Context) error {
-	reg := registry.Default()
-	origins := allowedOrigins()
-	var listeners []server.Listener
 	token, dsn := os.Getenv("PLATFORM_PROVIDER_TOKEN"), os.Getenv("PLATFORM_PROVIDER_DSN")
-	if token != "" || dsn != "" {
-		if token == "" || dsn == "" {
-			return errors.New("PLATFORM_PROVIDER_TOKEN and PLATFORM_PROVIDER_DSN must be set together")
-		}
-		cfg, closeDB, err := platformConfig(ctx, token, dsn, origins, reg)
-		if err != nil {
-			return err
-		}
-		defer closeDB()
-		go handlers.ReconcileSignOn(ctx, cfg)
-		s := &http.Server{Addr: envOr("PLATFORM_PROVIDER_LISTEN", ":8080"), Handler: apiMux(cfg), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024}
-		listeners = append(listeners, server.Listener{Name: "/api/platform-provider", Server: s})
-	} else {
-		slog.Info("PLATFORM_PROVIDER_TOKEN and PLATFORM_PROVIDER_DSN not set; /api/platform-provider is disabled")
+	if token == "" || dsn == "" {
+		return errors.New("PLATFORM_PROVIDER_TOKEN and PLATFORM_PROVIDER_DSN must be set")
 	}
-	signedAPI, err := signedListener(reg, origins)
+	cfg, closeDB, err := platformConfig(ctx, token, dsn, allowedOrigins(), registry.Default())
 	if err != nil {
 		return err
 	}
-	if signedAPI != nil {
-		listeners = append(listeners, *signedAPI)
-	}
-	if len(listeners) == 0 {
-		return errors.New("nothing to serve: set PLATFORM_PROVIDER_TOKEN and PLATFORM_PROVIDER_DSN for /api/platform-provider, or UNLOCKED_PLATFORM_PROVIDER_ISSUER and UNLOCKED_PLATFORM_PROVIDER_PUBLIC_KEY for the signed /v1 API")
-	}
-	return server.Serve(ctx, listeners...)
+	defer closeDB()
+	go handlers.ReconcileSignOn(ctx, cfg)
+	s := &http.Server{Addr: envOr("PLATFORM_PROVIDER_LISTEN", ":8080"), Handler: apiMux(cfg), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024}
+	return server.Serve(ctx, server.Listener{Name: "/api/platform-provider", Server: s})
 }
 
 // work runs the worker: queued suspensions and resumes, the sweeps and
@@ -232,31 +208,6 @@ func apiMux(cfg handlers.Config) http.Handler {
 	app := http.NewServeMux()
 	app.Handle("/api/platform-provider/", handlers.Handler(cfg))
 	return server.NewHandler(server.VersionFromEnv(), app)
-}
-
-// signedListener is the signed /v1 connector API when
-// UNLOCKED_PLATFORM_PROVIDER_ISSUER and UNLOCKED_PLATFORM_PROVIDER_PUBLIC_KEY
-// are set, and nil when neither is. Core doesn't use it; it calls
-// /api/platform-provider.
-func signedListener(reg *providers.Registry, origins []string) (*server.Listener, error) {
-	rawKey, issuer := os.Getenv("UNLOCKED_PLATFORM_PROVIDER_PUBLIC_KEY"), os.Getenv("UNLOCKED_PLATFORM_PROVIDER_ISSUER")
-	if rawKey == "" && issuer == "" {
-		slog.Info("UNLOCKED_PLATFORM_PROVIDER_ISSUER and UNLOCKED_PLATFORM_PROVIDER_PUBLIC_KEY not set; the signed /v1 API is disabled")
-		return nil, nil
-	}
-	key, err := base64.StdEncoding.DecodeString(rawKey)
-	if err != nil || len(key) != ed25519.PublicKeySize || issuer == "" {
-		return nil, errors.New("UNLOCKED_PLATFORM_PROVIDER_ISSUER and UNLOCKED_PLATFORM_PROVIDER_PUBLIC_KEY (a base64 Ed25519 public key) must be set together")
-	}
-	cert, keyFile := os.Getenv("UNLOCKED_PLATFORM_PROVIDER_TLS_CERT"), os.Getenv("UNLOCKED_PLATFORM_PROVIDER_TLS_KEY")
-	if (cert == "") != (keyFile == "") {
-		return nil, errors.New("both TLS certificate and key are required")
-	}
-	if cert != "" {
-		slog.Info("signed /v1 API serves TLS; credential requests require it")
-	}
-	s := &http.Server{Addr: envOr("UNLOCKED_PLATFORM_PROVIDER_LISTEN", "127.0.0.1:4320"), Handler: signed.NewWithOptions(ed25519.PublicKey(key), issuer, signed.Options{AllowedOrigins: origins, Registry: reg}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
-	return &server.Listener{Name: "signed /v1 API", Server: s, CertFile: cert, KeyFile: keyFile}, nil
 }
 
 func allowedOrigins() []string {

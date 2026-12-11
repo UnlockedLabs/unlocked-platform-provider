@@ -39,12 +39,3 @@ func TestEmptyRegistryListsNothing(t *testing.T) {
 		t.Fatalf("expected empty non-nil list, got %#v", d)
 	}
 }
-
-func TestMutatingOperationsAreClassified(t *testing.T) {
-	reads := map[Operation]bool{OpCheckConfiguration: true, OpListStudents: true, OpListCourses: true, OpListEnrollments: true, OpReadProgress: true}
-	for _, op := range Operations() {
-		if Mutating(op) == reads[op] {
-			t.Errorf("%s classified incorrectly", op)
-		}
-	}
-}

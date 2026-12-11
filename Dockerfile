@@ -24,9 +24,7 @@ ENV GIT_BRANCH=$GIT_BRANCH
 
 COPY --from=builder /app /app
 
-# 8080: /api/platform-provider, reached through UnlockEd core. 4320: the
-# optional signed /v1 API (TLS).
-EXPOSE 8080 4320
-ENV UNLOCKED_PLATFORM_PROVIDER_LISTEN=:4320
+# 8080: /api/platform-provider, reached through UnlockEd core.
+EXPOSE 8080
 ENTRYPOINT ["/app"]
 CMD ["serve"]

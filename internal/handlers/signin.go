@@ -44,7 +44,7 @@ func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp
 	}
 	acct, found, e := sp.FindStudent(ctx, *res.KratosID)
 	if e != nil {
-		return models.UserMapping{}, false, providerFailed(providers.OpListStudents, e, "The resident's platform account could not be looked up")
+		return models.UserMapping{}, false, providerFailed(providers.OpFindStudent, e, "The resident's platform account could not be looked up")
 	}
 	if !found || acct.ID == "" {
 		return models.UserMapping{}, false, nil
