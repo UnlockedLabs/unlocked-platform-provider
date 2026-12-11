@@ -44,7 +44,7 @@ func (db *DB) GetFacilityOrgUnits(ctx context.Context, provider uint, facility *
 // account is created).
 func (db *DB) SaveFacilityOrgUnit(ctx context.Context, unit models.FacilityOrgUnit) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, unit.ProviderID, unit.FacilityID); err != nil {
+		if err := lockScope(tx, unit.ProviderID, unit.FacilityID); err != nil {
 			return err
 		}
 		var current models.FacilityOrgUnit

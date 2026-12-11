@@ -101,7 +101,7 @@ func (db *DB) FinishCourseOperation(ctx context.Context, o models.CourseOperatio
 // are unchanged. A database error is returned, so the resume is retried
 // rather than cancelled.
 func resumeAllowed(tx *gorm.DB, o models.CourseOperation) (bool, error) {
-	if problem, err := ResumeSeatProblem(tx, o.ProviderID, o.FacilityID, o.UserID); err != nil || problem != "" {
+	if problem, err := resumeSeatProblem(tx, o.ProviderID, o.FacilityID, o.UserID); err != nil || problem != "" {
 		return false, err
 	}
 	var p models.CoursePolicy
@@ -151,7 +151,7 @@ func (db *DB) GetAwaitingSignInForCourse(ctx context.Context, o models.CourseOpe
 // the platform, since the resident hasn't signed in.
 func (db *DB) EndAwaitingSignIn(ctx context.Context, o models.CourseOperation, unchecked []uint) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, o.ProviderID, o.FacilityID); err != nil {
+		if err := lockScope(tx, o.ProviderID, o.FacilityID); err != nil {
 			return err
 		}
 		q := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND desired='inactive' AND observed=?", o.ProviderID, o.FacilityID, o.CourseID, ObservedAwaitingSignIn)
@@ -187,10 +187,10 @@ type EnrollmentChange struct {
 // always queues a later suspension, never a stale activation.
 func (db *DB) PrepareEnrollmentChange(ctx context.Context, o models.CourseOperation, ch EnrollmentChange) (apply bool, err error) {
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, o.ProviderID, o.FacilityID); err != nil {
+		if err := lockScope(tx, o.ProviderID, o.FacilityID); err != nil {
 			return err
 		}
-		current, err := ResidentMappings(tx, o.ProviderID)
+		current, err := residentMappings(tx, o.ProviderID)
 		if err != nil {
 			return newGetRecordsDBError(err, "account links")
 		}
@@ -235,7 +235,7 @@ func (db *DB) PrepareEnrollmentChange(ctx context.Context, o models.CourseOperat
 func (db *DB) RecordEnrollmentChange(ctx context.Context, o models.CourseOperation, user uint, enrollmentID, observed string) error {
 	superseded := false
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, o.ProviderID, o.FacilityID); err != nil {
+		if err := lockScope(tx, o.ProviderID, o.FacilityID); err != nil {
 			return err
 		}
 		if o.Action == "resume" {
@@ -266,7 +266,7 @@ func (db *DB) RecordEnrollmentChange(ctx context.Context, o models.CourseOperati
 // awaiting their first sign-in, which gives them the course again.
 func (db *DB) ResumeAwaitingSignIn(ctx context.Context, o models.CourseOperation) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, o.ProviderID, o.FacilityID); err != nil {
+		if err := lockScope(tx, o.ProviderID, o.FacilityID); err != nil {
 			return err
 		}
 		if err := stillResuming(tx, o); err != nil {

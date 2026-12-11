@@ -136,7 +136,7 @@ func (db *DB) SaveSubscription(ctx context.Context, in *models.Subscription, act
 		}
 		var total int64
 		for _, a := range allocations {
-			if err := LockScope(tx, a.ProviderID, a.FacilityID); err != nil {
+			if err := lockScope(tx, a.ProviderID, a.FacilityID); err != nil {
 				return err
 			}
 			total += int64(a.Quantity)
@@ -196,11 +196,11 @@ func (db *DB) SaveSubscription(ctx context.Context, in *models.Subscription, act
 	})
 }
 
-// CheckSubscription checks an allocation's subscription record as central
+// checkSubscription checks an allocation's subscription record as central
 // office entered and attested it: scope, policy and dates. Nothing here
 // validates the vendor entitlement itself. It takes the caller's
 // transaction (or *gorm.DB).
-func CheckSubscription(tx *gorm.DB, a models.Allocation) error {
+func checkSubscription(tx *gorm.DB, a models.Allocation) error {
 	if a.SubscriptionID == nil {
 		return nil
 	}

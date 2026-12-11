@@ -20,12 +20,12 @@ var RestrictedPlatformTypes = map[providerplatforms.ProviderType]bool{
 	providerplatforms.Kolibri:     true,
 }
 
-// ResidentPolicyRole returns the verified restriction reference for the
+// residentPolicyRole returns the verified restriction reference for the
 // platform at the institution. A saved policy that isn't verified blocks
 // enrollment and launch, and so does a missing one on a platform whose
 // connector applies restrictions. It takes the caller's transaction (or
 // *gorm.DB).
-func ResidentPolicyRole(tx *gorm.DB, provider, facility uint) (string, error) {
+func residentPolicyRole(tx *gorm.DB, provider, facility uint) (string, error) {
 	var p models.ResidentPolicy
 	err := tx.Table("lms_resident_policies rp").Select("rp.*").Joins("JOIN lms_allocations al ON al.id=rp.allocation_id").Where("al.provider_id=? AND al.facility_id=?", provider, facility).Take(&p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -48,7 +48,7 @@ func ResidentPolicyRole(tx *gorm.DB, provider, facility uint) (string, error) {
 }
 
 func (db *DB) GetResidentPolicyRole(ctx context.Context, provider, facility uint) (string, error) {
-	return ResidentPolicyRole(db.WithContext(ctx), provider, facility)
+	return residentPolicyRole(db.WithContext(ctx), provider, facility)
 }
 
 func (db *DB) GetFacilityByID(ctx context.Context, id uint) (models.Facility, error) {
@@ -60,7 +60,7 @@ func (db *DB) GetFacilityByID(ctx context.Context, id uint) (models.Facility, er
 }
 
 func (db *DB) GetResidentMappings(ctx context.Context, provider uint) (map[string][]models.ResidentMapping, error) {
-	m, err := ResidentMappings(db.WithContext(ctx), provider)
+	m, err := residentMappings(db.WithContext(ctx), provider)
 	if err != nil {
 		return nil, newGetRecordsDBError(err, "account links")
 	}

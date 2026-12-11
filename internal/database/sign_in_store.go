@@ -71,16 +71,16 @@ func (db *DB) RekeyAwaiting(ctx context.Context, provider, user uint, enrollment
 // assignments to it, and returns the linked account.
 func (db *DB) LinkSignedInAccount(ctx context.Context, f uint, m models.UserMapping, enrollmentID func(course string) string) (models.UserMapping, error) {
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, m.ProviderPlatformID, f); err != nil {
+		if err := lockScope(tx, m.ProviderPlatformID, f); err != nil {
 			return err
 		}
-		current, linked, err := AccountFor(tx, m.ProviderPlatformID, m.UserID)
+		current, linked, err := accountFor(tx, m.ProviderPlatformID, m.UserID)
 		if err != nil {
 			return err
 		}
 		if linked {
 			m = current
-		} else if err := LinkAccount(tx, &m); err != nil {
+		} else if err := linkAccount(tx, &m); err != nil {
 			return err
 		}
 		return rekeyAwaiting(tx, m.ProviderPlatformID, m.UserID, enrollmentID)
@@ -102,7 +102,7 @@ func (db *DB) GetAwaitingSignInResidents(ctx context.Context, provider, f uint) 
 // enrollment awaiting their first sign-in.
 func (db *DB) ConfirmSignInEnrollment(ctx context.Context, provider, f, user uint, enrollmentID, course, observed string) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, provider, f); err != nil {
+		if err := lockScope(tx, provider, f); err != nil {
 			return err
 		}
 		r := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND enrollment_id=? AND observed=?", provider, f, user, enrollmentID, ObservedAwaitingSignIn).Updates(map[string]any{"observed": observed, "updated_at": time.Now()})

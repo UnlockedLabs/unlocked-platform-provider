@@ -68,7 +68,7 @@ func (db *DB) SaveAllocation(ctx context.Context, in *models.Allocation, actor u
 		if err := lockSubscriptions(tx); err != nil {
 			return err
 		}
-		if err := LockScope(tx, in.ProviderID, in.FacilityID); err != nil {
+		if err := lockScope(tx, in.ProviderID, in.FacilityID); err != nil {
 			return err
 		}
 		if in.ProviderID == 0 {

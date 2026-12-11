@@ -20,9 +20,9 @@ func (db *DB) GetFacilityAllocationsInUse(ctx context.Context, facility uint) ([
 	return rows, nil
 }
 
-// CheckAllocationSubscription is CheckSubscription outside a transaction.
+// CheckAllocationSubscription is checkSubscription outside a transaction.
 func (db *DB) CheckAllocationSubscription(ctx context.Context, a models.Allocation) error {
-	return CheckSubscription(db.WithContext(ctx), a)
+	return checkSubscription(db.WithContext(ctx), a)
 }
 
 // Institution is the institution page's residents, their seats, recent

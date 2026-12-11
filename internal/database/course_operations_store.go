@@ -19,7 +19,7 @@ func (db *DB) SaveCourseDecision(ctx context.Context, provider, facility, actor 
 		return refuse("invalid decision")
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, provider, facility); err != nil {
+		if err := lockScope(tx, provider, facility); err != nil {
 			return err
 		}
 		var p models.CoursePolicy
@@ -59,13 +59,13 @@ func enqueue(tx *gorm.DB, p models.CoursePolicy, actor uint, action string, user
 // enrollment.
 func (db *DB) ResumeCourseAccess(ctx context.Context, provider, facility, actor, user uint, course string) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, provider, facility); err != nil {
+		if err := lockScope(tx, provider, facility); err != nil {
 			return err
 		}
-		if _, err := ResidentPolicyRole(tx, provider, facility); err != nil {
+		if _, err := residentPolicyRole(tx, provider, facility); err != nil {
 			return err
 		}
-		if problem, err := ResumeSeatProblem(tx, provider, facility, user); err != nil {
+		if problem, err := resumeSeatProblem(tx, provider, facility, user); err != nil {
 			return err
 		} else if problem != "" {
 			return refuse(problem)
@@ -145,7 +145,7 @@ type ReviewedEnrollment struct {
 // decided since the review is refused.
 func (db *DB) EnableEnforcement(ctx context.Context, provider, facility, actor uint, courses []ReviewedCourse) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, provider, facility); err != nil {
+		if err := lockScope(tx, provider, facility); err != nil {
 			return err
 		}
 		var settingBefore models.CourseSetting
@@ -173,7 +173,7 @@ func (db *DB) EnableEnforcement(ctx context.Context, provider, facility, actor u
 				}
 			}
 		}
-		mapping, err := ResidentMappings(tx, provider)
+		mapping, err := residentMappings(tx, provider)
 		if err != nil {
 			return newGetRecordsDBError(err, "account links")
 		}
@@ -207,12 +207,12 @@ func (db *DB) EnableEnforcement(ctx context.Context, provider, facility, actor u
 	})
 }
 
-// ResumeSeatProblem is why the resident can't have access resumed on their
+// resumeSeatProblem is why the resident can't have access resumed on their
 // seat, or "" when they can: a platform with seat allocations needs the
 // resident's active seat, on an enabled allocation, within the allocation's
 // and its agreement's terms. Resuming and the worker's resume both use it,
 // with the caller's transaction (or *gorm.DB).
-func ResumeSeatProblem(tx *gorm.DB, provider, facility, user uint) (string, error) {
+func resumeSeatProblem(tx *gorm.DB, provider, facility, user uint) (string, error) {
 	var allocations int64
 	if err := tx.Table("lms_allocations").Where("provider_id=? AND facility_id=?", provider, facility).Count(&allocations).Error; err != nil {
 		return "", newGetRecordsDBError(err, "allocations")

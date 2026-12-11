@@ -39,7 +39,7 @@ func (db *DB) WithPolicyLock(ctx context.Context, allocation uint, fn func() err
 // stays blocked and can be retried.
 func (db *DB) StartResidentPolicy(ctx context.Context, a models.Allocation, p *models.ResidentPolicy) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, a.ProviderID, a.FacilityID); err != nil {
+		if err := lockScope(tx, a.ProviderID, a.FacilityID); err != nil {
 			return err
 		}
 		var old models.ResidentPolicy
@@ -52,7 +52,7 @@ func (db *DB) StartResidentPolicy(ctx context.Context, a models.Allocation, p *m
 		if err := tx.Save(p).Error; err != nil {
 			return newUpdateDBError(err, "resident restrictions")
 		}
-		return RecordPolicyEvent(tx, *p)
+		return recordPolicyEvent(tx, *p)
 	})
 }
 
@@ -69,7 +69,7 @@ type AppliedRestrictions struct {
 // StartResidentPolicy saved, unless a newer revision was saved since.
 func (db *DB) FinishResidentPolicy(ctx context.Context, a models.Allocation, p *models.ResidentPolicy, result AppliedRestrictions) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, a.ProviderID, a.FacilityID); err != nil {
+		if err := lockScope(tx, a.ProviderID, a.FacilityID); err != nil {
 			return err
 		}
 		var current models.ResidentPolicy
@@ -112,6 +112,6 @@ func (db *DB) FinishResidentPolicy(ctx context.Context, a models.Allocation, p *
 		if err := tx.Save(p).Error; err != nil {
 			return newUpdateDBError(err, "resident restrictions")
 		}
-		return RecordPolicyEvent(tx, *p)
+		return recordPolicyEvent(tx, *p)
 	})
 }

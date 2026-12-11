@@ -84,10 +84,10 @@ func enrollmentGate(tx *gorm.DB, provider, f, user, actor uint, course string) (
 	if err := tx.Where("provider_id=? AND facility_id=? AND enabled", provider, f).First(&a).Error; err != nil {
 		return res, st, NewDBError(err, "Seats must be allocated for this platform and facility")
 	}
-	if _, err := ResidentPolicyRole(tx, provider, f); err != nil {
+	if _, err := residentPolicyRole(tx, provider, f); err != nil {
 		return res, st, err
 	}
-	if err := CheckSubscription(tx, a); err != nil {
+	if err := checkSubscription(tx, a); err != nil {
 		return res, st, err
 	}
 	if a.StartsAt != nil && (time.Now().Before(*a.StartsAt) || !time.Now().Before(*a.EndsAt)) {
@@ -160,7 +160,7 @@ func enrollmentBlocked(tx *gorm.DB, provider, f, user uint, course string) error
 func (db *DB) ReserveEnrollmentSeat(ctx context.Context, provider, f, user, actor uint, course string) (string, error) {
 	var prior string
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, provider, f); err != nil {
+		if err := lockScope(tx, provider, f); err != nil {
 			return err
 		}
 		// Refusals the platform step would make are made before a seat is
@@ -190,7 +190,7 @@ func (db *DB) GiveBackSeat(ctx context.Context, provider, f, user uint, prior st
 		back = "consumed"
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, provider, f); err != nil {
+		if err := lockScope(tx, provider, f); err != nil {
 			return err
 		}
 		var active int64
@@ -213,10 +213,10 @@ func (db *DB) GiveBackSeat(ctx context.Context, provider, f, user uint, prior st
 // and m set to it.
 func (db *DB) LinkCreatedAccount(ctx context.Context, f uint, m *models.UserMapping) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, m.ProviderPlatformID, f); err != nil {
+		if err := lockScope(tx, m.ProviderPlatformID, f); err != nil {
 			return err
 		}
-		current, found, err := AccountFor(tx, m.ProviderPlatformID, m.UserID)
+		current, found, err := accountFor(tx, m.ProviderPlatformID, m.UserID)
 		if err != nil {
 			return err
 		}
@@ -227,7 +227,7 @@ func (db *DB) LinkCreatedAccount(ctx context.Context, f uint, m *models.UserMapp
 			*m = current
 			return nil
 		}
-		return LinkAccount(tx, m)
+		return linkAccount(tx, m)
 	})
 }
 
@@ -246,7 +246,7 @@ type EnrollmentPlan struct {
 func (db *DB) PrepareEnrollment(ctx context.Context, provider, f, user, actor uint, course string) (EnrollmentPlan, error) {
 	var plan EnrollmentPlan
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, provider, f); err != nil {
+		if err := lockScope(tx, provider, f); err != nil {
 			return err
 		}
 		if _, _, err := enrollmentGate(tx, provider, f, user, actor, course); err != nil {
@@ -259,10 +259,10 @@ func (db *DB) PrepareEnrollment(ctx context.Context, provider, f, user, actor ui
 		if plan.Existing, err = latestAssignment(tx, provider, f, user, course); err != nil {
 			return err
 		}
-		if plan.Account, plan.Linked, err = AccountFor(tx, provider, user); err != nil {
+		if plan.Account, plan.Linked, err = accountFor(tx, provider, user); err != nil {
 			return err
 		}
-		plan.Role, err = ResidentPolicyRole(tx, provider, f)
+		plan.Role, err = residentPolicyRole(tx, provider, f)
 		return err
 	})
 	return plan, err
@@ -278,7 +278,7 @@ func (db *DB) RecordEnrollment(ctx context.Context, req *models.EnrollmentReques
 	provider, f, user, course := req.ProviderID, req.FacilityID, req.UserID, req.CourseID
 	var refused DBError
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, provider, f); err != nil {
+		if err := lockScope(tx, provider, f); err != nil {
 			return err
 		}
 		var st models.Seat
@@ -378,7 +378,7 @@ func (db *DB) FindResident(ctx context.Context, user, f uint, why EndReason) (mo
 func (db *DB) StartEndAccess(ctx context.Context, provider, f, user, actor uint, why EndReason) (string, error) {
 	var st models.Seat
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, provider, f); err != nil {
+		if err := lockScope(tx, provider, f); err != nil {
 			return err
 		}
 		var res models.Resident
@@ -418,7 +418,7 @@ func checkEndingAccount(tx *gorm.DB, provider, f, user uint, why EndReason, acco
 	if err := endingResident(tx, f, why).Where("id=? AND role=?", user, users.Student).First(&res).Error; err != nil {
 		return NewDBError(err, "Resident changed facility; seat closure requires review")
 	}
-	m, found, err := AccountFor(tx, provider, user)
+	m, found, err := accountFor(tx, provider, user)
 	if err != nil {
 		return err
 	}
@@ -435,7 +435,7 @@ func checkEndingAccount(tx *gorm.DB, provider, f, user uint, why EndReason, acco
 func (db *DB) CheckEndAccess(ctx context.Context, provider, f, user uint, why EndReason, account string) (map[string]bool, error) {
 	elsewhere := map[string]bool{}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, provider, f); err != nil {
+		if err := lockScope(tx, provider, f); err != nil {
 			return err
 		}
 		if err := checkEndingAccount(tx, provider, f, user, why, account); err != nil {
@@ -471,7 +471,7 @@ type EndedAccess struct {
 func (db *DB) FinishEndAccess(ctx context.Context, provider, f, user uint, why EndReason, ended EndedAccess) (string, error) {
 	var st models.Seat
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := LockScope(tx, provider, f); err != nil {
+		if err := lockScope(tx, provider, f); err != nil {
 			return err
 		}
 		inactive := func(q *gorm.DB) error {

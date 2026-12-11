@@ -9,22 +9,18 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 )
 
-// LockScope, ResidentMappings, AccountFor and LinkAccount take the caller's
-// transaction (or *gorm.DB), for the handlers whose transactions haven't
-// moved into store methods yet.
-
-// LockScope serializes workflow changes for one platform at one institution.
+// lockScope serializes workflow changes for one platform at one institution.
 // Every course-access change takes it, and every LMS change is recorded as a
 // durable operation before it is attempted.
-func LockScope(tx *gorm.DB, provider, facility uint) error {
+func lockScope(tx *gorm.DB, provider, facility uint) error {
 	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("lms-access/%d/%d", provider, facility)).Error
 }
 
-// ResidentMappings returns the platform's linked resident accounts by
+// residentMappings returns the platform's linked resident accounts by
 // external user ID, from Provider Platforms' provider_user_mappings. A list
 // longer than one is ambiguous, and callers treat it as unresolved rather
 // than guess.
-func ResidentMappings(tx *gorm.DB, provider uint) (map[string][]models.ResidentMapping, error) {
+func residentMappings(tx *gorm.DB, provider uint) (map[string][]models.ResidentMapping, error) {
 	var rows []models.ResidentMapping
 	e := tx.Table("provider_user_mappings AS m").Select("m.external_user_id,m.user_id,u.facility_id").
 		Joins("JOIN users u ON u.id=m.user_id AND u.deleted_at IS NULL").
@@ -36,9 +32,9 @@ func ResidentMappings(tx *gorm.DB, provider uint) (map[string][]models.ResidentM
 	return out, e
 }
 
-// AccountFor returns the resident's account at the platform, if any. More
+// accountFor returns the resident's account at the platform, if any. More
 // than one distinct account is refused.
-func AccountFor(tx *gorm.DB, provider, user uint) (models.UserMapping, bool, error) {
+func accountFor(tx *gorm.DB, provider, user uint) (models.UserMapping, bool, error) {
 	var rows []models.UserMapping
 	if err := tx.Where("provider_platform_id=? AND user_id=?", provider, user).Order("id").Find(&rows).Error; err != nil {
 		return models.UserMapping{}, false, newGetRecordsDBError(err, "account links")
@@ -55,13 +51,13 @@ func AccountFor(tx *gorm.DB, provider, user uint) (models.UserMapping, bool, err
 }
 
 func (db *DB) GetResidentAccount(ctx context.Context, provider, user uint) (models.UserMapping, bool, error) {
-	return AccountFor(db.WithContext(ctx), provider, user)
+	return accountFor(db.WithContext(ctx), provider, user)
 }
 
-// LinkAccount records a new account for a resident who has none. The table
-// has no unique constraints, so callers must hold the facility's LockScope;
+// linkAccount records a new account for a resident who has none. The table
+// has no unique constraints, so callers must hold the facility's lockScope;
 // an account already linked to another resident is refused.
-func LinkAccount(tx *gorm.DB, m *models.UserMapping) error {
+func linkAccount(tx *gorm.DB, m *models.UserMapping) error {
 	var others int64
 	if err := tx.Model(&models.UserMapping{}).Where("provider_platform_id=? AND external_user_id=? AND user_id<>?", m.ProviderPlatformID, m.ExternalUserID, m.UserID).Count(&others).Error; err != nil {
 		return newGetRecordsDBError(err, "account links")

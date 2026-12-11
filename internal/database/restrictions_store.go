@@ -11,9 +11,9 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 )
 
-// RecordPolicyEvent adds p, as it now is, to its history. It takes the
+// recordPolicyEvent adds p, as it now is, to its history. It takes the
 // caller's transaction.
-func RecordPolicyEvent(tx *gorm.DB, p models.ResidentPolicy) error {
+func recordPolicyEvent(tx *gorm.DB, p models.ResidentPolicy) error {
 	raw, e := json.Marshal(p)
 	if e != nil {
 		return e
@@ -49,7 +49,7 @@ func (db *DB) MarkRestrictionsChanged(ctx context.Context, provider uint, read t
 			if e := tx.Save(&p).Error; e != nil {
 				return newUpdateDBError(e, "resident restrictions")
 			}
-			if e := RecordPolicyEvent(tx, p); e != nil {
+			if e := recordPolicyEvent(tx, p); e != nil {
 				return e
 			}
 		}
