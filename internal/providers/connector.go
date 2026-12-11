@@ -19,6 +19,12 @@ var ErrEnrollmentNotFound = errors.New("enrollment not found")
 // student enrollment isn't converted to the resident role (see CONNECTORS.md).
 var ErrStaffEnrollment = errors.New("student also has a staff enrollment in the course")
 
+// ErrPlatformRefusedWithdrawal is ChangeEnrollmentState's answer when the
+// platform won't take one course away from an account on its own, because
+// what the account keeps would hold a course only a sign-in can add.
+// Switching the account off can still end it.
+var ErrPlatformRefusedWithdrawal = errors.New("the platform won't remove this course while the account keeps one only a sign-in can add")
+
 // ErrAccountNotResidents is AdoptStudent's answer when the linked account
 // doesn't carry the resident's details, and ErrAccountNotLearner when it
 // administers or teaches on the platform or is the service's own account.
