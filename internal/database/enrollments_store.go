@@ -477,6 +477,9 @@ type EndedAccess struct {
 	Closed []string
 	// Complete is set when every enrollment to end was closed.
 	Complete bool
+	// Note is the message left on the resident's own operations at the
+	// facility that closing the seat cancels.
+	Note string
 }
 
 // FinishEndAccess records the enrollments ending access closed and, once all
@@ -563,6 +566,12 @@ func (db *DB) FinishEndAccess(ctx context.Context, provider, f, user uint, why E
 		st.UpdatedAt = time.Now()
 		if err := tx.Save(&st).Error; err != nil {
 			return newUpdateDBError(err, "seat")
+		}
+		// Every enrollment the resident had here is closed, so their own
+		// suspensions and resumes have nothing left to do. One left failed
+		// would keep a deleted resident's account links forever.
+		if err := tx.Model(&models.CourseOperation{}).Where("provider_id=? AND facility_id=? AND user_id=? AND status IN ?", provider, f, user, []string{"pending", "running", "failed"}).Updates(map[string]any{"status": "cancelled", "message": ended.Note, "updated_at": time.Now()}).Error; err != nil {
+			return newUpdateDBError(err, "course operations")
 		}
 		action := "platform_access_ended_" + st.Status
 		switch why {

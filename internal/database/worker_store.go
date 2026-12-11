@@ -53,6 +53,10 @@ func (db *DB) RequeueWithdrawnCourseSuspensions(ctx context.Context, before time
 	return nil
 }
 
+// maxOperationAttempts is how many times the worker tries an operation
+// before leaving it failed for staff to retry.
+const maxOperationAttempts = 5
+
 // ClaimCourseOperation claims the next operation due, pending or failed with
 // retries left, by marking it running. claimed is false when none is due or
 // another worker claimed it first. Resumes go first, then other new work,
@@ -60,7 +64,7 @@ func (db *DB) RequeueWithdrawnCourseSuspensions(ctx context.Context, before time
 // never holds up a resident's access.
 func (db *DB) ClaimCourseOperation(ctx context.Context) (o models.CourseOperation, claimed bool, err error) {
 	tx := db.WithContext(ctx)
-	if err := tx.Where("(status='pending' OR (status='failed' AND attempts<5)) AND next_at <= ?", time.Now()).Order("action='resume' DESC, recheck, id").First(&o).Error; err != nil {
+	if err := tx.Where("(status='pending' OR (status='failed' AND attempts<?)) AND next_at <= ?", maxOperationAttempts, time.Now()).Order("action='resume' DESC, recheck, id").First(&o).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return o, false, nil
 		}
@@ -85,9 +89,15 @@ func (db *DB) TouchCourseOperation(ctx context.Context, id uint) error {
 	return nil
 }
 
-// FinishCourseOperation records a running operation's outcome.
-func (db *DB) FinishCourseOperation(ctx context.Context, o models.CourseOperation, status, message string, unresolved int) error {
-	if err := db.WithContext(ctx).Model(&models.CourseOperation{}).Where("id=? AND status='running'", o.ID).Updates(map[string]any{"status": status, "message": message, "unresolved": unresolved, "next_at": time.Now().Add(time.Duration(o.Attempts) * time.Minute), "updated_at": time.Now()}).Error; err != nil {
+// FinishCourseOperation records a running operation's outcome. Without retry
+// a failed operation's remaining attempts are spent, so it waits for staff
+// to retry it.
+func (db *DB) FinishCourseOperation(ctx context.Context, o models.CourseOperation, status, message string, unresolved int, retry bool) error {
+	changes := map[string]any{"status": status, "message": message, "unresolved": unresolved, "next_at": time.Now().Add(time.Duration(o.Attempts) * time.Minute), "updated_at": time.Now()}
+	if !retry {
+		changes["attempts"] = max(o.Attempts, maxOperationAttempts)
+	}
+	if err := db.WithContext(ctx).Model(&models.CourseOperation{}).Where("id=? AND status='running'", o.ID).Updates(changes).Error; err != nil {
 		return newUpdateDBError(err, "course operation")
 	}
 	return nil
@@ -344,4 +354,35 @@ func (db *DB) ResumeAwaitingSignIn(ctx context.Context, o models.CourseOperation
 		}
 		return nil
 	})
+}
+
+// ResidentKeepsOtherAccess reports whether switching the resident's platform
+// account off would take more than the operation's course: one of courses,
+// those the account still has, is approved at the facility, or another of
+// the resident's courses on the platform is still wanted, such as one
+// awaiting their sign-in.
+func (db *DB) ResidentKeepsOtherAccess(ctx context.Context, o models.CourseOperation, user uint, courses []string) (bool, error) {
+	tx := db.WithContext(ctx)
+	var n int64
+	if len(courses) > 0 {
+		if err := tx.Model(&models.CoursePolicy{}).Where("provider_id=? AND facility_id=? AND course_id IN ? AND course_id<>? AND decision='approved'", o.ProviderID, o.FacilityID, courses, o.CourseID).Count(&n).Error; err != nil {
+			return false, newGetRecordsDBError(err, "course decisions")
+		}
+		if n > 0 {
+			return true, nil
+		}
+	}
+	if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND user_id=? AND course_id<>? AND desired='active'", o.ProviderID, user, o.CourseID).Count(&n).Error; err != nil {
+		return false, newGetRecordsDBError(err, "course assignments")
+	}
+	return n > 0, nil
+}
+
+// RecordAccountDeactivated records that the operation switched the
+// resident's platform account off to take its course away.
+func (db *DB) RecordAccountDeactivated(ctx context.Context, o models.CourseOperation, user uint) error {
+	if err := db.WithContext(ctx).Create(&models.CourseEvent{ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: user, ActorID: o.ActorID, Action: "platform_account_deactivated"}).Error; err != nil {
+		return newCreateDBError(err, "course event")
+	}
+	return nil
 }

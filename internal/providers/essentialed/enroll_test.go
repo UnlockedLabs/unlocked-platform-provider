@@ -266,3 +266,52 @@ func TestDeactivateEndsEverythingWithoutAProductList(t *testing.T) {
 		t.Fatal("invalid student accepted")
 	}
 }
+
+// TestWithdrawalRefusedForAProductOnlyASignInCanAdd checks that the API's
+// 422 for a list holding a sign-in-only product is reported as a refused
+// withdrawal, and that nothing changed.
+func TestWithdrawalRefusedForAProductOnlyASignInCanAdd(t *testing.T) {
+	const practice = "TABE1314_PRACTICE_ACADEMY"
+	d, a := writableDistrict(t)
+	d.apiRefuses = map[string]bool{practice: true}
+	s := d.students["4810011"]
+	s.products = append(s.products, practice)
+	ctx := context.Background()
+	_, err := a.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: "4810011", CourseID: "GED_ACADEMY", EnrollmentID: "GED_ACADEMY:4810011", State: "inactive"})
+	if !errors.Is(err, providers.ErrPlatformRefusedWithdrawal) {
+		t.Fatal(err)
+	}
+	if !s.active || !reflect.DeepEqual(s.products, []string{"GED_ACADEMY", "WORK_ESSENTIALS", practice}) {
+		t.Fatal("the account changed", s)
+	}
+	// Removing the practice product itself sends a list without it, which
+	// the API takes.
+	got, err := a.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: "4810011", CourseID: practice, EnrollmentID: practice + ":4810011", State: "inactive"})
+	if err != nil || got.State != "inactive" || !reflect.DeepEqual(s.products, []string{"GED_ACADEMY", "WORK_ESSENTIALS"}) {
+		t.Fatal(got, err, s)
+	}
+}
+
+// TestOtherRefusalsStayGenericErrors checks a 422 on adding a product, or
+// another status on a withdrawal, isn't taken for a refused withdrawal.
+func TestOtherRefusalsStayGenericErrors(t *testing.T) {
+	status := http.StatusUnprocessableEntity
+	d, _ := writableDistrict(t)
+	serve := d.serve(t)
+	a := NewAdapter(client(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.WriteHeader(status)
+			_, _ = fmt.Fprint(w, `[{"code":"INVALID_VALUE","context":"name"}]`)
+			return
+		}
+		serve(w, r)
+	}))
+	ctx := context.Background()
+	if _, err := a.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: "4810011", CourseID: "MONEY_ESSENTIALS", State: "active"}); err == nil || errors.Is(err, providers.ErrPlatformRefusedWithdrawal) || errors.Is(err, providers.ErrGrantedAtSignIn) {
+		t.Fatal(err)
+	}
+	status = http.StatusInternalServerError
+	if _, err := a.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: "4810011", CourseID: "GED_ACADEMY", State: "inactive"}); err == nil || errors.Is(err, providers.ErrPlatformRefusedWithdrawal) {
+		t.Fatal(err)
+	}
+}

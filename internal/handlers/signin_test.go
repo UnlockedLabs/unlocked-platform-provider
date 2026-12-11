@@ -80,7 +80,7 @@ func (l *signInLMS) ChangeEnrollmentState(_ context.Context, r providers.Enrollm
 	}
 	if r.State != "active" && slices.ContainsFunc(l.products[r.StudentID], func(p string) bool { return p != r.CourseID && l.signInOnly[p] }) {
 		// The remaining list would hold a product the API refuses.
-		return providers.Enrollment{}, fmt.Errorf("422 INVALID_VALUE on products")
+		return providers.Enrollment{}, providers.ErrPlatformRefusedWithdrawal
 	}
 	if r.State == "active" {
 		if !slices.Contains(l.products[r.StudentID], r.CourseID) {
@@ -445,5 +445,89 @@ func TestUncheckedSignInFailsOnlyItsOwnCourse(t *testing.T) {
 	f.db.Where("action='suspend' AND provider_id=2 AND course_id='WORK_ESSENTIALS'").Take(&op)
 	if op.Status != "confirmed" {
 		t.Fatalf("another course's unchecked resident failed this withdrawal: %+v", op)
+	}
+}
+
+// refusingAccount sets up Resident One signed in with GED Academy and a
+// practice product the platform adds only at sign-in, which the facility
+// hasn't approved, on a platform that can switch accounts off.
+func refusingAccount(t *testing.T) (*fixture, *signInLMS, string) {
+	f, lms := signInFixture(t)
+	lms.signInOnly = map[string]bool{"TABE1314_PRACTICE_ACADEMY": true}
+	lms.ops = append(lms.ops, providers.OpDeactivateStudent)
+	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
+	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
+	account := lms.signIn("k-101", "GED_ACADEMY")
+	lms.signIn("k-101", "TABE1314_PRACTICE_ACADEMY")
+	f.worker().Sweep(context.Background())
+	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "active" {
+		t.Fatal(a)
+	}
+	return f, lms, account
+}
+
+// TestRefusedWithdrawalSwitchesOffAnAccountWithNothingElseApproved checks
+// that when the platform won't remove a withdrawn course on its own and the
+// account holds nothing else the facility approves, the account is switched
+// off, as End access does, and that's recorded.
+func TestRefusedWithdrawalSwitchesOffAnAccountWithNothingElseApproved(t *testing.T) {
+	f, lms, account := refusingAccount(t)
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "withdrawn"})
+	f.drain()
+	if !lms.inactive[account] {
+		t.Fatal("account not switched off")
+	}
+	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "inactive" || a.Desired != "inactive" {
+		t.Fatal(a)
+	}
+	if f.count("lms_course_operations", "provider_id=2 AND course_id='GED_ACADEMY' AND status='confirmed'") != 1 {
+		t.Fatal("withdrawal not confirmed")
+	}
+	if f.count("lms_course_events", "provider_id=2 AND user_id=101 AND course_id='GED_ACADEMY' AND action='platform_account_deactivated'") != 1 {
+		t.Fatal("switching the account off not recorded")
+	}
+}
+
+// TestRefusedWithdrawalFailsOnceWhileTheAccountKeepsApprovedCourses checks
+// that a refused withdrawal from an account that still holds an approved
+// course fails once, with no retries, telling staff what to do, and that
+// ending the resident's access then closes it, so a deleted resident's links
+// aren't kept forever by it.
+func TestRefusedWithdrawalFailsOnceWhileTheAccountKeepsApprovedCourses(t *testing.T) {
+	f, lms, account := refusingAccount(t)
+	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "WORK_ESSENTIALS"})
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "withdrawn"})
+	f.drain()
+	var op models.CourseOperation
+	if err := f.db.Where("provider_id=2 AND course_id='GED_ACADEMY' AND action='suspend'").First(&op).Error; err != nil {
+		t.Fatal(err)
+	}
+	want := "Essential Education won't remove this course while the resident has a course only a sign-in can add. End the resident's access, or ask Essential Education to remove the course."
+	if op.Status != "failed" || op.Message != want || op.Attempts != 5 {
+		t.Fatal(op)
+	}
+	if lms.inactive[account] || !lms.has(account, "GED_ACADEMY") || !lms.has(account, "WORK_ESSENTIALS") {
+		t.Fatal("the account changed", lms.products, lms.inactive)
+	}
+	changes := lms.changes
+	coreExec(t, f.owner, `UPDATE provider.lms_course_operations SET next_at=now() - interval '1 hour' WHERE id=$1`, op.ID)
+	if f.worker().ProcessOne(context.Background()) || lms.changes != changes {
+		t.Fatal("a refused withdrawal was retried")
+	}
+
+	// A resident's own suspension refused the same way is cancelled once
+	// their access ends, which switches the account off, so a deleted
+	// resident's account link can then go.
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,actor_id,status,attempts,message,next_at) VALUES ('suspend/101/1',2,1,'GED_ACADEMY',101,'suspend',1,9,'failed',5,$1,now())`, want)
+	coreExec(t, f.owner, "UPDATE public.users SET deleted_at=now() WHERE id=101")
+	f.worker().Sweep(context.Background())
+	if !lms.inactive[account] || f.count("lms_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
+		t.Fatal("access not ended", lms.inactive)
+	}
+	if f.count("lms_course_operations", "user_id=101 AND status='cancelled' AND message='Cancelled because the resident''s platform access ended'") != 1 {
+		t.Fatal("the resident's refused suspension not cancelled")
+	}
+	if f.count("provider_user_mappings", "provider_platform_id=2 AND user_id=101 AND deleted_at IS NULL") != 0 {
+		t.Fatal("deleted resident's link kept")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
 // The page's wording for what the store refuses, as core's handlers word
@@ -65,6 +66,16 @@ var ruleMessages = map[error]string{
 	database.ErrTermInvalid:               "Reusable seats require a valid license start and end",
 	database.ErrTermNotUsed:               "Non-reusable seats do not use a license term",
 }
+
+// providerMessages word what a platform refuses for a reason that retrying
+// won't change. Only Essential Education refuses a withdrawal this way.
+var providerMessages = map[error]string{
+	providers.ErrPlatformRefusedWithdrawal: "Essential Education won't remove this course while the resident has a course only a sign-in can add. End the resident's access, or ask Essential Education to remove the course.",
+}
+
+// accessEndedNote is left on a resident's suspensions and resumes that
+// ending their access cancels.
+const accessEndedNote = "Cancelled because the resident's platform access ended"
 
 // recordMessages word a store failure on a given thing by its generic
 // message: mostly a row that isn't there.

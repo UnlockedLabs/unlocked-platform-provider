@@ -347,7 +347,7 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 	if e != nil {
 		return "", e
 	}
-	ended := database.EndedAccess{Complete: true}
+	ended := database.EndedAccess{Complete: true, Note: accessEndedNote}
 	var failed error
 	if found {
 		ended.Account = account.ExternalUserID

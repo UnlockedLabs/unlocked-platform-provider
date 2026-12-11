@@ -54,6 +54,12 @@ type SAMLPlatformStarted interface {
 // that sign-in's assertion.
 var ErrGrantedAtSignIn = errors.New("the platform adds this course only when the student signs in")
 
+// ErrPlatformRefusedWithdrawal is ChangeEnrollmentState's answer when the
+// platform won't take one course away from an account on its own, because
+// what the account keeps would hold a course only a sign-in can add.
+// Switching the account off can still end it.
+var ErrPlatformRefusedWithdrawal = errors.New("the platform won't remove this course while the account keeps one only a sign-in can add")
+
 // SignInProvisioning is implemented by connectors whose platform creates a
 // student's account and grants the launched course at their first SAML
 // sign-in (just-in-time provisioning). Enrolling creates nothing; the service

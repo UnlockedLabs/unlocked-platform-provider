@@ -173,7 +173,9 @@ func (c *Client) StudentEnrollments(ctx context.Context, student string) ([]prov
 // replaces the whole product list and can't send an empty one, so the list is
 // read first, and the last product is removed by deactivating the account.
 // Giving a product to a deactivated account reactivates it with that product
-// alone, not what the deactivation left behind.
+// alone, not what the deactivation left behind. The API refuses (422) a list
+// that leaves in a product only a sign-in can add, so that product's
+// presence stops any other being taken away on its own.
 func (c *Client) SetProduct(ctx context.Context, student, product, state string) (providers.Enrollment, error) {
 	if !productID.MatchString(product) || (state != "active" && state != "inactive") {
 		return providers.Enrollment{}, errors.New("invalid Essential Education product change")
@@ -212,6 +214,9 @@ func (c *Client) SetProduct(ctx context.Context, student, product, state string)
 		}
 		if state == "active" && status == http.StatusUnprocessableEntity && strings.Contains(codes, "on products") {
 			return c.grantAtSignIn(ctx, student, product, d)
+		}
+		if _, listed := change["products"]; listed && state == "inactive" && status == http.StatusUnprocessableEntity {
+			return providers.Enrollment{}, providers.ErrPlatformRefusedWithdrawal
 		}
 		if status != http.StatusOK {
 			reason := "Essential Education product change failed: HTTP " + strconv.Itoa(status)

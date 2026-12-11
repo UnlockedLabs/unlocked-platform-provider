@@ -210,12 +210,18 @@ func (e userError) Error() string { return string(e) }
 func fail(msg string) error { return userError(msg) }
 
 // pageMessage is err's message for the page and its status, when err is one
-// for the page: a userError, or a DBError for the caller's mistake, such as
-// a row that isn't there, worded by dbMessage.
+// for the page: a userError, a platform refusal worded by providerMessages,
+// or a DBError for the caller's mistake, such as a row that isn't there,
+// worded by dbMessage.
 func pageMessage(err error) (string, int, bool) {
 	var ue userError
 	if errors.As(err, &ue) {
 		return string(ue), http.StatusBadRequest, true
+	}
+	for refusal, msg := range providerMessages {
+		if errors.Is(err, refusal) {
+			return msg, http.StatusBadRequest, true
+		}
 	}
 	var de database.DBError
 	if errors.As(err, &de) && de.Status < http.StatusInternalServerError {

@@ -93,7 +93,10 @@ func (w *Worker) ProcessOne(ctx context.Context) bool {
 	if errors.Is(e, database.ErrSuperseded) {
 		status = "cancelled"
 	}
-	if err := w.s.store.FinishCourseOperation(ctx, o, status, message, unresolved); err != nil {
+	// The platform's refusal stands until someone changes the account, so
+	// the operation fails once and waits for staff.
+	retry := !errors.Is(e, providers.ErrPlatformRefusedWithdrawal)
+	if err := w.s.store.FinishCourseOperation(ctx, o, status, message, unresolved, retry); err != nil {
 		slog.Error("worker could not record an operation's outcome", "operation_id", o.ID, "status", status, "error", err)
 	}
 	return true
@@ -214,7 +217,8 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 			if errors.Is(e, database.ErrSuperseded) || ctx.Err() != nil {
 				return unresolved, e
 			}
-			if failed == nil {
+			// A failure a retry may fix decides the outcome over a refusal.
+			if failed == nil || errors.Is(failed, providers.ErrPlatformRefusedWithdrawal) {
 				failed = e
 			}
 		}
@@ -252,6 +256,11 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 		if e := w.applyEnrollment(ctx, o, c, res, suspended, "active"); e != nil {
 			return unresolved, e
 		}
+	}
+	if errors.Is(failed, providers.ErrPlatformRefusedWithdrawal) && o.Action == "suspend" && len(unchecked) > 0 {
+		// A retry won't change the refusal, but the unchecked sign-ins
+		// need one.
+		failed = nil
 	}
 	if failed != nil {
 		return unresolved, failed
@@ -293,6 +302,9 @@ func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, 
 				}
 			}
 			result, e := c.ChangeEnrollmentState(ctx, request)
+			if errors.Is(e, providers.ErrPlatformRefusedWithdrawal) {
+				result, e = w.deactivateInstead(ctx, o, c, res.UserID, enrollment.StudentID)
+			}
 			if errors.Is(e, providers.ErrEnrollmentNotFound) {
 				return fail("Resident enrollment no longer found in this facility")
 			}
@@ -309,6 +321,55 @@ func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, 
 		}
 		return w.s.store.RecordEnrollmentChange(context.WithoutCancel(ctx), o, res.UserID, previous, enrollment.ID, enrollment.State)
 	})
+}
+
+// deactivateInstead takes the operation's course from a resident whose
+// platform refuses to remove it on its own by switching their account off,
+// as End access does, when nothing else on the account is approved at the
+// facility and nothing else is wanted for them there. Otherwise the refusal
+// stands, since retrying won't change it.
+func (w *Worker) deactivateInstead(ctx context.Context, o models.CourseOperation, c providers.Connector, user uint, student string) (providers.Enrollment, error) {
+	sp, signIn := signInProvisioning(c)
+	if !signIn || !providers.Supports(c, providers.OpDeactivateStudent) {
+		return providers.Enrollment{}, providers.ErrPlatformRefusedWithdrawal
+	}
+	rows, e := sp.StudentEnrollments(ctx, student)
+	if e != nil {
+		return providers.Enrollment{}, providerFailed(providers.OpListEnrollments, e, "LMS enrollment lookup failed; access remains unverified")
+	}
+	var others []string
+	for _, r := range rows {
+		if r.CourseID != o.CourseID && r.State != "inactive" {
+			others = append(others, r.CourseID)
+		}
+	}
+	keep, e := w.s.store.ResidentKeepsOtherAccess(ctx, o, user, others)
+	if e != nil {
+		return providers.Enrollment{}, e
+	}
+	if keep {
+		return providers.Enrollment{}, providers.ErrPlatformRefusedWithdrawal
+	}
+	off, e := c.DeactivateStudent(ctx, providers.StudentRef{StudentID: student})
+	if e != nil {
+		return providers.Enrollment{}, providerFailed(providers.OpDeactivateStudent, e, "LMS suspension or resume failed; retry required")
+	}
+	if !off.Confirmed {
+		return providers.Enrollment{}, fail("LMS enrollment state not confirmed")
+	}
+	if e := w.s.store.RecordAccountDeactivated(context.WithoutCancel(ctx), o, user); e != nil {
+		return providers.Enrollment{}, e
+	}
+	if rows, e = sp.StudentEnrollments(ctx, student); e != nil {
+		return providers.Enrollment{}, providerFailed(providers.OpListEnrollments, e, "LMS enrollment lookup failed; access remains unverified")
+	}
+	result := providers.Enrollment{ID: sp.EnrollmentID(student, o.CourseID), StudentID: student, CourseID: o.CourseID, State: "inactive"}
+	for _, r := range rows {
+		if r.CourseID == o.CourseID {
+			result.State = r.State
+		}
+	}
+	return result, nil
 }
 
 // resumeAtSignIn restores a resident's course on a sign-in provisioning
