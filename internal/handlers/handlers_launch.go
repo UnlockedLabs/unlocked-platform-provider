@@ -141,10 +141,14 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// courseProgress is completed of total parts, and Percent, when the
+// platform reports it, how far through the course the resident is overall,
+// which counts parts begun but not finished.
 type courseProgress struct {
-	Available bool `json:"available"`
-	Completed int  `json:"completed"`
-	Total     int  `json:"total"`
+	Available bool     `json:"available"`
+	Completed int      `json:"completed"`
+	Total     int      `json:"total"`
+	Percent   *float64 `json:"percent,omitempty"`
 }
 
 // handleCourseProgress reads only the caller's own progress in a course they
@@ -191,6 +195,9 @@ func (s *server) handleCourseProgress(w http.ResponseWriter, r *http.Request) er
 	if out.Completed < 0 || out.Total <= 0 || out.Completed > out.Total {
 		writeData(w, http.StatusOK, unavailable)
 		return nil
+	}
+	if p := got.Percent; p != nil && *p >= 0 && *p <= 100 {
+		out.Percent = p
 	}
 	writeData(w, http.StatusOK, out)
 	return nil

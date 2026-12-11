@@ -768,6 +768,30 @@ func TestMyLearningLaunchAndProgress(t *testing.T) {
 	if !progress.Available || progress.Completed != 3 || progress.Total != 4 {
 		t.Fatalf("%+v", progress)
 	}
+	// A platform that reports a percent (Essential Education) has it passed
+	// on, so levels begun but not finished count; one out of range is left
+	// out.
+	zero, six, pct := 0, 6, 90.0
+	f.lms.progress = providersProgress(true, &zero, &six)
+	f.lms.progress.Percent = &pct
+	progress = courseProgress{}
+	_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/progress", nil), &progress)
+	if !progress.Available || progress.Completed != 0 || progress.Total != 6 || progress.Percent == nil || *progress.Percent != 90 {
+		t.Fatalf("percent not passed on: %+v", progress)
+	}
+	over := 140.0
+	f.lms.progress.Percent = &over
+	progress = courseProgress{}
+	_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/progress", nil), &progress)
+	if !progress.Available || progress.Percent != nil {
+		t.Fatalf("out-of-range percent shown: %+v", progress)
+	}
+	f.lms.progress.Percent = nil
+	progress = courseProgress{}
+	raw := f.ok(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/progress", nil)
+	if strings.Contains(string(raw), "percent") {
+		t.Fatal("unknown percent not omitted:", string(raw))
+	}
 	bad := 9
 	f.lms.progress = providersProgress(true, &bad, &total)
 	_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/progress", nil), &progress)
