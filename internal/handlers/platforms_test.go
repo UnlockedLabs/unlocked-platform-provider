@@ -749,8 +749,8 @@ func TestSignOnClientsCarryOnlyTheDeploymentsAddresses(t *testing.T) {
 }
 
 // TestVerifiedAgreementNeedsItsDetails checks a confirmed seat policy without
-// the details the table requires is refused with the fields named, by save
-// and by Test setup alike, rather than failing the database's check.
+// the details it requires is refused with the fields named, by save and by
+// Test setup alike, and that a saved one records who verified it.
 func TestVerifiedAgreementNeedsItsDetails(t *testing.T) {
 	f := newFixture(t)
 	sub := map[string]any{
@@ -774,6 +774,24 @@ func TestVerifiedAgreementNeedsItsDetails(t *testing.T) {
 	}
 	// Seat reuse not confirmed needs none of them.
 	f.ok(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 1, "product": "Courses", "quantity": 3, "policy": "unverified"})
+	for k, v := range map[string]any{"contract_reference": "PO-1", "counting_rules": "one per resident", "reassignment_rules": "per term", "evidence_reference": "signed order", "verified_on": day(-1)} {
+		sub[k] = v
+	}
+	var saved models.Subscription
+	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/subscriptions", sub), &saved)
+	if saved.VerifiedBy == nil || *saved.VerifiedBy != central.UserID || !saved.VendorConfirmed {
+		t.Fatalf("verified agreement saved as %+v", saved)
+	}
+	var verifiedBy *int64
+	if err := f.db.Raw("SELECT verified_by FROM lms_subscriptions WHERE id=?", saved.ID).Row().Scan(&verifiedBy); err != nil || verifiedBy == nil {
+		t.Fatal("verified_by not stored:", verifiedBy, err)
+	}
+	// Going back to unverified clears the confirmation.
+	sub["id"], sub["policy"] = saved.ID, "unverified"
+	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/subscriptions", sub), &saved)
+	if saved.VerifiedBy != nil || saved.VendorConfirmed {
+		t.Fatalf("unverified agreement saved as %+v", saved)
+	}
 }
 
 // TestSetupCheckReadsTheFormAsSaveDoes checks Test setup treats an empty

@@ -87,7 +87,6 @@ var (
 	ErrAgreementMissing          = errors.New("allocation's agreement is missing")
 	ErrAgreementMismatch         = errors.New("agreement does not match allocation")
 	ErrAgreementTermInactive     = errors.New("agreement term not active")
-	ErrAgreementIncomplete       = errors.New("agreement fails its policy check")
 	ErrAgreementHistoryLocked    = errors.New("agreement has seat history")
 	ErrAgreementBelowAllocated   = errors.New("agreement quantity below its allocations")
 	ErrAgreementExceeded         = errors.New("allocations exceed agreement quantity")

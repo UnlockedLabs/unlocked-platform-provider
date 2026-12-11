@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
 
@@ -50,5 +51,34 @@ func TestHugeSeatQuantityIsRefused(t *testing.T) {
 	err := validateAllocation(models.Allocation{ProviderID: 1, FacilityID: 1, Quantity: 3000000000, Policy: "unverified"})
 	if !errors.As(err, &refused) || refused.Status != http.StatusBadRequest || !errors.Is(err, ErrSeatsTooMany) {
 		t.Fatal(err)
+	}
+}
+
+// TestAllocationTermFollowsItsPolicy checks validateAllocation holds the
+// seat-term rule on its own: only term_reusable seats have a term, and it
+// must end after it starts.
+func TestAllocationTermFollowsItsPolicy(t *testing.T) {
+	start := time.Now()
+	end := start.Add(24 * time.Hour)
+	for _, c := range []struct {
+		policy     string
+		start, end *time.Time
+		want       error
+	}{
+		{"unverified", nil, nil, nil},
+		{"non_reusable", nil, nil, nil},
+		{"term_reusable", &start, &end, nil},
+		{"unverified", &start, nil, ErrTermNotUsed},
+		{"non_reusable", nil, &end, ErrTermNotUsed},
+		{"term_reusable", nil, &end, ErrTermInvalid},
+		{"term_reusable", &start, nil, ErrTermInvalid},
+		{"term_reusable", &end, &start, ErrTermInvalid},
+		{"term_reusable", &start, &start, ErrTermInvalid},
+		{"seasonal", nil, nil, ErrTermInvalid},
+	} {
+		err := validateAllocation(models.Allocation{ProviderID: 1, FacilityID: 1, Quantity: 1, Policy: c.policy, StartsAt: c.start, EndsAt: c.end})
+		if c.want == nil && err != nil || c.want != nil && !errors.Is(err, c.want) {
+			t.Errorf("%s %v-%v: got %v, want %v", c.policy, c.start, c.end, err, c.want)
+		}
 	}
 }

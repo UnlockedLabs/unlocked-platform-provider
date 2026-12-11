@@ -60,8 +60,7 @@ CREATE TABLE lms_subscriptions (
  evidence_reference text NOT NULL DEFAULT '', verified_on timestamptz, vendor_confirmed boolean NOT NULL DEFAULT false,
  verified_by bigint REFERENCES public.users(id), actor_id bigint NOT NULL REFERENCES public.users(id),
  updated_at timestamptz NOT NULL DEFAULT now(),
- CHECK(ends_at IS NULL OR (starts_at IS NOT NULL AND ends_at>starts_at)),
- CHECK(policy='unverified' OR (vendor_confirmed AND verified_on IS NOT NULL AND verified_by IS NOT NULL AND starts_at IS NOT NULL AND ends_at IS NOT NULL AND customer_reference<>'' AND contract_reference<>'' AND counting_rules<>'' AND reassignment_rules<>'' AND evidence_reference<>''))
+ CHECK(ends_at IS NULL OR (starts_at IS NOT NULL AND ends_at>starts_at))
 );
 CREATE TABLE lms_subscription_facilities (
  subscription_id bigint NOT NULL REFERENCES lms_subscriptions(id),
@@ -77,8 +76,7 @@ CREATE TABLE lms_allocations (
  starts_at timestamptz, ends_at timestamptz, enabled boolean NOT NULL DEFAULT true,
  actor_id bigint NOT NULL REFERENCES public.users(id), updated_at timestamptz NOT NULL DEFAULT now(),
  subscription_id bigint REFERENCES lms_subscriptions(id),
- UNIQUE(provider_id,facility_id),
- CONSTRAINT lms_allocations_check CHECK((policy IN ('unverified','non_reusable') AND starts_at IS NULL AND ends_at IS NULL) OR (policy='term_reusable' AND starts_at IS NOT NULL AND ends_at>starts_at))
+ UNIQUE(provider_id,facility_id)
 );
 -- 00080 + 00082: resident seats, including the 'ending' closure state.
 CREATE TABLE lms_seat_assignments (

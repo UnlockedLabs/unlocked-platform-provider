@@ -7,7 +7,7 @@ SET LOCAL search_path = provider;
 CREATE TABLE lms_facility_org_units (
  provider_id bigint NOT NULL REFERENCES provider.provider_platforms(id),
  facility_id bigint NOT NULL REFERENCES public.facilities(id),
- org_unit_id text NOT NULL CHECK(org_unit_id ~ '^[A-Za-z0-9_.:-]{1,64}$'),
+ org_unit_id text NOT NULL,
  actor_id bigint NOT NULL REFERENCES public.users(id),
  updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (provider_id, facility_id)

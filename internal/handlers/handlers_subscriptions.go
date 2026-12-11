@@ -160,8 +160,7 @@ func (s *server) handleAllocationSave(w http.ResponseWriter, r *http.Request) er
 }
 
 // verifiedDetail is an agreement detail a confirmed (verified) seat policy
-// must record, as the lms_subscriptions check requires; label is the field's
-// name on the agreement form.
+// must record; label is the field's name on the agreement form.
 type verifiedDetail struct{ key, label string }
 
 // missingVerifiedDetails lists the details s, with a confirmed seat policy,

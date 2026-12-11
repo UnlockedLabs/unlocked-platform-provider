@@ -162,11 +162,6 @@ func (db *DB) SaveSubscription(ctx context.Context, in *models.Subscription, act
 			in.VerifiedBy = nil
 		}
 		if err := tx.Save(in).Error; err != nil {
-			// The caller's checks mirror the table's; a gap between them is
-			// the admin's input to fix, not a server error.
-			if strings.Contains(err.Error(), "lms_subscriptions_check") {
-				return newBadRequestDBError(ErrAgreementIncomplete, ErrAgreementIncomplete.Error())
-			}
 			return newUpdateDBError(err, "agreement")
 		}
 		if err := tx.Where("subscription_id=?", in.ID).Delete(&models.SubscriptionFacility{}).Error; err != nil {

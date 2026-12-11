@@ -26,7 +26,6 @@ var ruleMessages = map[error]string{
 	database.ErrAgreementMissing:          "Agreement record is unavailable",
 	database.ErrAgreementMismatch:         "Agreement scope or policy does not match the facility allocation",
 	database.ErrAgreementTermInactive:     "The configured agreement term is not active",
-	database.ErrAgreementIncomplete:       "The agreement is missing details its seat policy needs. Run Test setup to see which.",
 	database.ErrAgreementHistoryLocked:    "This agreement has seat history; preserve its customer/contract references, product, verified policy and term",
 	database.ErrAgreementBelowAllocated:   "Purchased quantity cannot be smaller than the total facility allocations, including disabled allocations",
 	database.ErrAgreementExceeded:         "Facility allocations would exceed the agreement's purchased quantity",
