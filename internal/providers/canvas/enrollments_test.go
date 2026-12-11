@@ -97,11 +97,11 @@ func TestSuspensionAndResumeVerifyIdentityAndState(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = client.SetEnrollmentState(context.Background(), "5", "11", "999", "inactive"); e == nil || writes != 0 {
+	if _, e = client.SetEnrollmentState(context.Background(), "5", "11", "999", "inactive", ""); e == nil || writes != 0 {
 		t.Fatal("cross-user mutation allowed")
 	}
 	for _, desired := range []string{"inactive", "inactive", "active"} {
-		row, e := client.SetEnrollmentState(context.Background(), "5", "11", "2", desired)
+		row, e := client.SetEnrollmentState(context.Background(), "5", "11", "2", desired, "")
 		if e != nil || row.State != desired {
 			t.Fatal(row, e)
 		}
@@ -109,7 +109,7 @@ func TestSuspensionAndResumeVerifyIdentityAndState(t *testing.T) {
 	if writes != 2 {
 		t.Fatal("retry caused duplicate transition", writes)
 	}
-	if _, e = client.SetEnrollmentState(context.Background(), "5", "11", "2", "deleted"); e == nil {
+	if _, e = client.SetEnrollmentState(context.Background(), "5", "11", "2", "deleted", ""); e == nil {
 		t.Fatal("destructive state allowed")
 	}
 }
@@ -123,7 +123,7 @@ func TestMutationWithoutConfirmedStateFails(t *testing.T) {
 	}))
 	defer server.Close()
 	c, _ := NewClient(server.URL, "fixture", "1", server.Client().Transport)
-	if _, e := c.SetEnrollmentState(context.Background(), "5", "11", "2", "inactive"); e == nil {
+	if _, e := c.SetEnrollmentState(context.Background(), "5", "11", "2", "inactive", ""); e == nil {
 		t.Fatal("reported success without read-back confirmation")
 	}
 }

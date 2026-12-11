@@ -97,7 +97,10 @@ Settings, all from the environment:
   is refused for review rather than guessed at.
 - **Restrictions:** Canvas and Kolibri residents can't be enrolled or open a
   course until the facility's resident restrictions are applied and read
-  back. Canvas gets a locked student role per seat allocation; Kolibri turns
+  back. Canvas gets a locked student role per seat allocation, and a
+  resident enrolled under another role (an older resident role, or plain
+  Student) has that enrollment concluded and is enrolled again under it,
+  unless they also teach, design or observe the course; Kolibri turns
   off password-free sign-in, sign-up, profile changes, guest access and
   browsing beyond assigned classes.
 - **Canvas** signs residents in with OpenID Connect through UnlockEd's Hydra:

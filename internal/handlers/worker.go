@@ -223,11 +223,27 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 		// longer lists the resident's; resuming creates it again.
 		sr, removes := c.(providers.SuspendRemoves)
 		res, found := residentAccount(mapping, o.UserID, o.FacilityID)
-		if !removes || !found {
+		if !found {
 			return unresolved, fail("Resident enrollment no longer found in this facility")
 		}
+		var suspended providers.Enrollment
+		if removes {
+			suspended = sr.SuspendedEnrollment(res.ExternalUserID, o.CourseID)
+		} else {
+			// One that keeps suspended enrollments (Canvas) no longer lists
+			// one whose conversion to the resident role was cut short after
+			// concluding it; resuming the recorded one finishes it.
+			id, found, e := w.s.store.GetResumingEnrollmentID(ctx, o)
+			if e != nil {
+				return unresolved, e
+			}
+			if !found {
+				return unresolved, fail("Resident enrollment no longer found in this facility")
+			}
+			suspended = providers.Enrollment{ID: id, StudentID: res.ExternalUserID, CourseID: o.CourseID, State: "inactive"}
+		}
 		w.touch(ctx, o)
-		if e := w.applyEnrollment(ctx, o, c, res, sr.SuspendedEnrollment(res.ExternalUserID, o.CourseID), "active"); e != nil {
+		if e := w.applyEnrollment(ctx, o, c, res, suspended, "active"); e != nil {
 			return unresolved, e
 		}
 	}
@@ -246,8 +262,11 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 // applyEnrollment changes one resident's enrollment to desired at the
 // platform. It holds the resident's lock, not the facility's, across the
 // checks, the platform call and the record of its result, so the call runs
-// with no transaction open.
+// with no transaction open. A resume names the current restriction role; a
+// platform that replaces an enrollment under another role (Canvas) returns
+// the new one, which the assignment then records.
 func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, c providers.Connector, res models.ResidentMapping, enrollment providers.Enrollment, desired string) error {
+	previous := enrollment.ID
 	return w.s.store.WithResidentLock(ctx, o.ProviderID, res.UserID, func() error {
 		apply, e := w.s.store.PrepareEnrollmentChange(ctx, o, database.EnrollmentChange{User: res.UserID, StudentID: enrollment.StudentID, EnrollmentID: enrollment.ID, Observed: enrollment.State, Desired: desired})
 		if e != nil || !apply {
@@ -257,16 +276,32 @@ func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, 
 			if e := require(c, providers.OpChangeEnrollmentState); e != nil {
 				return e
 			}
-			result, e := c.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: enrollment.StudentID, CourseID: o.CourseID, EnrollmentID: enrollment.ID, State: desired})
+			request := providers.EnrollmentStateRequest{StudentID: enrollment.StudentID, CourseID: o.CourseID, EnrollmentID: enrollment.ID, State: desired}
+			if desired == "active" {
+				role, e := w.s.store.GetResidentPolicyRole(ctx, o.ProviderID, o.FacilityID)
+				if e != nil {
+					return e
+				}
+				if role != "" {
+					request.Options = providers.ProviderOptions{RestrictionReferenceOption: role}
+				}
+			}
+			result, e := c.ChangeEnrollmentState(ctx, request)
+			if errors.Is(e, providers.ErrEnrollmentNotFound) {
+				return fail("Resident enrollment no longer found in this facility")
+			}
 			if e != nil {
 				return providerFailed(providers.OpChangeEnrollmentState, e, "LMS suspension or resume failed; retry required")
+			}
+			if result.ID == "" {
+				return fail("LMS enrollment state not confirmed")
 			}
 			enrollment = result
 		}
 		if enrollment.State != desired {
 			return fail("LMS enrollment state not confirmed")
 		}
-		return w.s.store.RecordEnrollmentChange(context.WithoutCancel(ctx), o, res.UserID, enrollment.ID, enrollment.State)
+		return w.s.store.RecordEnrollmentChange(context.WithoutCancel(ctx), o, res.UserID, previous, enrollment.ID, enrollment.State)
 	})
 }
 

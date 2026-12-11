@@ -10,6 +10,15 @@ import (
 // that the vendor lacks the feature.
 var ErrNotImplemented = errors.New("connector operation not implemented")
 
+// ErrEnrollmentNotFound is ChangeEnrollmentState's answer when the platform no
+// longer has the enrollment, such as one removed there.
+var ErrEnrollmentNotFound = errors.New("enrollment not found")
+
+// ErrStaffEnrollment is CreateEnrollment's or ChangeEnrollmentState's answer
+// when the student also teaches, designs or observes the course there, so the
+// student enrollment isn't converted to the resident role (see CONNECTORS.md).
+var ErrStaffEnrollment = errors.New("student also has a staff enrollment in the course")
+
 // Operation names a Connector method; signed requests are bound to it.
 type Operation string
 

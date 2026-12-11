@@ -242,8 +242,9 @@ func (s *server) giveBackSeat(ctx context.Context, provider, f, user uint, prior
 // reenrollAtPlatform gives a resident back a course whose enrollment was
 // suspended when their access ended or the course was withdrawn. A platform
 // that keeps suspended enrollments (Canvas) reactivates the one it has, as a
-// resume does; Kolibri, which removes them, and sign-in provisioning
-// platforms enroll as for a first enrollment.
+// resume does, under the current restriction role: one under another role is
+// replaced and the result has the new enrollment's ID. Kolibri, which removes
+// them, and sign-in provisioning platforms enroll as for a first enrollment.
 func reenrollAtPlatform(ctx context.Context, conn providers.Connector, plan database.EnrollmentPlan, user uint) (providers.Enrollment, error) {
 	existing := plan.Existing
 	_, removes := conn.(providers.SuspendRemoves)
@@ -257,7 +258,11 @@ func reenrollAtPlatform(ctx context.Context, conn providers.Connector, plan data
 	if e := require(conn, providers.OpChangeEnrollmentState); e != nil {
 		return providers.Enrollment{}, e
 	}
-	result, e := conn.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: plan.Account.ExternalUserID, CourseID: existing.CourseID, EnrollmentID: existing.EnrollmentID, State: "active"})
+	request := providers.EnrollmentStateRequest{StudentID: plan.Account.ExternalUserID, CourseID: existing.CourseID, EnrollmentID: existing.EnrollmentID, State: "active"}
+	if plan.Role != "" {
+		request.Options = providers.ProviderOptions{RestrictionReferenceOption: plan.Role}
+	}
+	result, e := conn.ChangeEnrollmentState(ctx, request)
 	if e != nil {
 		return providers.Enrollment{}, providerFailed(providers.OpChangeEnrollmentState, e, "The LMS enrollment could not be reactivated")
 	}
@@ -267,9 +272,10 @@ func reenrollAtPlatform(ctx context.Context, conn providers.Connector, plan data
 	return result, nil
 }
 
-// RestrictionReferenceOption is the EnrollmentRequest option that carries the
-// verified restriction reference (RestrictionResult.Reference) for the
-// resident's institution, so the connector can enroll under it.
+// RestrictionReferenceOption is the EnrollmentRequest and
+// EnrollmentStateRequest option that carries the verified restriction
+// reference (RestrictionResult.Reference) for the resident's institution, so
+// the connector can enroll, or make an enrollment active, under it.
 const RestrictionReferenceOption = canvas.OptionRestrictionReference
 
 func (s *server) handleEndAccess(w http.ResponseWriter, r *http.Request) error {

@@ -120,10 +120,14 @@ type fakeLMS struct {
 	courses     []providers.Course
 	enrollments []providers.Enrollment
 	students    map[string]string // external ID → LMS user ID
-	created     int
-	changes     int
-	failEnroll  bool
-	failCreate  bool
+	// roles is each enrollment's role, from the restriction reference it
+	// was made under. Like Canvas, making one under another role active
+	// concludes it ("completed", no longer listed) and enrolls again.
+	roles      map[string]string
+	created    int
+	changes    int
+	failEnroll bool
+	failCreate bool
 	// drift is what RestrictionsChanged reports as changed on the platform.
 	drift      []string
 	failChange bool
@@ -157,6 +161,7 @@ func newFakeLMS() *fakeLMS {
 		},
 		courses:   []providers.Course{{ID: "5", Name: "Carpentry"}, {ID: "6", Name: "Welding"}},
 		students:  map[string]string{},
+		roles:     map[string]string{},
 		launchURL: "https://lms.example.org/courses/5",
 		nextID:    100,
 	}
@@ -209,7 +214,7 @@ func (f *fakeLMS) ListEnrollments(_ context.Context, q providers.EnrollmentQuery
 	defer f.mu.Unlock()
 	out := []providers.Enrollment{}
 	for _, e := range f.enrollments {
-		if e.CourseID == q.CourseID {
+		if e.CourseID == q.CourseID && e.State != "completed" {
 			out = append(out, e)
 		}
 	}
@@ -224,15 +229,35 @@ func (f *fakeLMS) CreateEnrollment(_ context.Context, r providers.EnrollmentRequ
 	if f.failEnroll {
 		return providers.Enrollment{}, errors.New("upstream said: secret-token-123 rejected")
 	}
-	for _, e := range f.enrollments {
-		if e.StudentID == r.StudentID && e.CourseID == r.CourseID {
+	role := r.Options[RestrictionReferenceOption]
+	for i, e := range f.enrollments {
+		if e.StudentID == r.StudentID && e.CourseID == r.CourseID && e.State != "completed" {
+			if f.convert(i, role) {
+				break
+			}
 			return e, nil
 		}
 	}
+	return f.addEnrollment(r.StudentID, r.CourseID, role), nil
+}
+
+// convert concludes enrollment i when it was made under a role other than
+// role, as the Canvas connector does before enrolling again.
+func (f *fakeLMS) convert(i int, role string) bool {
+	old := f.roles[f.enrollments[i].ID]
+	if role == "" || old == "" || old == role {
+		return false
+	}
+	f.enrollments[i].State = "completed"
+	return true
+}
+
+func (f *fakeLMS) addEnrollment(student, course, role string) providers.Enrollment {
 	f.nextID++
-	e := providers.Enrollment{ID: fmt.Sprint(f.nextID), StudentID: r.StudentID, CourseID: r.CourseID, State: "active"}
+	e := providers.Enrollment{ID: fmt.Sprint(f.nextID), StudentID: student, CourseID: course, State: "active"}
 	f.enrollments = append(f.enrollments, e)
-	return e, nil
+	f.roles[e.ID] = role
+	return e
 }
 
 func (f *fakeLMS) ChangeEnrollmentState(_ context.Context, r providers.EnrollmentStateRequest) (providers.Enrollment, error) {
@@ -242,8 +267,28 @@ func (f *fakeLMS) ChangeEnrollmentState(_ context.Context, r providers.Enrollmen
 	if f.failChange || (f.failChangeFor != "" && r.EnrollmentID == f.failChangeFor) {
 		return providers.Enrollment{}, errors.New("upstream offline")
 	}
+	role := ""
+	if r.State == "active" {
+		role = r.Options[RestrictionReferenceOption]
+	}
 	for i := range f.enrollments {
 		if f.enrollments[i].ID == r.EnrollmentID && f.enrollments[i].StudentID == r.StudentID {
+			if f.enrollments[i].State == "completed" {
+				// A conversion cut short after concluding finishes; a
+				// concluded enrollment is never reactivated.
+				if role == "" || f.roles[r.EnrollmentID] == role {
+					return providers.Enrollment{}, providers.ErrEnrollmentNotFound
+				}
+				f.changes++
+				return f.addEnrollment(r.StudentID, r.CourseID, role), nil
+			}
+			if f.convert(i, role) {
+				f.changes++
+				if f.failEnroll {
+					return providers.Enrollment{}, errors.New("upstream offline after concluding")
+				}
+				return f.addEnrollment(r.StudentID, r.CourseID, role), nil
+			}
 			f.enrollments[i].State = r.State
 			f.changes++
 			if f.loseReply {
@@ -252,7 +297,7 @@ func (f *fakeLMS) ChangeEnrollmentState(_ context.Context, r providers.Enrollmen
 			return f.enrollments[i], nil
 		}
 	}
-	return providers.Enrollment{}, errors.New("missing enrollment")
+	return providers.Enrollment{}, providers.ErrEnrollmentNotFound
 }
 
 func (f *fakeLMS) LaunchStudent(_ context.Context, r providers.LaunchRequest) (providers.LaunchResult, error) {

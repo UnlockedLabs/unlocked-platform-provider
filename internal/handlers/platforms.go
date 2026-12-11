@@ -150,6 +150,9 @@ func providerFailed(op providers.Operation, err error, msg string) error {
 	if errors.Is(err, providers.ErrNotImplemented) {
 		return unsupported(op)
 	}
+	if errors.Is(err, providers.ErrStaffEnrollment) {
+		return fail("This resident also has a teacher, TA, designer or observer enrollment in this course on the platform. Remove it there, then try again.")
+	}
 	slog.Warn("platform request failed", "operation", op, "error", err)
 	return fail(msg)
 }

@@ -69,7 +69,8 @@ func (c *Client) Provision(ctx context.Context, identity, name, username, authPr
 }
 
 // EnrollResident enrolls user as an active student under role, the resident
-// restriction role. An inactive or invited enrollment is never resumed
+// restriction role. An active enrollment under another role is converted
+// (convertEnrollment); an inactive or invited one is never resumed
 // implicitly.
 func (c *Client) EnrollResident(ctx context.Context, course, user, role string) (Enrollment, error) {
 	if role != "" && !numeric.MatchString(role) {
@@ -111,8 +112,12 @@ func (c *Client) EnrollResident(ctx context.Context, course, user, role string) 
 	if match != nil {
 		if match.State == "active" {
 			if role != "" {
-				if e := c.verifyResidentRole(ctx, match.ID, user, course, role); e != nil {
+				d, e := c.enrollmentDetail(ctx, match.ID, user, course)
+				if e != nil {
 					return Enrollment{}, e
+				}
+				if d.Role != role {
+					return c.convertEnrollment(ctx, course, match.ID, user, role)
 				}
 			}
 			return *match, nil
@@ -137,27 +142,16 @@ func (c *Client) EnrollResident(ctx context.Context, course, user, role string) 
 	for _, row := range rows {
 		if row.StudentID == user && row.State == "active" {
 			if role != "" {
-				if e := c.verifyResidentRole(ctx, row.ID, user, course, role); e != nil {
+				d, e := c.enrollmentDetail(ctx, row.ID, user, course)
+				if e != nil {
 					return Enrollment{}, e
+				}
+				if d.Role != role {
+					return Enrollment{}, errors.New("Canvas enrolled the resident under another role")
 				}
 			}
 			return row, nil
 		}
 	}
 	return Enrollment{}, errors.New("Canvas enrollment is not active")
-}
-
-func (c *Client) verifyResidentRole(ctx context.Context, id, user, course, role string) error {
-	raw, status, e := c.requestJSON(ctx, "GET", "/api/v1/accounts/"+c.account+"/enrollments/"+id, nil)
-	var row struct {
-		ID     json.Number `json:"id"`
-		User   json.Number `json:"user_id"`
-		Course json.Number `json:"course_id"`
-		Role   json.Number `json:"role_id"`
-		Type   string      `json:"type"`
-	}
-	if e != nil || status != 200 || json.Unmarshal(raw, &row) != nil || row.ID.String() != id || row.User.String() != user || row.Course.String() != course || row.Type != "StudentEnrollment" || row.Role.String() != role {
-		return errors.New("Existing Canvas enrollment needs explicit resident-role reconciliation; no enrollment was replaced")
-	}
-	return nil
 }

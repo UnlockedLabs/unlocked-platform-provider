@@ -17,7 +17,8 @@ const (
 	// differ from the API address.
 	OptionBrowserOrigin = "browser_origin"
 	// OptionRestrictionReference is the resident role, an ApplyRestrictions
-	// Reference, that CreateEnrollment enrolls under.
+	// Reference, that CreateEnrollment enrolls under and that
+	// ChangeEnrollmentState makes an enrollment active under.
 	OptionRestrictionReference = "restriction_reference"
 )
 
@@ -88,7 +89,7 @@ func (a *Adapter) ChangeEnrollmentState(ctx context.Context, r providers.Enrollm
 	if a.client == nil {
 		return providers.Enrollment{}, a.UnimplementedError(providers.OpChangeEnrollmentState)
 	}
-	return a.client.SetEnrollmentState(ctx, r.CourseID, r.EnrollmentID, r.StudentID, r.State)
+	return a.client.SetEnrollmentState(ctx, r.CourseID, r.EnrollmentID, r.StudentID, r.State, r.Options[OptionRestrictionReference])
 }
 
 func (a *Adapter) LaunchStudent(ctx context.Context, r providers.LaunchRequest) (providers.LaunchResult, error) {

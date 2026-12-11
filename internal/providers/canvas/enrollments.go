@@ -75,9 +75,12 @@ func (c *Client) Enrollments(ctx context.Context, course string) ([]Enrollment, 
 }
 
 // SetEnrollmentState suspends or resumes one student enrollment after
-// checking it belongs to user. It never deletes or concludes an enrollment.
-func (c *Client) SetEnrollmentState(ctx context.Context, course, enrollment, user, state string) (Enrollment, error) {
-	if !numeric.MatchString(enrollment) || !numeric.MatchString(user) || (state != "inactive" && state != "active") {
+// checking it belongs to user. With role, the resident role, an enrollment
+// made active must have that role: Canvas can't change an enrollment's role,
+// so one under another role is converted (see convertEnrollment), the only
+// time an enrollment is concluded. It never deletes one.
+func (c *Client) SetEnrollmentState(ctx context.Context, course, enrollment, user, state, role string) (Enrollment, error) {
+	if !numeric.MatchString(enrollment) || !numeric.MatchString(user) || (state != "inactive" && state != "active") || (role != "" && !numeric.MatchString(role)) {
 		return Enrollment{}, errors.New("invalid enrollment state request")
 	}
 	list, e := c.Enrollments(ctx, course)
@@ -91,6 +94,15 @@ func (c *Client) SetEnrollmentState(ctx context.Context, course, enrollment, use
 				return Enrollment{}, errors.New("enrollment user mismatch")
 			}
 			found = true
+			if state == "active" && role != "" && (r.State == "active" || r.State == "inactive") {
+				d, e := c.enrollmentDetail(ctx, enrollment, user, course)
+				if e != nil {
+					return Enrollment{}, e
+				}
+				if d.Role != role {
+					return c.convertEnrollment(ctx, course, enrollment, user, role)
+				}
+			}
 			if r.State == state {
 				return r, nil
 			}
@@ -100,7 +112,10 @@ func (c *Client) SetEnrollmentState(ctx context.Context, course, enrollment, use
 		}
 	}
 	if !found {
-		return Enrollment{}, errors.New("enrollment not found")
+		if state == "active" && role != "" {
+			return c.resumeConverted(ctx, course, enrollment, user, role)
+		}
+		return Enrollment{}, providers.ErrEnrollmentNotFound
 	}
 	method, path := "DELETE", "/api/v1/courses/"+course+"/enrollments/"+enrollment+"?task=deactivate"
 	if state == "active" {
@@ -124,4 +139,99 @@ func (c *Client) SetEnrollmentState(ctx context.Context, course, enrollment, use
 		}
 	}
 	return Enrollment{}, errors.New("enrollment state not confirmed")
+}
+
+// resumeConverted finishes a conversion whose new enrollment wasn't made: the
+// old one, no longer listed, was concluded under another role. Any other
+// enrollment that isn't listed is not found; a concluded one is never
+// reactivated.
+func (c *Client) resumeConverted(ctx context.Context, course, enrollment, user, role string) (Enrollment, error) {
+	d, e := c.enrollmentDetail(ctx, enrollment, user, course)
+	if e != nil {
+		return Enrollment{}, e
+	}
+	if d.State != "completed" || d.Role == role {
+		return Enrollment{}, providers.ErrEnrollmentNotFound
+	}
+	return c.EnrollResident(ctx, course, user, role)
+}
+
+// convertEnrollment gives user an active enrollment under role in place of
+// enrollment, which has another role: Canvas can't change an enrollment's
+// role. The old one is concluded, never deleted, so its history stays;
+// submissions belong to the user, so the new one has them. A retry after the
+// conclude finds the old one concluded (resumeConverted) and only enrolls.
+func (c *Client) convertEnrollment(ctx context.Context, course, enrollment, user, role string) (Enrollment, error) {
+	if e := c.refuseStaffEnrollment(ctx, course, user); e != nil {
+		return Enrollment{}, e
+	}
+	_, code, e := c.requestJSON(ctx, "DELETE", "/api/v1/courses/"+course+"/enrollments/"+enrollment+"?task=conclude", nil)
+	if e != nil {
+		return Enrollment{}, errors.New("enrollment conclude outcome unknown")
+	}
+	if code < 200 || code >= 300 {
+		return Enrollment{}, errors.New("enrollment conclude rejected")
+	}
+	return c.EnrollResident(ctx, course, user, role)
+}
+
+// refuseStaffEnrollment returns ErrStaffEnrollment when user has an
+// enrollment in course that isn't a student one (teacher, TA, designer or
+// observer): converting their student enrollment would leave that access in
+// place, so staff review it in Canvas.
+func (c *Client) refuseStaffEnrollment(ctx context.Context, course, user string) error {
+	raw, code, e := c.requestJSON(ctx, "GET", "/api/v1/courses/"+course+"/enrollments?user_id="+user+"&state[]=active&state[]=invited&state[]=inactive&per_page=100", nil)
+	var rows []struct {
+		UserID json.Number `json:"user_id"`
+		Type   string      `json:"type"`
+	}
+	if e != nil || code != 200 || json.Unmarshal(raw, &rows) != nil {
+		return errors.New("resident's course enrollments could not be read")
+	}
+	for _, r := range rows {
+		if r.UserID.String() != user {
+			return errors.New("invalid enrollment identity")
+		}
+		if r.Type != "StudentEnrollment" {
+			return providers.ErrStaffEnrollment
+		}
+	}
+	return nil
+}
+
+type enrollmentDetail struct {
+	Role  string
+	State string
+}
+
+// enrollmentDetail reads one of user's enrollments in course, in any state,
+// with its role. It's ErrEnrollmentNotFound when Canvas has none, and
+// ErrStaffEnrollment when it isn't a student enrollment (a custom student
+// role is one).
+func (c *Client) enrollmentDetail(ctx context.Context, id, user, course string) (enrollmentDetail, error) {
+	raw, status, e := c.requestJSON(ctx, "GET", "/api/v1/accounts/"+c.account+"/enrollments/"+id, nil)
+	if e != nil {
+		return enrollmentDetail{}, errors.New("enrollment lookup failed")
+	}
+	if status == 404 {
+		return enrollmentDetail{}, providers.ErrEnrollmentNotFound
+	}
+	var row struct {
+		ID     json.Number `json:"id"`
+		User   json.Number `json:"user_id"`
+		Course json.Number `json:"course_id"`
+		Role   json.Number `json:"role_id"`
+		Type   string      `json:"type"`
+		State  string      `json:"enrollment_state"`
+	}
+	if status != 200 || json.Unmarshal(raw, &row) != nil || row.ID.String() != id || !numeric.MatchString(row.Role.String()) {
+		return enrollmentDetail{}, errors.New("enrollment lookup failed")
+	}
+	if row.User.String() != user || row.Course.String() != course {
+		return enrollmentDetail{}, errors.New("enrollment user mismatch")
+	}
+	if row.Type != "StudentEnrollment" {
+		return enrollmentDetail{}, providers.ErrStaffEnrollment
+	}
+	return enrollmentDetail{Role: row.Role.String(), State: row.State}, nil
 }

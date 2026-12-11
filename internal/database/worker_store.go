@@ -229,11 +229,14 @@ func (db *DB) PrepareEnrollmentChange(ctx context.Context, o models.CourseOperat
 }
 
 // RecordEnrollmentChange records the enrollment's state as the platform
-// now has it, after the platform call, with its verified event. A resume
+// now has it, after the platform call, with its verified event. When the
+// platform replaced the enrollment (Canvas converting one under another
+// role), the assignment moves from previousID to enrollmentID, so the old
+// enrollment, concluded there, isn't left recorded as wanted. A resume
 // that stopped applying while the call ran is recorded all the same, since
 // the platform has made the change, as no longer wanted with a suspension
 // queued to close it, and ErrSuperseded is returned.
-func (db *DB) RecordEnrollmentChange(ctx context.Context, o models.CourseOperation, user uint, enrollmentID, observed string) error {
+func (db *DB) RecordEnrollmentChange(ctx context.Context, o models.CourseOperation, user uint, previousID, enrollmentID, observed string) error {
 	superseded := false
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockScope(tx, o.ProviderID, o.FacilityID); err != nil {
@@ -245,6 +248,11 @@ func (db *DB) RecordEnrollmentChange(ctx context.Context, o models.CourseOperati
 				return err
 			}
 			superseded = !ok
+		}
+		if previousID != enrollmentID {
+			if err := replaceAssignment(tx, o, user, previousID, enrollmentID); err != nil {
+				return err
+			}
 		}
 		if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND enrollment_id=?", o.ProviderID, o.FacilityID, enrollmentID).Updates(map[string]any{"observed": observed, "updated_at": time.Now()}).Error; err != nil {
 			return newUpdateDBError(err, "course assignment")
@@ -267,6 +275,40 @@ func (db *DB) RecordEnrollmentChange(ctx context.Context, o models.CourseOperati
 		return ErrSuperseded
 	}
 	return nil
+}
+
+// replaceAssignment moves the resident's assignment from enrollment previous
+// to its replacement, keeping what's wanted of it. An assignment already
+// recorded under the replacement is stale and goes.
+func replaceAssignment(tx *gorm.DB, o models.CourseOperation, user uint, previous, replacement string) error {
+	if err := tx.Where("provider_id=? AND facility_id=? AND enrollment_id=?", o.ProviderID, o.FacilityID, replacement).Delete(&models.CourseAssignment{}).Error; err != nil {
+		return newDeleteDBError(err, "course assignment")
+	}
+	r := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND enrollment_id=?", o.ProviderID, o.FacilityID, previous).Updates(map[string]any{"enrollment_id": replacement, "updated_at": time.Now()})
+	if r.Error != nil {
+		return newUpdateDBError(r.Error, "course assignment")
+	}
+	if r.RowsAffected > 0 {
+		return nil
+	}
+	row := models.CourseAssignment{ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: user, EnrollmentID: replacement, Desired: "active", UpdatedAt: time.Now()}
+	if err := tx.Create(&row).Error; err != nil {
+		return newCreateDBError(err, "course assignment")
+	}
+	return nil
+}
+
+// GetResumingEnrollmentID returns the enrollment ID recorded for the resident
+// a resume is for, which the platform may no longer list.
+func (db *DB) GetResumingEnrollmentID(ctx context.Context, o models.CourseOperation) (string, bool, error) {
+	var ids []string
+	if err := db.WithContext(ctx).Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND desired='active' AND observed<>?", o.ProviderID, o.FacilityID, o.CourseID, o.UserID, ObservedAwaitingSignIn).Pluck("enrollment_id", &ids).Error; err != nil {
+		return "", false, newGetRecordsDBError(err, "course assignments")
+	}
+	if len(ids) != 1 {
+		return "", false, nil
+	}
+	return ids[0], true, nil
 }
 
 // ResumeAwaitingSignIn returns a resident without a platform account to

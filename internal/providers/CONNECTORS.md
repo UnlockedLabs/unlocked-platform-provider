@@ -83,7 +83,20 @@ an adapter used there must behave accordingly:
   an institution, enrollment and launch there stay blocked until every name
   is reported and `Verified` is true; with none saved, nothing is
   restricted. `Reference` is stored and sent back on
-  each enrollment as the `restriction_reference` option.
+  each enrollment as the `restriction_reference` option: to
+  `CreateEnrollment`, and to `ChangeEnrollmentState` when it makes an
+  enrollment active.
+- **Enrollment roles.** A connector whose platform gives enrollments roles
+  makes or keeps an enrollment active only under `restriction_reference`. If
+  the platform can't change an enrollment's role (Canvas), the connector
+  concludes the student enrollment, never deletes it, so its history stays,
+  and enrolls the student again under the reference; it returns the new
+  enrollment, whose ID the workflow records in place of the old one. A retry
+  after the conclude only enrolls; a concluded enrollment is never made
+  active again. When the student also teaches, designs or observes the
+  course, it changes nothing and returns `ErrStaffEnrollment`, which staff
+  resolve on the platform. `ChangeEnrollmentState` returns
+  `ErrEnrollmentNotFound` for an enrollment the platform no longer has.
 - **Launch.** `LaunchStudent` must return a URL on the platform's saved
   resident-facing origin; any other destination is refused.
 - **Progress.** `ReadProgress` must set `Completed` and `Total` for the
