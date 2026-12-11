@@ -131,7 +131,7 @@ func (db *DB) RetryCourseOperation(ctx context.Context, provider, facility, acto
 			return newCreateDBError(err, "course event")
 		}
 		// Only while still failed: the worker may have claimed it since.
-		r := tx.Model(&models.CourseOperation{}).Where("id=? AND status='failed'", o.ID).Updates(map[string]any{"status": "pending", "attempts": 0, "next_at": time.Now(), "actor_id": actor})
+		r := tx.Model(&models.CourseOperation{}).Where("id=? AND status='failed'", o.ID).Updates(map[string]any{"status": "pending", "attempts": 0, "next_at": time.Now(), "actor_id": actor, "recheck": false})
 		if r.Error != nil {
 			return newUpdateDBError(r.Error, "course operation")
 		}

@@ -192,22 +192,24 @@ type CourseAssignmentView struct {
 type CourseAssignmentFields CourseAssignment
 
 type CourseOperation struct {
-	ID         uint      `json:"id" gorm:"primaryKey"`
-	Key        string    `json:"-" gorm:"column:operation_key"`
-	ProviderID uint      `json:"provider_id"`
-	FacilityID uint      `json:"facility_id"`
-	CourseID   string    `json:"course_id"`
-	UserID     uint      `json:"user_id"`
-	Action     string    `json:"action"`
-	Revision   int       `json:"revision"`
-	ActorID    uint      `json:"actor_id"`
-	Status     string    `json:"status"`
-	Attempts   int       `json:"attempts"`
-	Message    string    `json:"message"`
-	Unresolved int       `json:"unresolved"`
-	NextAt     time.Time `json:"next_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID         uint   `json:"id" gorm:"primaryKey"`
+	Key        string `json:"-" gorm:"column:operation_key"`
+	ProviderID uint   `json:"provider_id"`
+	FacilityID uint   `json:"facility_id"`
+	CourseID   string `json:"course_id"`
+	UserID     uint   `json:"user_id"`
+	Action     string `json:"action"`
+	Revision   int    `json:"revision"`
+	ActorID    uint   `json:"actor_id"`
+	Status     string `json:"status"`
+	Attempts   int    `json:"attempts"`
+	Message    string `json:"message"`
+	Unresolved int    `json:"unresolved"`
+	// Recheck marks a withdrawn course's suspension the sweep queued again.
+	Recheck   bool      `json:"-"`
+	NextAt    time.Time `json:"next_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func (CourseOperation) TableName() string { return "lms_course_operations" }

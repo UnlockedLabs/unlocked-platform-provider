@@ -21,10 +21,20 @@ func lockScope(tx *gorm.DB, provider, facility uint) error {
 // longer than one is ambiguous, and callers treat it as unresolved rather
 // than guess.
 func residentMappings(tx *gorm.DB, provider uint) (map[string][]models.ResidentMapping, error) {
+	return scanResidentMappings(tx.Where("m.provider_platform_id=?", provider))
+}
+
+// accountMappings is residentMappings for one platform account only.
+func accountMappings(tx *gorm.DB, provider uint, external string) ([]models.ResidentMapping, error) {
+	m, err := scanResidentMappings(tx.Where("m.provider_platform_id=? AND m.external_user_id=?", provider, external))
+	return m[external], err
+}
+
+func scanResidentMappings(tx *gorm.DB) (map[string][]models.ResidentMapping, error) {
 	var rows []models.ResidentMapping
 	e := tx.Table("provider_user_mappings AS m").Select("m.external_user_id,m.user_id,u.facility_id").
 		Joins("JOIN users u ON u.id=m.user_id AND u.deleted_at IS NULL").
-		Where("m.provider_platform_id=? AND m.deleted_at IS NULL AND u.role='student'", provider).Order("m.id").Scan(&rows).Error
+		Where("m.deleted_at IS NULL AND u.role='student'").Order("m.id").Scan(&rows).Error
 	out := map[string][]models.ResidentMapping{}
 	for _, r := range rows {
 		out[r.ExternalUserID] = append(out[r.ExternalUserID], r)

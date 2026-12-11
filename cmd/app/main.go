@@ -206,6 +206,13 @@ func platformConfig(ctx context.Context, token, dsn string, origins []string, re
 			return handlers.Config{}, nil, fmt.Errorf("SAML_IDP_ENTITY_ID: %w", err)
 		}
 	}
+	var recheck time.Duration
+	if raw := os.Getenv("PLATFORM_PROVIDER_WITHDRAWN_RECHECK"); raw != "" {
+		if recheck, err = time.ParseDuration(raw); err != nil || recheck <= 0 {
+			closeDB()
+			return handlers.Config{}, nil, fmt.Errorf("PLATFORM_PROVIDER_WITHDRAWN_RECHECK: want a duration such as 15m, got %q", raw)
+		}
+	}
 	return handlers.Config{
 		Token: token, Store: database.Store{DB: db}, Registry: reg, DB: gdb, Locks: locks, AppKey: appKey,
 		OIDC: handlers.OIDCConfig{
@@ -213,8 +220,9 @@ func platformConfig(ctx context.Context, token, dsn string, origins []string, re
 			HydraPublicURL: os.Getenv("HYDRA_PUBLIC_URL"), OryToken: os.Getenv("ORY_TOKEN"),
 			CanvasDevURL: os.Getenv("CANVAS_DEV_URL"),
 		},
-		SAML:           samlKeys,
-		AllowedOrigins: origins,
+		SAML:             samlKeys,
+		AllowedOrigins:   origins,
+		WithdrawnRecheck: recheck,
 	}, closeDB, nil
 }
 

@@ -71,6 +71,7 @@ Settings, all from the environment:
 | `PLATFORM_PROVIDER_DSN` | Core's database. Every command needs it. |
 | `PLATFORM_PROVIDER_TOKEN` | The secret core forwards with; core's `PLATFORM_PROVIDER_TOKEN` is the same. `serve` needs it with the DSN. |
 | `PLATFORM_PROVIDER_LISTEN` | Where the API listens. Default `:8080`. |
+| `PLATFORM_PROVIDER_WITHDRAWN_RECHECK` | How often the worker checks each withdrawn course for enrollments made on the platform, as a Go duration. Default `15m`. |
 | `APP_KEY` | Provider Platforms' key, so the platform access keys it stored still decrypt; it also encrypts the SAML signing key. `serve` and `worker` won't start without it. |
 | `UNLOCKED_PLATFORM_PROVIDER_ALLOWED_ORIGINS` | The platform API addresses the service may call, comma separated, exactly as saved in Platform Setup. It calls nothing else, so adding a state's platform is a deployment change too. |
 | `APP_URL` | UnlockEd's address. Names the SAML identity provider, and Canvas uses it to reach Hydra. |

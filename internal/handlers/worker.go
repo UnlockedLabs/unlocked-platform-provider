@@ -60,8 +60,13 @@ func (w *Worker) Sweep(ctx context.Context) {
 	w.s.refreshSPMetadata(ctx)
 	w.s.sweepDeletedResidents(ctx)
 	w.s.recheckRestrictions(ctx)
-	// Continue detecting new LMS-side enrollments for withdrawn courses.
-	if err := w.s.store.RequeueWithdrawnCourseSuspensions(ctx, time.Now().Add(-time.Minute)); err != nil {
+	// Continue detecting new LMS-side enrollments for withdrawn courses, each
+	// at most once an interval.
+	every := w.s.WithdrawnRecheck
+	if every <= 0 {
+		every = DefaultWithdrawnRecheck
+	}
+	if err := w.s.store.RequeueWithdrawnCourseSuspensions(ctx, time.Now().Add(-every)); err != nil {
 		slog.Warn("sweep could not re-check withdrawn courses", "error", err)
 	}
 }

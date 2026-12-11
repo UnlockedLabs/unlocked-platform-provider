@@ -38,29 +38,29 @@ func (db *DB) CourseHasDecision(ctx context.Context, provider, facility uint, co
 	return count > 0, nil
 }
 
-// RequeueWithdrawnCourseSuspensions queues again each withdrawn course's
-// suspension confirmed before before, so enrollments made at the platform
-// since are found. One course's failure doesn't stop the others.
+// RequeueWithdrawnCourseSuspensions queues again, as a re-check, each
+// withdrawn course's suspension at its current revision confirmed before
+// before, so enrollments made at the platform since are found. Older
+// revisions' suspensions are left alone: the current one covers the course.
 func (db *DB) RequeueWithdrawnCourseSuspensions(ctx context.Context, before time.Time) error {
-	var policies []models.CoursePolicy
-	if err := db.WithContext(ctx).Where("decision='withdrawn'").Find(&policies).Error; err != nil {
-		return newGetRecordsDBError(err, "course decisions")
+	err := db.WithContext(ctx).Exec(`UPDATE lms_course_operations o SET status='pending', attempts=0, next_at=now(), recheck=true
+		FROM lms_course_policies p
+		WHERE p.decision='withdrawn' AND o.provider_id=p.provider_id AND o.facility_id=p.facility_id AND o.course_id=p.course_id
+		AND o.revision=p.revision AND o.action='suspend' AND o.user_id=0 AND o.status='confirmed' AND o.updated_at < ?`, before).Error
+	if err != nil {
+		return newUpdateDBError(err, "course operations")
 	}
-	var errs []error
-	for _, p := range policies {
-		if err := db.WithContext(ctx).Model(&models.CourseOperation{}).Where("provider_id=? AND facility_id=? AND course_id=? AND action='suspend' AND user_id=0 AND status='confirmed' AND updated_at < ?", p.ProviderID, p.FacilityID, p.CourseID, before).Updates(map[string]any{"status": "pending", "attempts": 0, "next_at": time.Now()}).Error; err != nil {
-			errs = append(errs, newUpdateDBError(err, "course operations"))
-		}
-	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // ClaimCourseOperation claims the next operation due, pending or failed with
 // retries left, by marking it running. claimed is false when none is due or
-// another worker claimed it first.
+// another worker claimed it first. Resumes go first, then other new work,
+// and the sweep's re-checks of withdrawn courses last, so a backlog of them
+// never holds up a resident's access.
 func (db *DB) ClaimCourseOperation(ctx context.Context) (o models.CourseOperation, claimed bool, err error) {
 	tx := db.WithContext(ctx)
-	if err := tx.Where("(status='pending' OR (status='failed' AND attempts<5)) AND next_at <= ?", time.Now()).Order("id").First(&o).Error; err != nil {
+	if err := tx.Where("(status='pending' OR (status='failed' AND attempts<5)) AND next_at <= ?", time.Now()).Order("action='resume' DESC, recheck, id").First(&o).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return o, false, nil
 		}
@@ -182,7 +182,8 @@ type EnrollmentChange struct {
 // PrepareEnrollmentChange checks, before the platform call, that the
 // operation still applies to the enrollment and records the assignment the
 // operation wants. apply is false when a later approval keeps the resident's
-// access, so the platform is left as it is. Platform changes are serialized
+// access, so the platform is left as it is, or when the platform already has
+// the enrollment as wanted and it's recorded so, so nothing is written. Platform changes are serialized
 // with policy changes: a withdrawal acknowledged after an in-flight resume
 // always queues a later suspension, never a stale activation.
 func (db *DB) PrepareEnrollmentChange(ctx context.Context, o models.CourseOperation, ch EnrollmentChange) (apply bool, err error) {
@@ -190,11 +191,10 @@ func (db *DB) PrepareEnrollmentChange(ctx context.Context, o models.CourseOperat
 		if err := lockScope(tx, o.ProviderID, o.FacilityID); err != nil {
 			return err
 		}
-		current, err := residentMappings(tx, o.ProviderID)
+		m, err := accountMappings(tx, o.ProviderID, ch.StudentID)
 		if err != nil {
 			return newGetRecordsDBError(err, "account links")
 		}
-		m := current[ch.StudentID]
 		if len(m) != 1 || m[0].UserID != ch.User || m[0].FacilityID != o.FacilityID {
 			return newBadRequestDBError(ErrMappingChanged, ErrMappingChanged.Error())
 		}
@@ -216,6 +216,17 @@ func (db *DB) PrepareEnrollmentChange(ctx context.Context, o models.CourseOperat
 				if n > 0 {
 					return nil
 				}
+			}
+		}
+		// Already recorded as the platform has it and as wanted: nothing
+		// to change, record or verify again, as on most re-checks.
+		if ch.Observed == ch.Desired {
+			var n int64
+			if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND enrollment_id=? AND course_id=? AND user_id=? AND desired=? AND observed=?", o.ProviderID, o.FacilityID, ch.EnrollmentID, o.CourseID, ch.User, ch.Desired, ch.Observed).Count(&n).Error; err != nil {
+				return newGetRecordsDBError(err, "course assignments")
+			}
+			if n > 0 {
+				return nil
 			}
 		}
 		row := models.CourseAssignment{ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: ch.User, EnrollmentID: ch.EnrollmentID, Desired: ch.Desired, Observed: ch.Observed, UpdatedAt: time.Now()}

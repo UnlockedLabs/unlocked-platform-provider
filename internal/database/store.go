@@ -12,11 +12,9 @@ import (
 
 // DB runs the service's queries, as the provider role. The handlers and the
 // worker call its methods. A method that writes more than one row runs them
-// in one transaction of its own, unless each row must stand alone, as in
-// RequeueWithdrawnCourseSuspensions, where one course's failure doesn't
-// stop the others. locks is a pool of its own for the session-level locks,
-// so a lock held across a platform call never takes a connection its
-// queries need.
+// in one transaction of its own. locks is a pool of its own for the
+// session-level locks, so a lock held across a platform call never takes a
+// connection its queries need.
 type DB struct {
 	*gorm.DB
 	locks *sql.DB

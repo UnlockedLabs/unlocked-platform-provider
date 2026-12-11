@@ -54,7 +54,14 @@ type Config struct {
 	// contact, the same list the /v1 API enforces.
 	AllowedOrigins []string
 	Transport      http.RoundTripper
+	// WithdrawnRecheck is how long the worker leaves a withdrawn course
+	// before checking it again for enrollments made at the platform.
+	// Zero means DefaultWithdrawnRecheck.
+	WithdrawnRecheck time.Duration
 }
+
+// DefaultWithdrawnRecheck is Config.WithdrawnRecheck when unset.
+const DefaultWithdrawnRecheck = 15 * time.Minute
 
 type claimsKey struct{}
 
