@@ -34,6 +34,19 @@ func (db *DB) GetLaunchConfig(ctx context.Context, provider uint) (models.Launch
 	return config, nil
 }
 
+// FindLaunchConfig returns the platform's launch settings, and false when
+// none are saved.
+func (db *DB) FindLaunchConfig(ctx context.Context, provider uint) (models.LaunchConfig, bool, error) {
+	var rows []models.LaunchConfig
+	if err := db.WithContext(ctx).Where("provider_id = ?", provider).Limit(1).Find(&rows).Error; err != nil {
+		return models.LaunchConfig{}, false, newGetRecordsDBError(err, "launch configs")
+	}
+	if len(rows) == 0 {
+		return models.LaunchConfig{}, false, nil
+	}
+	return rows[0], true, nil
+}
+
 // GetBrowserOrigin is the platform's saved browser address, empty when none
 // is saved.
 func (db *DB) GetBrowserOrigin(ctx context.Context, provider uint) (string, error) {

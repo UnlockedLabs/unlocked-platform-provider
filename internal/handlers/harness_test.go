@@ -126,12 +126,14 @@ type fakeLMS struct {
 	launchURL     string
 	progress      providers.LearningProgress
 	restriction   providers.RestrictionResult
-	lastEnroll    providers.EnrollmentRequest
-	nextID        int
-	lastSetup     providers.SetupRequest
-	lastStudent   providers.StudentRequest
-	lastLaunch    providers.LaunchRequest
-	signIn        *providers.SignInForm
+	// duringApply, when set, runs while the LMS applies restrictions.
+	duringApply func()
+	lastEnroll  providers.EnrollmentRequest
+	nextID      int
+	lastSetup   providers.SetupRequest
+	lastStudent providers.StudentRequest
+	lastLaunch  providers.LaunchRequest
+	signIn      *providers.SignInForm
 }
 
 func newFakeLMS() *fakeLMS {
@@ -247,6 +249,9 @@ func (f *fakeLMS) ReadProgress(context.Context, providers.LearningRecordQuery) (
 }
 
 func (f *fakeLMS) ApplyRestrictions(context.Context, providers.RestrictionRequest) (providers.RestrictionResult, error) {
+	if f.duringApply != nil {
+		f.duringApply()
+	}
 	return f.restriction, nil
 }
 

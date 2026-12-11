@@ -16,6 +16,7 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
 
@@ -796,8 +797,8 @@ func TestSetupCheckReadsTheFormAsSaveDoes(t *testing.T) {
 func TestHugeSeatQuantityIsRefused(t *testing.T) {
 	f := newFixture(t)
 	f.refused(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 1, "product": "Courses", "quantity": 3000000000, "policy": "unverified"}, "Choose a platform and a seat quantity from 0 to 1,000,000")
-	if e := validateAllocation(models.Allocation{ProviderID: 1, FacilityID: 1, Quantity: 3000000000, Policy: "unverified"}); e == nil || e.Error() != "Seat quantities must be 1,000,000 or fewer" {
-		t.Fatal(e)
+	if msg, _, _ := pageMessage(database.ValidateAllocation(models.Allocation{ProviderID: 1, FacilityID: 1, Quantity: 3000000000, Policy: "unverified"})); msg != "Seat quantities must be 1,000,000 or fewer" {
+		t.Fatal(msg)
 	}
 }
 

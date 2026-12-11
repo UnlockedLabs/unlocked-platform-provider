@@ -605,6 +605,69 @@ func TestResidentRestrictionsGateEnrollmentAndLaunch(t *testing.T) {
 	}
 }
 
+// TestApplyingRestrictionsHoldsNoFacilityLock checks the LMS applies
+// restrictions with no transaction holding the facility's scope lock, under
+// the allocation's policy lock, and that a revision saved meanwhile keeps
+// the older apply from being recorded.
+func TestApplyingRestrictionsHoldsNoFacilityLock(t *testing.T) {
+	f := newFixture(t)
+	alloc := f.subscribe("non_reusable", 3)
+	f.lms.restriction = providers_RestrictionResult("role-7", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	try := func(key string) bool {
+		tx, err := f.owner.Begin()
+		if err != nil {
+			t.Error(err)
+			return false
+		}
+		defer func() { _ = tx.Rollback() }()
+		var got bool
+		if err := tx.QueryRow("SELECT pg_try_advisory_lock(hashtextextended($1,0))", key).Scan(&got); err != nil {
+			t.Error(err)
+		}
+		if got {
+			_, _ = tx.Exec("SELECT pg_advisory_unlock(hashtextextended($1,0))", key)
+		}
+		return got
+	}
+	var scopeFree, policyFree bool
+	f.lms.duringApply = func() {
+		scopeFree = try("lms-access/1/1")
+		policyFree = try("lms-policy/" + itoa(alloc))
+	}
+	path := "/api/platform-provider/allocations/" + itoa(alloc) + "/resident-policy"
+	var p models.ResidentPolicy
+	_ = json.Unmarshal(f.ok(central, "PUT", path, map[string]any{"discussions": "off"}), &p)
+	if !scopeFree {
+		t.Fatal("facility scope lock held during the LMS call")
+	}
+	if policyFree {
+		t.Fatal("policy lock not held during the LMS call")
+	}
+	if p.Status != "verified" || p.RoleID != "role-7" {
+		t.Fatalf("%+v", p)
+	}
+	f.lms.duringApply = func() {
+		coreExec(t, f.owner, "UPDATE provider.lms_resident_policies SET revision=revision+1 WHERE allocation_id=$1", alloc)
+	}
+	f.refused(central, "PUT", path, map[string]any{"discussions": "read_only"}, "A newer policy revision is already being applied")
+	if f.count("lms_resident_policies", "allocation_id=? AND status='applying'", alloc) != 1 {
+		t.Fatal("older apply was recorded over the newer revision")
+	}
+}
+
+// TestRestrictionsDatabaseFailureIsNotAUserMessage checks an allocation
+// that can't be read answers 500, not the 400 for one that doesn't exist.
+func TestRestrictionsDatabaseFailureIsNotAUserMessage(t *testing.T) {
+	f := newFixture(t)
+	alloc := f.subscribe("non_reusable", 3)
+	f.refused(central, "GET", "/api/platform-provider/allocations/999/resident-policy", nil, "Facility allocation not found")
+	coreExec(t, f.owner, "ALTER TABLE provider.lms_allocations RENAME TO lms_allocations_gone")
+	code, msg, _ := f.call(central, "GET", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", nil)
+	if code != http.StatusInternalServerError || msg == "Facility allocation not found" {
+		t.Fatalf("got %d %q, want a 500", code, msg)
+	}
+}
+
 func TestMyLearningLaunchAndProgress(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)

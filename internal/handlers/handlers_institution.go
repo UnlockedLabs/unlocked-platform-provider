@@ -63,7 +63,7 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 		if _, err := residentPolicyRole(db, row.ProviderID, f); err != nil {
 			row.EnrollmentPaused = true
 		}
-		if e := checkSubscription(db, models.Allocation(row.AllocationFields)); e != nil {
+		if e := database.CheckSubscription(db, models.Allocation(row.AllocationFields)); e != nil {
 			row.Available = 0
 			row.EnrollmentBlocked = operationMessage(e) + ". " + fixInSetup
 		}
@@ -125,7 +125,7 @@ func enrollmentGate(tx *gorm.DB, p models.Platform, f, user, actor uint, course 
 	if _, e := residentPolicyRole(tx, p.ID, f); e != nil {
 		return res, st, e
 	}
-	if e := checkSubscription(tx, a); e != nil {
+	if e := database.CheckSubscription(tx, a); e != nil {
 		return res, st, e
 	}
 	if a.StartsAt != nil && (time.Now().Before(*a.StartsAt) || !time.Now().Before(*a.EndsAt)) {

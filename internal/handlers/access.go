@@ -19,11 +19,6 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-// lockSubscriptions serializes subscription and allocation quantity changes.
-func lockSubscriptions(tx *gorm.DB) error {
-	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('lms-subscriptions',0))").Error
-}
-
 // restrictedPlatformTypes are the platform types whose connector applies
 // resident restrictions. Their residents can't be enrolled or launch until the
 // facility's restrictions are applied and verified: Kolibri's own defaults let
