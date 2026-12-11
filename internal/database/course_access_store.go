@@ -98,6 +98,20 @@ func (db *DB) GetCourseAccess(ctx context.Context, provider, facility uint) (Cou
 }
 
 // GetCoursePolicies returns the institution's course decisions by course.
+// GetCoursesApprovedElsewhere returns the courses approved at a facility
+// other than facility.
+func (db *DB) GetCoursesApprovedElsewhere(ctx context.Context, provider, facility uint) (map[string]bool, error) {
+	var ids []string
+	if err := db.WithContext(ctx).Model(&models.CoursePolicy{}).Where("provider_id=? AND facility_id<>? AND decision='approved'", provider, facility).Distinct().Pluck("course_id", &ids).Error; err != nil {
+		return nil, newGetRecordsDBError(err, "course decisions")
+	}
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
 func (db *DB) GetCoursePolicies(ctx context.Context, provider, facility uint) (map[string]models.CoursePolicy, error) {
 	var rows []models.CoursePolicy
 	if err := db.WithContext(ctx).Where("provider_id=? AND facility_id=?", provider, facility).Find(&rows).Error; err != nil {

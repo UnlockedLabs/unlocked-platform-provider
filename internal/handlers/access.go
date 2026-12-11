@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"sort"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
@@ -12,6 +13,9 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
+// courseReview's Unresolved are the unmapped or ambiguous enrollments that
+// block enabling enforcement here; Elsewhere are those that may be another
+// facility's, listed but not blocking (see unresolvedHere).
 type courseReview struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -19,6 +23,7 @@ type courseReview struct {
 	Revision   int    `json:"revision"`
 	Affected   int    `json:"affected"`
 	Unresolved int    `json:"unresolved"`
+	Elsewhere  int    `json:"unresolved_elsewhere"`
 }
 
 // review is what enabling enforcement would do. Token is a digest of every
@@ -29,6 +34,7 @@ type review struct {
 	Token       string                            `json:"token"`
 	Affected    int                               `json:"affected"`
 	Unresolved  int                               `json:"unresolved"`
+	Elsewhere   int                               `json:"unresolved_elsewhere"`
 }
 
 // buildReview must be given the facility's connector options
@@ -40,6 +46,10 @@ func (s *server) buildReview(ctx context.Context, p models.Platform, c providers
 		return out, e
 	}
 	policies, e := s.store.GetCoursePolicies(ctx, p.ID, facility)
+	if e != nil {
+		return out, e
+	}
+	approvedElsewhere, e := s.store.GetCoursesApprovedElsewhere(ctx, p.ID, facility)
 	if e != nil {
 		return out, e
 	}
@@ -65,7 +75,11 @@ func (s *server) buildReview(ctx context.Context, p models.Platform, c providers
 			}
 			m := mapping[enrollment.StudentID]
 			if len(m) != 1 {
-				row.Unresolved++
+				if unresolvedHere(m, facility, approvedElsewhere[course.ID]) {
+					row.Unresolved++
+				} else {
+					row.Elsewhere++
+				}
 			} else if m[0].FacilityID == facility && decision != "approved" {
 				row.Affected++
 			}
@@ -74,12 +88,28 @@ func (s *server) buildReview(ctx context.Context, p models.Platform, c providers
 		out.Courses = append(out.Courses, row)
 		out.Affected += row.Affected
 		out.Unresolved += row.Unresolved
-		digest = append(digest, []any{course.ID, decision, policy.Revision})
+		out.Elsewhere += row.Elsewhere
+		digest = append(digest, []any{course.ID, decision, policy.Revision, approvedElsewhere[course.ID]})
 	}
 	raw, _ := json.Marshal(digest)
 	sum := sha256.Sum256(raw)
 	out.Token = hex.EncodeToString(sum[:])
 	return out, nil
+}
+
+// unresolvedHere reports whether an unmapped or ambiguous enrollment blocks
+// enabling enforcement at facility, as the worker scopes them to an
+// operation's facility. An ambiguous one, linked to several residents, is
+// the facility's when one of them is there, or when none is at any facility.
+// An unmapped one can be told apart only by its course: it may be another
+// facility's when another facility approves the course, and otherwise it
+// blocks, as it always did with one facility.
+func unresolvedHere(m []models.ResidentMapping, facility uint, approvedElsewhere bool) bool {
+	if len(m) == 0 {
+		return !approvedElsewhere
+	}
+	return !slices.ContainsFunc(m, func(r models.ResidentMapping) bool { return r.FacilityID != 0 }) ||
+		slices.ContainsFunc(m, func(r models.ResidentMapping) bool { return r.FacilityID == facility })
 }
 
 // enable turns on enforcement from rv, read from the platform beforehand:

@@ -555,6 +555,54 @@ func TestReviewAndEnableEnforcement(t *testing.T) {
 	}
 }
 
+// TestAnotherFacilitysUnresolvedEnrollmentsDontBlockEnabling checks that
+// enabling enforcement at a facility is blocked by an ambiguous account link
+// that may be one of its own residents or is at no facility, but not by one
+// whose residents are all at another facility, nor by an unlinked enrollment in a course another
+// facility approves. Both are still listed.
+func TestAnotherFacilitysUnresolvedEnrollmentsDontBlockEnabling(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	coreExec(t, f.owner, `INSERT INTO public.users(id,username,name_first,name_last,role,kratos_id,facility_id) VALUES (104,'residentfour','Resident','Four','student','k-104',2),
+		(105,'residentfive','Resident','Five','student','k-105',NULL),(106,'residentsix','Resident','Six','student','k-106',NULL)`)
+	f.link(1, 105, "800")
+	f.link(1, 106, "800")
+	f.link(1, 103, "600")
+	f.link(1, 104, "600")
+	f.link(1, 101, "700")
+	f.link(1, 103, "700")
+	f.approve("5")
+	f.ok(central, "PATCH", "/api/platform-provider/providers/1/courses/6/approval?facility_id=2", map[string]string{"decision": "approved"})
+	f.lms.enrollments = []providersEnrollmentT{
+		providersEnrollment("e1", "600", "5", "active"),
+		providersEnrollment("e2", "700", "5", "active"),
+		providersEnrollment("e3", "unknown", "6", "active"),
+		providersEnrollment("e4", "800", "5", "active"),
+	}
+	review := func() review {
+		t.Helper()
+		var rv review
+		_ = json.Unmarshal(f.ok(warden, "POST", "/api/platform-provider/providers/1/access/review", nil), &rv)
+		return rv
+	}
+	rv := review()
+	if rv.Unresolved != 2 || rv.Elsewhere != 2 {
+		t.Fatalf("%+v", rv)
+	}
+	f.refused(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": rv.Token, "confirm": true}, "resolve unmapped or ambiguous LMS enrollments before enabling enforcement")
+
+	// With those enrollments gone, the other facility's don't hold it back.
+	f.lms.enrollments = []providersEnrollmentT{f.lms.enrollments[0], f.lms.enrollments[2]}
+	rv = review()
+	if rv.Unresolved != 0 || rv.Elsewhere != 2 {
+		t.Fatalf("%+v", rv)
+	}
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": rv.Token, "confirm": true})
+	if f.count("lms_course_settings", "provider_id=1 AND facility_id=1 AND enabled") != 1 {
+		t.Fatal("enforcement not enabled")
+	}
+}
+
 // TestReviewReadsThePlatformWithNoFacilityLock checks enabling enforcement
 // lists enrollments before its transaction takes the facility's scope lock.
 func TestReviewReadsThePlatformWithNoFacilityLock(t *testing.T) {
