@@ -91,7 +91,11 @@ an adapter used there must behave accordingly:
   the platform can't change an enrollment's role (Canvas), the connector
   concludes the student enrollment, never deletes it, so its history stays,
   and enrolls the student again under the reference; it returns the new
-  enrollment, whose ID the workflow records in place of the old one. A retry
+  enrollment, whose ID the workflow records in place of the old one.
+  `CreateEnrollment` does the same with a student enrollment the student
+  already has, made outside UnlockEd or not: an inactive one under the
+  reference is reactivated, and a pending invitation nobody has used is
+  deleted, having no history, and replaced. A retry
   after the conclude only enrolls; a concluded enrollment is never made
   active again. When the student also teaches, designs or observes the
   course, it changes nothing and returns `ErrStaffEnrollment`, which staff

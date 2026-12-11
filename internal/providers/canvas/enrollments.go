@@ -202,6 +202,8 @@ func (c *Client) refuseStaffEnrollment(ctx context.Context, course, user string)
 type enrollmentDetail struct {
 	Role  string
 	State string
+	// Used is true when Canvas has any activity for the enrollment.
+	Used bool
 }
 
 // enrollmentDetail reads one of user's enrollments in course, in any state,
@@ -223,6 +225,8 @@ func (c *Client) enrollmentDetail(ctx context.Context, id, user, course string) 
 		Role   json.Number `json:"role_id"`
 		Type   string      `json:"type"`
 		State  string      `json:"enrollment_state"`
+		Last   *string     `json:"last_activity_at"`
+		Time   json.Number `json:"total_activity_time"`
 	}
 	if status != 200 || json.Unmarshal(raw, &row) != nil || row.ID.String() != id || !numeric.MatchString(row.Role.String()) {
 		return enrollmentDetail{}, errors.New("enrollment lookup failed")
@@ -233,5 +237,6 @@ func (c *Client) enrollmentDetail(ctx context.Context, id, user, course string) 
 	if row.Type != "StudentEnrollment" {
 		return enrollmentDetail{}, providers.ErrStaffEnrollment
 	}
-	return enrollmentDetail{Role: row.Role.String(), State: row.State}, nil
+	used := row.Last != nil || (row.Time != "" && row.Time != "0")
+	return enrollmentDetail{Role: row.Role.String(), State: row.State, Used: used}, nil
 }

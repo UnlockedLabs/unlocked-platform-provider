@@ -96,3 +96,31 @@ func TestResumeConvertsAnEnrollmentUnderAnOldRole(t *testing.T) {
 		})
 	}
 }
+
+// TestEnrollingConvertsAnEnrollmentMadeOutsideUnlockEd checks a resident
+// already in the course under another role, invited or suspended there,
+// is enrolled under the resident role and only the new enrollment is
+// recorded.
+func TestEnrollingConvertsAnEnrollmentMadeOutsideUnlockEd(t *testing.T) {
+	for _, state := range []string{"invited", "inactive"} {
+		t.Run(state, func(t *testing.T) {
+			f := newFixture(t)
+			f.subscribe("non_reusable", 3)
+			f.approve("5")
+			f.link(1, 101, "777")
+			f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("70", "777", "5", state))
+			f.lms.roles["70"] = "student"
+			if status, msg, _ := f.enroll(101, "5"); status != http.StatusOK {
+				t.Fatal(status, msg)
+			}
+			var rows []models.CourseAssignment
+			f.db.Where("user_id=101 AND course_id='5'").Find(&rows)
+			if len(rows) != 1 || rows[0].EnrollmentID == "70" || rows[0].Observed != "active" || f.lms.roles[rows[0].EnrollmentID] != "student-restricted" {
+				t.Fatalf("%+v", rows)
+			}
+			if old := f.lms.state("70"); old != "completed" && old != "deleted" {
+				t.Fatalf("old enrollment left %q", old)
+			}
+		})
+	}
+}

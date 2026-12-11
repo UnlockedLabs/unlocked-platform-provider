@@ -214,7 +214,7 @@ func (f *fakeLMS) ListEnrollments(_ context.Context, q providers.EnrollmentQuery
 	defer f.mu.Unlock()
 	out := []providers.Enrollment{}
 	for _, e := range f.enrollments {
-		if e.CourseID == q.CourseID && e.State != "completed" {
+		if e.CourseID == q.CourseID && e.State != "completed" && e.State != "deleted" {
 			out = append(out, e)
 		}
 	}
@@ -231,11 +231,18 @@ func (f *fakeLMS) CreateEnrollment(_ context.Context, r providers.EnrollmentRequ
 	}
 	role := r.Options[RestrictionReferenceOption]
 	for i, e := range f.enrollments {
-		if e.StudentID == r.StudentID && e.CourseID == r.CourseID && e.State != "completed" {
+		if e.StudentID == r.StudentID && e.CourseID == r.CourseID && e.State != "completed" && e.State != "deleted" {
+			// Like Canvas: an invitation is replaced, an enrollment under
+			// another role converted, and an inactive one reactivated.
+			if e.State == "invited" {
+				f.enrollments[i].State = "deleted"
+				break
+			}
 			if f.convert(i, role) {
 				break
 			}
-			return e, nil
+			f.enrollments[i].State = "active"
+			return f.enrollments[i], nil
 		}
 	}
 	return f.addEnrollment(r.StudentID, r.CourseID, role), nil

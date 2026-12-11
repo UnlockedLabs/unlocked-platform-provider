@@ -69,9 +69,11 @@ func (c *Client) Provision(ctx context.Context, identity, name, username, authPr
 }
 
 // EnrollResident enrolls user as an active student under role, the resident
-// restriction role. An active enrollment under another role is converted
-// (convertEnrollment); an inactive or invited one is never resumed
-// implicitly.
+// restriction role. A student enrollment they already have, such as one made
+// outside UnlockEd, is used: an active or inactive one under role is kept or
+// reactivated, one under another role is converted (convertEnrollment), and
+// an invitation is replaced (replaceInvitation). Without role an inactive or
+// invited enrollment is never resumed implicitly.
 func (c *Client) EnrollResident(ctx context.Context, course, user, role string) (Enrollment, error) {
 	if role != "" && !numeric.MatchString(role) {
 		return Enrollment{}, errors.New("Invalid resident role")
@@ -122,7 +124,15 @@ func (c *Client) EnrollResident(ctx context.Context, course, user, role string) 
 			}
 			return *match, nil
 		}
-		return Enrollment{}, errors.New("An existing inactive or invited enrollment requires explicit review")
+		switch {
+		case role == "" || (match.State != "inactive" && match.State != "invited"):
+			return Enrollment{}, errors.New("An existing inactive or invited enrollment requires explicit review")
+		case match.State == "inactive":
+			return c.SetEnrollmentState(ctx, course, match.ID, user, "active", role)
+		}
+		if e := c.replaceInvitation(ctx, course, match.ID, user); e != nil {
+			return Enrollment{}, e
+		}
 	}
 	values := url.Values{"enrollment[user_id]": {user}, "enrollment[type]": {"StudentEnrollment"}, "enrollment[enrollment_state]": {"active"}, "enrollment[notify]": {"false"}}
 	if role != "" {
@@ -154,4 +164,40 @@ func (c *Client) EnrollResident(ctx context.Context, course, user, role string) 
 		}
 	}
 	return Enrollment{}, errors.New("Canvas enrollment is not active")
+}
+
+// replaceInvitation removes user's pending invitation to course so they can
+// be enrolled under the resident role. Canvas would conclude an invitation
+// too, but it was never accepted, so it has no history to keep and is
+// deleted, as is only ever done to an invitation: one Canvas shows any
+// activity for is left for review. Accepting it would have given the role
+// it was sent with. A retry no longer finds it and only enrolls.
+func (c *Client) replaceInvitation(ctx context.Context, course, id, user string) error {
+	if e := c.refuseStaffEnrollment(ctx, course, user); e != nil {
+		return e
+	}
+	d, e := c.enrollmentDetail(ctx, id, user, course)
+	if e != nil {
+		return e
+	}
+	if d.State != "invited" || d.Used {
+		return errors.New("An existing invited enrollment with activity requires explicit review")
+	}
+	_, code, e := c.requestJSON(ctx, "DELETE", "/api/v1/courses/"+course+"/enrollments/"+id+"?task=delete", nil)
+	if e != nil {
+		return errors.New("invitation removal outcome unknown")
+	}
+	if code < 200 || code >= 300 {
+		return errors.New("Canvas didn't remove the resident's earlier invitation to this course")
+	}
+	rows, e := c.Enrollments(ctx, course)
+	if e != nil {
+		return e
+	}
+	for _, row := range rows {
+		if row.ID == id {
+			return errors.New("Canvas didn't remove the resident's earlier invitation to this course")
+		}
+	}
+	return nil
 }

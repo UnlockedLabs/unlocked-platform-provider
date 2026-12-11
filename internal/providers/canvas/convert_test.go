@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,8 @@ type canvasRow struct {
 	Role  int    `json:"role_id"`
 	Type  string `json:"type"`
 	State string `json:"enrollment_state"`
+	// Used gives the enrollment activity in Canvas.
+	Used bool `json:"-"`
 }
 
 // enrollmentCanvas is a Canvas course 5 that keeps its enrollments, so
@@ -58,7 +61,11 @@ func (f *enrollmentCanvas) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/accounts/1/enrollments/"):
 		for _, row := range f.rows {
 			if "/api/v1/accounts/1/enrollments/"+itoa(row.ID) == r.URL.Path {
-				_ = json.NewEncoder(w).Encode(map[string]any{"id": row.ID, "user_id": row.User, "course_id": 5, "role_id": row.Role, "type": row.Type, "enrollment_state": row.State})
+				var last any
+				if row.Used {
+					last = "2026-12-01T10:00:00Z"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": row.ID, "user_id": row.User, "course_id": 5, "role_id": row.Role, "type": row.Type, "enrollment_state": row.State, "last_activity_at": last, "total_activity_time": 0})
 				return
 			}
 		}
@@ -78,6 +85,8 @@ func (f *enrollmentCanvas) handle(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.Method == "DELETE" && r.URL.Path == path && q.Get("task") == "conclude":
 				f.rows[i].State = "completed"
+			case r.Method == "DELETE" && r.URL.Path == path && q.Get("task") == "delete":
+				f.rows[i].State = "deleted"
 			case r.Method == "DELETE" && r.URL.Path == path && q.Get("task") == "deactivate":
 				f.rows[i].State = "inactive"
 			case r.Method == "PUT" && r.URL.Path == path+"/reactivate" && row.State == "inactive":
@@ -213,5 +222,62 @@ func TestConversionRetryAfterAFailedCreate(t *testing.T) {
 	}
 	if _, err := c.SetEnrollmentState(context.Background(), "5", "11", "7", "active", "19"); err == nil || len(f.writes) != 0 {
 		t.Fatal("another user's enrollment changed", err, f.writes)
+	}
+}
+
+// TestEnrollUsesAnExistingStudentEnrollment covers a resident who already has
+// an inactive or invited student enrollment, such as one made outside
+// UnlockEd: each ends with one active enrollment under the resident role.
+func TestEnrollUsesAnExistingStudentEnrollment(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		row    canvasRow
+		id     string
+		writes []string
+	}{
+		{"inactive under another role", canvasRow{ID: 11, User: 2, Role: 3, Type: "StudentEnrollment", State: "inactive"}, "100", []string{"DELETE /api/v1/courses/5/enrollments/11?task=conclude", "POST /api/v1/courses/5/enrollments?"}},
+		{"inactive under the resident role", canvasRow{ID: 11, User: 2, Role: 19, Type: "StudentEnrollment", State: "inactive"}, "11", []string{"PUT /api/v1/courses/5/enrollments/11/reactivate?"}},
+		{"invited", canvasRow{ID: 11, User: 2, Role: 3, Type: "StudentEnrollment", State: "invited"}, "100", []string{"DELETE /api/v1/courses/5/enrollments/11?task=delete", "POST /api/v1/courses/5/enrollments?"}},
+		{"invited under the resident role", canvasRow{ID: 11, User: 2, Role: 19, Type: "StudentEnrollment", State: "invited"}, "100", []string{"DELETE /api/v1/courses/5/enrollments/11?task=delete", "POST /api/v1/courses/5/enrollments?"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, c := newEnrollmentCanvas(t, tc.row)
+			got, err := c.EnrollResident(context.Background(), "5", "2", "19")
+			if err != nil || got.ID != tc.id || got.State != "active" {
+				t.Fatal(got, err)
+			}
+			if fmt.Sprint(f.writes) != fmt.Sprint(tc.writes) {
+				t.Fatal("wrote", f.writes)
+			}
+			if tc.id == "100" && f.row(100).Role != 19 {
+				t.Fatalf("%+v", f.rows)
+			}
+		})
+	}
+}
+
+// TestEnrollLeavesAnInvitationForReview checks an invitation Canvas shows
+// activity for, or one to a resident who also teaches the course, isn't
+// removed, and a retry after the invitation was removed only enrolls.
+func TestEnrollLeavesAnInvitationForReview(t *testing.T) {
+	f, c := newEnrollmentCanvas(t, canvasRow{ID: 11, User: 2, Role: 3, Type: "StudentEnrollment", State: "invited", Used: true})
+	if _, err := c.EnrollResident(context.Background(), "5", "2", "19"); err == nil || len(f.writes) != 0 {
+		t.Fatal("used invitation removed", err, f.writes)
+	}
+	f, c = newEnrollmentCanvas(t,
+		canvasRow{ID: 11, User: 2, Role: 3, Type: "StudentEnrollment", State: "invited"},
+		canvasRow{ID: 12, User: 2, Role: 4, Type: "TeacherEnrollment", State: "active"})
+	if _, err := c.EnrollResident(context.Background(), "5", "2", "19"); !errors.Is(err, providers.ErrStaffEnrollment) || len(f.writes) != 0 {
+		t.Fatal("teacher's invitation removed", err, f.writes)
+	}
+	f, c = newEnrollmentCanvas(t, canvasRow{ID: 11, User: 2, Role: 3, Type: "StudentEnrollment", State: "invited"})
+	f.failCreate = true
+	if _, err := c.EnrollResident(context.Background(), "5", "2", "19"); err == nil {
+		t.Fatal("failed create reported success")
+	}
+	f.failCreate = false
+	f.writes = nil
+	if got, err := c.EnrollResident(context.Background(), "5", "2", "19"); err != nil || got.State != "active" || len(f.writes) != 1 || !strings.HasPrefix(f.writes[0], "POST ") {
+		t.Fatal(got, err, f.writes)
 	}
 }
