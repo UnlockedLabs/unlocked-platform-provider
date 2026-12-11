@@ -23,7 +23,7 @@ type Worker struct {
 }
 
 // NewWorker returns the worker for cfg. cfg.DB must be set.
-func NewWorker(cfg Config) *Worker { return &Worker{s: &server{Config: cfg}} }
+func NewWorker(cfg Config) *Worker { return &Worker{s: newServer(cfg)} }
 
 // Sweep recovers interrupted operations, withdraws courses that appeared on an
 // enforced platform without a decision, and re-checks withdrawn courses for
@@ -102,9 +102,8 @@ func (w *Worker) ProcessOne(ctx context.Context) bool {
 // operationMessage is the message stored on a failed operation, which staff
 // read. Only page messages are stored; anything else is logged.
 func operationMessage(e error) string {
-	var ue userError
-	if errors.As(e, &ue) {
-		return string(ue)
+	if msg, _, ok := pageMessage(e); ok {
+		return msg
 	}
 	slog.Error("course access operation failed", "error", e)
 	return "The operation could not be completed; retry required"

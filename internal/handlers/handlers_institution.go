@@ -252,9 +252,8 @@ func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) er
 	}
 	failed := func(e error) error {
 		msg := "The enrollment could not be completed"
-		var ue userError
-		if errors.As(e, &ue) {
-			msg = string(ue)
+		if m, _, ok := pageMessage(e); ok {
+			msg = m
 		}
 		q := db.Model(&req)
 		if ended == 0 {

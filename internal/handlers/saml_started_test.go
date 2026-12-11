@@ -238,7 +238,7 @@ func TestPlatformStartedLaunch(t *testing.T) {
 	rotated := signingSP(t)
 	rotated.IDPMetadata = idpMeta
 	serve(published(rotated))
-	s := &server{Config: f.cfg}
+	s := newServer(f.cfg)
 	s.refreshSPMetadata(context.Background()) // not due yet
 	refusedSignIn(rotated)
 	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET metadata_tried_at=now()-interval '7 hours'`)

@@ -85,7 +85,7 @@ func TestPlatformSetup(t *testing.T) {
 	if updated.State != "enabled" || updated.Name != "New Canvas" || updated.AccountID != "4" || updated.UpdateUserID == nil {
 		t.Fatalf("%+v", updated)
 	}
-	p, _, _ := (&server{Config: f.cfg}).anyPlatform(t.Context(), created.ID)
+	p, _, _ := newServer(f.cfg).anyPlatform(t.Context(), created.ID)
 	if p.AccessKey != "rotated" {
 		t.Fatal("key not updated")
 	}
@@ -104,7 +104,7 @@ func TestPlatformSetup(t *testing.T) {
 func TestPlainTextKeyStoredByProviderPlatformsStillWorks(t *testing.T) {
 	f := newFixture(t)
 	coreExec(t, f.owner, "UPDATE provider.provider_platforms SET access_key='legacy-plain' WHERE id=1")
-	p, _, err := (&server{Config: f.cfg}).anyPlatform(t.Context(), 1)
+	p, _, err := newServer(f.cfg).anyPlatform(t.Context(), 1)
 	if err != nil || p.AccessKey != "legacy-plain" {
 		t.Fatal(p.AccessKey, err)
 	}
@@ -276,7 +276,7 @@ func TestSignOnRegistration(t *testing.T) {
 		cv.form.Get("login_attribute") != "preferred_username" {
 		t.Fatalf("canvas request %s %s %v", cv.target, cv.auth, cv.form)
 	}
-	p, _, _ := (&server{Config: f.cfg}).anyPlatform(t.Context(), 1)
+	p, _, _ := newServer(f.cfg).anyPlatform(t.Context(), 1)
 	if p.ExternalAuthProviderID != "42" {
 		t.Fatal("external auth provider ID not stored:", p.ExternalAuthProviderID)
 	}
@@ -305,7 +305,7 @@ func TestFailedCanvasRegistrationCanBeFinished(t *testing.T) {
 	cv.fail = true
 	register := map[string]any{"provider_platform_id": 1, "auto_register": true}
 	f.refused(central, "POST", "/api/platform-provider/oidc/clients", register, errCanvasLoginNotRegistered.Error())
-	p, _, _ := (&server{Config: f.cfg}).anyPlatform(t.Context(), 1)
+	p, _, _ := newServer(f.cfg).anyPlatform(t.Context(), 1)
 	var clients int
 	_ = f.owner.QueryRow("SELECT count(*) FROM provider.oidc_clients").Scan(&clients)
 	if p.ExternalAuthProviderID != "" || clients != 1 {
@@ -316,7 +316,7 @@ func TestFailedCanvasRegistrationCanBeFinished(t *testing.T) {
 	cv.fail = false
 	var resp clientResponse
 	_ = json.Unmarshal(f.ok(central, "POST", "/api/platform-provider/oidc/clients", register), &resp)
-	p, _, _ = (&server{Config: f.cfg}).anyPlatform(t.Context(), 1)
+	p, _, _ = newServer(f.cfg).anyPlatform(t.Context(), 1)
 	_ = f.owner.QueryRow("SELECT count(*) FROM provider.oidc_clients").Scan(&clients)
 	if p.ExternalAuthProviderID == "" || clients != 1 || resp.ClientID != "client-1" || cv.form.Get("client_id") != "client-1" {
 		t.Fatalf("not finished: provider %q, clients %d, %+v", p.ExternalAuthProviderID, clients, resp)
@@ -484,7 +484,7 @@ func TestEditRechecksCanvasAccount(t *testing.T) {
 
 	// A token that can't administer account 1 is refused, and nothing changes.
 	f.refused(central, "PATCH", "/api/platform-provider/platforms/1", map[string]any{"access_key": "wrong-account-token"}, "This access token doesn't administer the platform's Canvas account (1), which can't be changed. Use a token from an administrator of that account.")
-	p, _, _ := (&server{Config: f.cfg}).anyPlatform(t.Context(), 1)
+	p, _, _ := newServer(f.cfg).anyPlatform(t.Context(), 1)
 	if p.AccessKey != "secret-key" || cv.auth != "Bearer wrong-account-token" {
 		t.Fatal("key changed or lookup used the wrong token", p.AccessKey, cv.auth)
 	}
@@ -496,7 +496,7 @@ func TestEditRechecksCanvasAccount(t *testing.T) {
 	cv.body = `[{"id":1,"name":"Root","parent_account_id":null},{"id":7,"name":"Other","parent_account_id":1}]`
 	cv.mu.Unlock()
 	f.ok(central, "PATCH", "/api/platform-provider/platforms/1", map[string]any{"access_key": "new-admin-token"})
-	p, _, _ = (&server{Config: f.cfg}).anyPlatform(t.Context(), 1)
+	p, _, _ = newServer(f.cfg).anyPlatform(t.Context(), 1)
 	if p.AccessKey != "new-admin-token" || p.AccountID != "1" {
 		t.Fatal(p.AccessKey, p.AccountID)
 	}
@@ -508,7 +508,7 @@ func TestEditRechecksCanvasAccount(t *testing.T) {
 	f.cfg.Transport = unreachableCanvas{hang: true}
 	f.h = Handler(f.cfg)
 	f.refused(central, "PATCH", "/api/platform-provider/platforms/1", map[string]any{"access_key": "another"}, "Canvas couldn't be reached to look up the account. Check the base URL and try again.")
-	p, _, _ = (&server{Config: f.cfg}).anyPlatform(t.Context(), 1)
+	p, _, _ = newServer(f.cfg).anyPlatform(t.Context(), 1)
 	if p.AccessKey != "new-admin-token" {
 		t.Fatal("key changed without reaching Canvas")
 	}

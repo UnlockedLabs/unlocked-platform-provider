@@ -21,6 +21,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-contracts/users"
 	"gorm.io/gorm"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
@@ -55,6 +56,11 @@ type claimsKey struct{}
 
 type server struct {
 	Config
+	store *database.DB
+}
+
+func newServer(cfg Config) *server {
+	return &server{Config: cfg, store: database.NewDB(cfg.DB)}
 }
 
 // Handler returns the routes wrapped in the service-token and identity checks.
@@ -63,7 +69,7 @@ func Handler(cfg Config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/platform-provider/status", status(cfg))
 	if cfg.DB != nil {
-		s := &server{Config: cfg}
+		s := newServer(cfg)
 		s.routes(mux)
 	}
 	return identity.RequireServiceToken(cfg.Token, withClaims(mux))
@@ -192,10 +198,24 @@ func (e userError) Error() string { return string(e) }
 
 func fail(msg string) error { return userError(msg) }
 
-func (s *server) writeFailure(w http.ResponseWriter, r *http.Request, err error) {
+// pageMessage is err's message for the page and its status, when err is one
+// written for the page: a userError, or a DBError for the caller's mistake,
+// such as a row that isn't there.
+func pageMessage(err error) (string, int, bool) {
 	var ue userError
 	if errors.As(err, &ue) {
-		writeError(w, http.StatusBadRequest, string(ue))
+		return string(ue), http.StatusBadRequest, true
+	}
+	var de database.DBError
+	if errors.As(err, &de) && de.Status < http.StatusInternalServerError {
+		return de.Message, de.Status, true
+	}
+	return "", 0, false
+}
+
+func (s *server) writeFailure(w http.ResponseWriter, r *http.Request, err error) {
+	if msg, code, ok := pageMessage(err); ok {
+		writeError(w, code, msg)
 		return
 	}
 	slog.Error("platform provider request failed", "method", r.Method, "path", r.URL.Path, "error", err)
@@ -220,11 +240,8 @@ func (s *server) pageErrors(h func(http.ResponseWriter, *http.Request) error) fu
 		if err == nil || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 			return err
 		}
-		code, message := http.StatusBadRequest, ""
-		var ue userError
-		if errors.As(err, &ue) {
-			message = string(ue)
-		} else {
+		message, code, ok := pageMessage(err)
+		if !ok {
 			slog.Error("platpro request failed", "method", r.Method, "path", r.URL.Path, "error", err)
 			code, message = http.StatusInternalServerError, "Something went wrong opening this course. Try again, and contact support if it continues."
 		}

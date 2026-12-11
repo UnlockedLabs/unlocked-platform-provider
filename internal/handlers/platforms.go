@@ -148,8 +148,7 @@ func (s *server) openPlatform(ctx context.Context, id uint, op providers.Operati
 // errors can carry upstream detail, so they are never echoed, as the /v1 API
 // never echoes them.
 func providerFailed(op providers.Operation, err error, msg string) error {
-	var ue userError
-	if errors.As(err, &ue) {
+	if _, _, ok := pageMessage(err); ok {
 		return err
 	}
 	if errors.Is(err, providers.ErrNotImplemented) {

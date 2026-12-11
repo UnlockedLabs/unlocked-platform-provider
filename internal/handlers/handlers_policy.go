@@ -114,8 +114,7 @@ func (s *server) handleResidentPolicyApply(w http.ResponseWriter, r *http.Reques
 		reference := p.RoleID
 		verified := false
 		if pl, err := s.enabledPlatform(ctx, a.ProviderID); err != nil {
-			var ue userError
-			if !errors.As(err, &ue) {
+			if _, _, ok := pageMessage(err); !ok {
 				return err
 			}
 			issues = append(issues, "Enable this learning platform before applying restrictions.")

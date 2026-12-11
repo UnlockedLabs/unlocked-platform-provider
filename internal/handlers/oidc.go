@@ -401,7 +401,7 @@ func ReconcileSignOn(ctx context.Context, cfg Config) {
 	if cfg.DB == nil || !cfg.OIDC.complete() {
 		return
 	}
-	s := &server{Config: cfg}
+	s := newServer(cfg)
 	for !s.reconcileOnce(ctx) {
 		select {
 		case <-ctx.Done():
