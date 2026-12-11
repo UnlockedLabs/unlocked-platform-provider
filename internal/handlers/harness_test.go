@@ -129,7 +129,10 @@ type fakeLMS struct {
 	// duringApply, when set, runs while the LMS applies restrictions.
 	duringApply func()
 	// duringList, when set, runs while the LMS lists enrollments.
-	duringList  func()
+	duringList func()
+	// duringCall, when set, runs as the LMS creates a student, lists
+	// courses or enrollments, or creates or changes an enrollment.
+	duringCall  func(providers.Operation)
 	lastEnroll  providers.EnrollmentRequest
 	nextID      int
 	lastSetup   providers.SetupRequest
@@ -152,6 +155,12 @@ func newFakeLMS() *fakeLMS {
 	}
 }
 
+func (f *fakeLMS) during(op providers.Operation) {
+	if f.duringCall != nil {
+		f.duringCall(op)
+	}
+}
+
 func (f *fakeLMS) SupportedOperations() []providers.Operation { return f.ops }
 
 func (f *fakeLMS) CheckConfiguration(_ context.Context, r providers.SetupRequest) ([]providers.SetupCheck, error) {
@@ -162,6 +171,7 @@ func (f *fakeLMS) CheckConfiguration(_ context.Context, r providers.SetupRequest
 }
 
 func (f *fakeLMS) CreateStudent(_ context.Context, r providers.StudentRequest) (providers.ProvisionedUser, error) {
+	f.during(providers.OpCreateStudent)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastStudent = r
@@ -179,10 +189,12 @@ func (f *fakeLMS) CreateStudent(_ context.Context, r providers.StudentRequest) (
 }
 
 func (f *fakeLMS) ListCourses(context.Context, providers.CourseQuery) ([]providers.Course, error) {
+	f.during(providers.OpListCourses)
 	return append([]providers.Course{}, f.courses...), nil
 }
 
 func (f *fakeLMS) ListEnrollments(_ context.Context, q providers.EnrollmentQuery) ([]providers.Enrollment, error) {
+	f.during(providers.OpListEnrollments)
 	if f.duringList != nil {
 		f.duringList()
 	}
@@ -198,6 +210,7 @@ func (f *fakeLMS) ListEnrollments(_ context.Context, q providers.EnrollmentQuery
 }
 
 func (f *fakeLMS) CreateEnrollment(_ context.Context, r providers.EnrollmentRequest) (providers.Enrollment, error) {
+	f.during(providers.OpCreateEnrollment)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastEnroll = r
@@ -216,6 +229,7 @@ func (f *fakeLMS) CreateEnrollment(_ context.Context, r providers.EnrollmentRequ
 }
 
 func (f *fakeLMS) ChangeEnrollmentState(_ context.Context, r providers.EnrollmentStateRequest) (providers.Enrollment, error) {
+	f.during(providers.OpChangeEnrollmentState)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failChange || (f.failChangeFor != "" && r.EnrollmentID == f.failChangeFor) {

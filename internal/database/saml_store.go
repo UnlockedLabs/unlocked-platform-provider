@@ -90,6 +90,14 @@ func (db *DB) SaveSAMLServiceProvider(ctx context.Context, sp *models.SAMLServic
 	return nil
 }
 
+func (db *DB) GetSAMLServiceProviders(ctx context.Context) ([]models.SAMLServiceProvider, error) {
+	var rows []models.SAMLServiceProvider
+	if err := db.WithContext(ctx).Find(&rows).Error; err != nil {
+		return nil, newGetRecordsDBError(err, "SAML settings")
+	}
+	return rows, nil
+}
+
 // GetSAMLServiceProvidersDue lists the platforms with a metadata URL not
 // tried since before.
 func (db *DB) GetSAMLServiceProvidersDue(ctx context.Context, before time.Time) ([]models.SAMLServiceProvider, error) {

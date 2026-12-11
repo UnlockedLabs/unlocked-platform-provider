@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -12,8 +11,6 @@ import (
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/users"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
@@ -27,45 +24,46 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 		return e
 	}
 	ctx := r.Context()
-	db := s.DB.WithContext(ctx)
 	active, e := s.activePlatforms(ctx)
 	if e != nil {
 		return e
 	}
 	const fixInSetup = "Residents can't be enrolled until a system administrator updates it in Platform Setup."
-	// gorm fills an embedded struct only when its type name is exported.
-	type AllocationFields models.Allocation
 	type platformRow struct {
-		AllocationFields `gorm:"embedded"`
-		Name             string `json:"name" gorm:"-"`
-		Type             string `json:"type" gorm:"-"`
-		Used             int    `json:"used"`
-		Available        int    `json:"available" gorm:"-"`
-		EnrollmentPaused bool   `json:"enrollment_paused" gorm:"-"`
+		models.AllocationUse
+		Name             string `json:"name"`
+		Type             string `json:"type"`
+		Available        int    `json:"available"`
+		EnrollmentPaused bool   `json:"enrollment_paused"`
 		// EnrollmentBlocked is why no resident can be enrolled on the
 		// allocation, such as an agreement outside its term; empty when
 		// they can.
-		EnrollmentBlocked string `json:"enrollment_blocked,omitempty" gorm:"-"`
+		EnrollmentBlocked string `json:"enrollment_blocked,omitempty"`
 	}
-	all := []platformRow{}
-	e = db.Table("lms_allocations a").Select("a.*,(SELECT count(*) FROM lms_seat_assignments s WHERE s.allocation_id=a.id AND s.status <> 'released') AS used").Where("a.facility_id=? AND a.enabled", f).Scan(&all).Error
+	all, e := s.store.GetFacilityAllocationsInUse(ctx, f)
 	if e != nil {
 		return e
 	}
 	rows := []platformRow{}
-	for _, row := range all {
-		p, ok := active[row.ProviderID]
+	for _, use := range all {
+		p, ok := active[use.ProviderID]
 		if !ok {
 			continue
 		}
-		row.Name, row.Type = p.Name, string(p.Type)
+		row := platformRow{AllocationUse: use, Name: p.Name, Type: string(p.Type)}
 		row.Available = row.Quantity - row.Used
-		if _, err := database.ResidentPolicyRole(db, row.ProviderID, f); err != nil {
+		if _, err := s.store.GetResidentPolicyRole(ctx, row.ProviderID, f); err != nil {
+			if _, _, ok := pageMessage(err); !ok {
+				return err
+			}
 			row.EnrollmentPaused = true
 		}
-		if e := database.CheckSubscription(db, models.Allocation(row.AllocationFields)); e != nil {
+		if err := s.store.CheckAllocationSubscription(ctx, models.Allocation(row.AllocationFields)); err != nil {
+			if _, _, ok := pageMessage(err); !ok {
+				return err
+			}
 			row.Available = 0
-			row.EnrollmentBlocked = operationMessage(e) + ". " + fixInSetup
+			row.EnrollmentBlocked = operationMessage(err) + ". " + fixInSetup
 		}
 		if row.StartsAt != nil && (time.Now().Before(*row.StartsAt) || !time.Now().Before(*row.EndsAt)) {
 			row.Available = 0
@@ -74,144 +72,54 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 		rows = append(rows, row)
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
-	residents := []models.Resident{}
-	if e = db.Where("facility_id=? AND role=? AND deactivated_at IS NULL", f, users.Student).Order("name_last,name_first").Find(&residents).Error; e != nil {
+	in, e := s.store.GetInstitution(ctx, f)
+	if e != nil {
 		return e
 	}
-	type seatView struct {
-		UserID     uint   `json:"user_id"`
-		ProviderID uint   `json:"provider_id"`
-		Status     string `json:"status"`
-	}
-	seats := []seatView{}
-	if e = db.Table("lms_seat_assignments s").Select("s.user_id,a.provider_id,s.status").Joins("JOIN lms_allocations a ON a.id=s.allocation_id").Where("a.facility_id=?", f).Scan(&seats).Error; e != nil {
-		return e
-	}
-	requests := []models.EnrollmentRequest{}
-	if e = db.Where("facility_id=?", f).Order("id DESC").Limit(100).Find(&requests).Error; e != nil {
-		return e
-	}
-	type enrollmentView struct {
-		ProviderID uint   `json:"provider_id"`
-		UserID     uint   `json:"user_id"`
-		CourseID   string `json:"course_id"`
-	}
-	enrollments := []enrollmentView{}
-	if e = db.Model(&models.CourseAssignment{}).Select("provider_id,user_id,course_id").Where("facility_id=? AND desired='active'", f).Scan(&enrollments).Error; e != nil {
-		return e
-	}
-	writeData(w, http.StatusOK, map[string]any{"platforms": rows, "residents": residents, "requests": requests, "seats": seats, "enrollments": enrollments, "facility_id": f})
+	writeData(w, http.StatusOK, map[string]any{"platforms": rows, "residents": in.Residents, "requests": in.Requests, "seats": in.Seats, "enrollments": in.Enrollments, "facility_id": f})
 	return nil
 }
 
-// enrollmentGate is every check an enrollment repeats under the scope lock:
-// active resident, approved course, enabled allocation with a current
-// subscription and term, verified restrictions, and a seat, which it reserves
-// when the resident has none.
-func enrollmentGate(tx *gorm.DB, p models.Platform, f, user, actor uint, course string) (models.Resident, models.Seat, error) {
-	var res models.Resident
-	var st models.Seat
-	if tx.Where("id=? AND facility_id=? AND role=? AND deactivated_at IS NULL", user, f, users.Student).First(&res).Error != nil {
-		return res, st, fail("Choose an active resident at this facility")
-	}
-	var policy models.CoursePolicy
-	if tx.Where("provider_id=? AND facility_id=? AND course_id=? AND decision='approved'", p.ID, f, course).First(&policy).Error != nil {
-		return res, st, fail("The course must be approved for this facility")
-	}
-	var a models.Allocation
-	if tx.Where("provider_id=? AND facility_id=? AND enabled", p.ID, f).First(&a).Error != nil {
-		return res, st, fail("Seats must be allocated for this platform and facility")
-	}
-	if _, e := database.ResidentPolicyRole(tx, p.ID, f); e != nil {
-		return res, st, e
-	}
-	if e := database.CheckSubscription(tx, a); e != nil {
-		return res, st, e
-	}
-	if a.StartsAt != nil && (time.Now().Before(*a.StartsAt) || !time.Now().Before(*a.EndsAt)) {
-		return res, st, fail("The license term is not active")
-	}
-	err := tx.Where("allocation_id=? AND user_id=?", a.ID, res.ID).First(&st).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return res, st, err
-	}
-	if st.Status == "ending" {
-		return res, st, fail("This resident's access is still closing. Try again once it has ended.")
-	}
-	// A consumed seat (one resident per seat) stays this resident's and stays
-	// counted, so enrolling them again reopens it without using another.
-	if st.Status == "consumed" {
-		st.Status = "reserved"
-		st.ActorID = actor
-		st.UpdatedAt = time.Now()
-		if e := tx.Save(&st).Error; e != nil {
-			return res, st, e
-		}
-	}
-	if st.ID == 0 || st.Status == "released" {
-		var used int64
-		if e := tx.Model(&models.Seat{}).Where("allocation_id=? AND status<>'released'", a.ID).Count(&used).Error; e != nil {
-			return res, st, e
-		}
-		if used >= int64(a.Quantity) {
-			return res, st, fail("No seats remain in this facility's allocation")
-		}
-		st.AllocationID = a.ID
-		st.UserID = res.ID
-		st.Status = "reserved"
-		st.ActorID = actor
-		st.UpdatedAt = time.Now()
-		if e := tx.Save(&st).Error; e != nil {
-			return res, st, e
-		}
-	}
-	return res, st, nil
-}
-
 // ensureAccount uses the resident's linked LMS account or creates one through
-// the connector. The link is committed on its own, so an account created at
-// the LMS is never forgotten when a later step fails.
+// the connector. The caller holds the resident's lock, so the account is
+// created with no transaction open, and its link is committed right after:
+// an account created at the LMS is never forgotten when a later step fails.
 func (s *server) ensureAccount(ctx context.Context, p models.Platform, c providers.Connector, f, user, actor uint) error {
-	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := database.LockScope(tx, p.ID, f); e != nil {
-			return e
-		}
-		if _, found, e := database.AccountFor(tx, p.ID, user); e != nil || found {
-			return e
-		}
-		var res models.Resident
-		if tx.Where("id=? AND facility_id=? AND role=? AND deactivated_at IS NULL", user, f, users.Student).First(&res).Error != nil {
-			return fail("Choose an active resident at this facility")
-		}
-		if res.KratosID == nil || *res.KratosID == "" {
-			return fail("Resident has no UnlockEd login identity")
-		}
-		if e := require(c, providers.OpCreateStudent); e != nil {
-			return e
-		}
-		created, e := c.CreateStudent(ctx, providers.StudentRequest{
-			ExternalID: *res.KratosID, UserNumber: strconv.FormatUint(uint64(res.ID), 10),
-			DisplayName: strings.TrimSpace(res.NameFirst + " " + res.NameLast),
-			Username:    res.Username, FirstName: res.NameFirst, LastName: res.NameLast,
-			Options: platformOptions(p),
-		})
-		if e != nil {
-			return providerFailed(providers.OpCreateStudent, e, "The resident's LMS account could not be created")
-		}
-		if created.ID == "" {
-			return fail("The LMS did not return the resident's account")
-		}
-		m := models.UserMapping{ProviderPlatformID: p.ID, UserID: res.ID, ExternalUserID: created.ID, ExternalUsername: res.Username, CreateUserID: &actor, UpdateUserID: &actor}
-		if created.LoginID != "" {
-			m.ExternalLoginID = &created.LoginID
-			// The login signs in through the platform's sign-on provider, as
-			// Provider Platforms recorded such logins.
-			if p.ExternalAuthProviderID != "" {
-				m.AuthenticationProviderStatus = models.AuthStatusOpenIDConnect
-			}
-		}
-		return database.LinkAccount(tx, &m)
+	if _, found, e := s.store.GetResidentAccount(ctx, p.ID, user); e != nil || found {
+		return e
+	}
+	res, e := s.store.GetActiveResident(ctx, user, f)
+	if e != nil {
+		return e
+	}
+	if res.KratosID == nil || *res.KratosID == "" {
+		return fail("Resident has no UnlockEd login identity")
+	}
+	if e := require(c, providers.OpCreateStudent); e != nil {
+		return e
+	}
+	created, e := c.CreateStudent(ctx, providers.StudentRequest{
+		ExternalID: *res.KratosID, UserNumber: strconv.FormatUint(uint64(res.ID), 10),
+		DisplayName: strings.TrimSpace(res.NameFirst + " " + res.NameLast),
+		Username:    res.Username, FirstName: res.NameFirst, LastName: res.NameLast,
+		Options: platformOptions(p),
 	})
+	if e != nil {
+		return providerFailed(providers.OpCreateStudent, e, "The resident's LMS account could not be created")
+	}
+	if created.ID == "" {
+		return fail("The LMS did not return the resident's account")
+	}
+	m := models.UserMapping{ProviderPlatformID: p.ID, UserID: res.ID, ExternalUserID: created.ID, ExternalUsername: res.Username, CreateUserID: &actor, UpdateUserID: &actor}
+	if created.LoginID != "" {
+		m.ExternalLoginID = &created.LoginID
+		// The login signs in through the platform's sign-on provider, as
+		// Provider Platforms recorded such logins.
+		if p.ExternalAuthProviderID != "" {
+			m.AuthenticationProviderStatus = models.AuthStatusOpenIDConnect
+		}
+	}
+	return s.store.LinkCreatedAccount(ctx, f, &m)
 }
 
 func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) error {
@@ -227,28 +135,19 @@ func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) er
 		return fail("Select an existing resident and approved course")
 	}
 	ctx := r.Context()
-	db := s.DB.WithContext(ctx)
-	var residentCount int64
-	if err := db.Model(&models.Resident{}).Where("id=? AND facility_id=? AND role=? AND deactivated_at IS NULL", in.UserID, f, users.Student).Count(&residentCount).Error; err != nil {
-		return err
-	}
-	if residentCount != 1 {
-		return fail("Choose an active resident at this facility")
+	if _, e := s.store.GetActiveResident(ctx, in.UserID, f); e != nil {
+		return e
 	}
 	// The request is durable before any remote change; a retry uses the same
 	// resident/course key.
-	var req models.EnrollmentRequest
-	e = db.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.EnrollmentRequest{ProviderID: p.ID, FacilityID: f, UserID: in.UserID, CourseID: in.CourseID, ActorID: c.UserID, Status: "pending"}).Error
-	if e == nil {
-		e = db.Where("provider_id=? AND facility_id=? AND user_id=? AND course_id=?", p.ID, f, in.UserID, in.CourseID).First(&req).Error
-	}
+	req, e := s.store.CreateEnrollmentRequest(ctx, models.EnrollmentRequest{ProviderID: p.ID, FacilityID: f, UserID: in.UserID, CourseID: in.CourseID, ActorID: c.UserID, Status: "pending"})
 	if e != nil {
 		return e
 	}
 	// Enrolling again after access ended or the course was withdrawn reopens
 	// the earlier enrollment; its request records this attempt.
-	var ended int64
-	if e := db.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND desired<>'active'", p.ID, f, in.CourseID, in.UserID).Count(&ended).Error; e != nil {
+	ended, e := s.store.HasEndedAssignment(ctx, p.ID, f, in.UserID, in.CourseID)
+	if e != nil {
 		return e
 	}
 	failed := func(e error) error {
@@ -256,11 +155,7 @@ func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) er
 		if m, _, ok := pageMessage(e); ok {
 			msg = m
 		}
-		q := db.Model(&req)
-		if ended == 0 {
-			q = q.Where("status <> ?", "succeeded")
-		}
-		if err := q.Updates(map[string]any{"status": "failed", "message": msg, "updated_at": time.Now()}).Error; err != nil {
+		if err := s.store.FailEnrollmentRequest(ctx, req.ID, msg, ended); err != nil {
 			return err
 		}
 		return e
@@ -269,99 +164,8 @@ func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) er
 	if e != nil {
 		return failed(e)
 	}
-	sp, signIn := signInProvisioning(conn)
-	// priorSeat is the resident's seat status before this request reserved
-	// one, so a failed enrollment can give the seat back.
-	var priorSeat string
-	e = db.Transaction(func(tx *gorm.DB) error {
-		if e := database.LockScope(tx, p.ID, f); e != nil {
-			return e
-		}
-		// Refusals the second step would make are made before a seat is
-		// reserved.
-		if e := enrollmentBlocked(tx, p.ID, f, in.UserID, in.CourseID); e != nil {
-			return e
-		}
-		if e := tx.Table("lms_seat_assignments sa").Joins("JOIN lms_allocations al ON al.id=sa.allocation_id").Where("al.provider_id=? AND al.facility_id=? AND sa.user_id=?", p.ID, f, in.UserID).Select("sa.status").Scan(&priorSeat).Error; e != nil {
-			return e
-		}
-		_, _, e := enrollmentGate(tx, p, f, in.UserID, c.UserID, in.CourseID)
-		return e
-	})
-	if e != nil {
-		return failed(e)
-	}
-	// platformTouched is set once the platform may have enrolled the
-	// resident; after that the seat stays held for End access to close.
-	platformTouched := false
-	reserved := failed
-	failed = func(e error) error {
-		if !platformTouched {
-			s.giveBackSeat(ctx, p.ID, f, in.UserID, priorSeat)
-		}
-		return reserved(e)
-	}
-	// On a sign-in provisioning platform the account is the one the
-	// resident's first sign-in created, if they've signed in.
-	if signIn {
-		_, _, e = s.linkSignedIn(ctx, p, sp, f, in.UserID)
-	} else {
-		e = s.ensureAccount(ctx, p, conn, f, in.UserID, c.UserID)
-	}
-	if e != nil {
-		return failed(e)
-	}
-	e = db.Transaction(func(tx *gorm.DB) error {
-		if e := database.LockScope(tx, p.ID, f); e != nil {
-			return e
-		}
-		res, st, e := enrollmentGate(tx, p, f, in.UserID, c.UserID, in.CourseID)
-		if e != nil {
-			return e
-		}
-		if e := enrollmentBlocked(tx, p.ID, f, res.ID, in.CourseID); e != nil {
-			return e
-		}
-		var existing models.CourseAssignment
-		if e := tx.Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=?", p.ID, f, in.CourseID, res.ID).Order("id DESC").First(&existing).Error; e != nil && !errors.Is(e, gorm.ErrRecordNotFound) {
-			return e
-		}
-		var result providers.Enrollment
-		platformTouched = true
-		if existing.ID != 0 && existing.Desired != "active" {
-			result, e = reenrollAtPlatform(ctx, tx, p, conn, f, res.ID, existing)
-		} else {
-			result, e = enrollAtPlatform(ctx, tx, p, conn, f, res.ID, in.CourseID)
-		}
-		if e != nil {
-			return e
-		}
-		// One assignment per resident and course: an earlier one under
-		// another enrollment ID (a placeholder awaiting first sign-in, or a
-		// Canvas enrollment replaced since) is superseded.
-		if e := tx.Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND enrollment_id<>?", p.ID, f, in.CourseID, res.ID, result.ID).Delete(&models.CourseAssignment{}).Error; e != nil {
-			return e
-		}
-		st.Status = "active"
-		st.UpdatedAt = time.Now()
-		if e := tx.Save(&st).Error; e != nil {
-			return e
-		}
-		assignment := models.CourseAssignment{ProviderID: p.ID, FacilityID: f, CourseID: in.CourseID, UserID: res.ID, EnrollmentID: result.ID, Desired: "active", Observed: result.State, UpdatedAt: time.Now()}
-		if e := tx.Where("provider_id=? AND facility_id=? AND enrollment_id=?", p.ID, f, result.ID).Assign(assignment).FirstOrCreate(&assignment).Error; e != nil {
-			return e
-		}
-		req.Status = "succeeded"
-		req.Message = "Enrollment verified in the LMS"
-		if result.State == observedAwaitingSignIn && result.ID == awaitingEnrollmentID(in.CourseID, res.ID) {
-			req.Message = "Enrolled. The resident's platform account and course access are created the first time they open the course from UnlockEd."
-		} else if result.State == observedAwaitingSignIn {
-			req.Message = "Enrolled. The platform adds this course to the resident's account the next time they open a course on it from UnlockEd."
-		}
-		req.EnrollmentID = result.ID
-		req.ActorID = c.UserID
-		req.UpdatedAt = time.Now()
-		return tx.Save(&req).Error
+	e = s.store.WithResidentLock(ctx, p.ID, in.UserID, func() error {
+		return s.enroll(ctx, p, conn, f, c.UserID, &req)
 	})
 	if e != nil {
 		// Failure is visible and retryable; the recorded account link prevents
@@ -372,47 +176,63 @@ func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
-// enrollmentBlocked refuses an enrollment while the resident's earlier
-// access to the course is still closing. A withdrawal still running or
-// failed doesn't block: it's from an older approval than the one the
-// course has now, and it skips residents whose access is wanted again.
-func enrollmentBlocked(tx *gorm.DB, provider, f, user uint, course string) error {
-	var existing models.CourseAssignment
-	if e := tx.Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=?", provider, f, course, user).Order("id DESC").First(&existing).Error; e != nil && !errors.Is(e, gorm.ErrRecordNotFound) {
+// enroll reserves the resident's seat, makes sure they have an account,
+// enrolls them at the platform and records it. The caller holds the
+// resident's lock, so the platform calls run with no transaction open and
+// each result is recorded right after.
+func (s *server) enroll(ctx context.Context, p models.Platform, conn providers.Connector, f, actor uint, req *models.EnrollmentRequest) (err error) {
+	user, course := req.UserID, req.CourseID
+	// priorSeat is the resident's seat status before this request reserved
+	// one, so a failed enrollment can give the seat back.
+	priorSeat, e := s.store.ReserveEnrollmentSeat(ctx, p.ID, f, user, actor, course)
+	if e != nil {
 		return e
 	}
-	if existing.ID != 0 && existing.Desired != "active" && existing.Observed != "inactive" {
-		return fail("The resident's earlier access to this course is still closing. Try again once it has ended.")
+	// platformTouched is set once the platform may have enrolled the
+	// resident; after that the seat stays held for End access to close.
+	platformTouched := false
+	defer func() {
+		if err != nil && !platformTouched {
+			s.giveBackSeat(ctx, p.ID, f, user, priorSeat)
+		}
+	}()
+	// On a sign-in provisioning platform the account is the one the
+	// resident's first sign-in created, if they've signed in.
+	if sp, signIn := signInProvisioning(conn); signIn {
+		_, _, e = s.linkSignedIn(ctx, p, sp, f, user)
+	} else {
+		e = s.ensureAccount(ctx, p, conn, f, user, actor)
 	}
-	return nil
+	if e != nil {
+		return e
+	}
+	plan, e := s.store.PrepareEnrollment(ctx, p.ID, f, user, actor, course)
+	if e != nil {
+		return e
+	}
+	var result providers.Enrollment
+	platformTouched = true
+	if plan.Existing.ID != 0 && plan.Existing.Desired != "active" {
+		result, e = reenrollAtPlatform(ctx, conn, plan, user)
+	} else {
+		result, e = enrollAtPlatform(ctx, conn, plan, user, course)
+	}
+	if e != nil {
+		return e
+	}
+	message := "Enrollment verified in the LMS"
+	if result.State == observedAwaitingSignIn && result.ID == awaitingEnrollmentID(course, user) {
+		message = "Enrolled. The resident's platform account and course access are created the first time they open the course from UnlockEd."
+	} else if result.State == observedAwaitingSignIn {
+		message = "Enrolled. The platform adds this course to the resident's account the next time they open a course on it from UnlockEd."
+	}
+	return s.store.RecordEnrollment(ctx, req, actor, result.ID, result.State, message)
 }
 
-// giveBackSeat returns the seat a failed enrollment reserved to the status it
-// had before (a consumed seat stays consumed), unless the resident has
-// access through another course by now. A seat that was already reserved may
-// be another request's, so it's left alone.
+// giveBackSeat returns the seat a failed enrollment reserved, as
+// database.GiveBackSeat does; a failure is logged.
 func (s *server) giveBackSeat(ctx context.Context, provider, f, user uint, prior string) {
-	if prior == "active" || prior == "reserved" {
-		return
-	}
-	back := "released"
-	if prior == "consumed" {
-		back = "consumed"
-	}
-	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := database.LockScope(tx, provider, f); e != nil {
-			return e
-		}
-		var active int64
-		if e := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND desired='active'", provider, f, user).Count(&active).Error; e != nil {
-			return e
-		}
-		if active > 0 {
-			return nil
-		}
-		return tx.Exec("UPDATE lms_seat_assignments sa SET status=?, updated_at=now() FROM lms_allocations al WHERE al.id=sa.allocation_id AND al.provider_id=? AND al.facility_id=? AND sa.user_id=? AND sa.status='reserved'", back, provider, f, user).Error
-	})
-	if err != nil {
+	if err := s.store.GiveBackSeat(ctx, provider, f, user, prior); err != nil {
 		slog.Warn("give back an unused seat", "provider_id", provider, "facility_id", f, "user_id", user, "error", err)
 	}
 }
@@ -422,26 +242,20 @@ func (s *server) giveBackSeat(ctx context.Context, provider, f, user uint, prior
 // that keeps suspended enrollments (Canvas) reactivates the one it has, as a
 // resume does; Kolibri, which removes them, and sign-in provisioning
 // platforms enroll as for a first enrollment.
-func reenrollAtPlatform(ctx context.Context, tx *gorm.DB, p models.Platform, conn providers.Connector, f, user uint, existing models.CourseAssignment) (providers.Enrollment, error) {
+func reenrollAtPlatform(ctx context.Context, conn providers.Connector, plan database.EnrollmentPlan, user uint) (providers.Enrollment, error) {
+	existing := plan.Existing
 	_, removes := conn.(providers.SuspendRemoves)
 	_, signIn := signInProvisioning(conn)
 	if removes || signIn || existing.EnrollmentID == "" {
-		return enrollAtPlatform(ctx, tx, p, conn, f, user, existing.CourseID)
+		return enrollAtPlatform(ctx, conn, plan, user, existing.CourseID)
 	}
-	account, found, e := database.AccountFor(tx, p.ID, user)
-	if e != nil {
-		return providers.Enrollment{}, e
-	}
-	if !found {
+	if !plan.Linked {
 		return providers.Enrollment{}, fail("LMS account link changed; retry the enrollment")
-	}
-	if _, e := database.ResidentPolicyRole(tx, p.ID, f); e != nil {
-		return providers.Enrollment{}, e
 	}
 	if e := require(conn, providers.OpChangeEnrollmentState); e != nil {
 		return providers.Enrollment{}, e
 	}
-	result, e := conn.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: account.ExternalUserID, CourseID: existing.CourseID, EnrollmentID: existing.EnrollmentID, State: "active"})
+	result, e := conn.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: plan.Account.ExternalUserID, CourseID: existing.CourseID, EnrollmentID: existing.EnrollmentID, State: "active"})
 	if e != nil {
 		return providers.Enrollment{}, providerFailed(providers.OpChangeEnrollmentState, e, "The LMS enrollment could not be reactivated")
 	}
@@ -475,65 +289,38 @@ func (s *server) handleEndAccess(w http.ResponseWriter, r *http.Request) error {
 
 // endReason says why access is ending: an administrator's End access, or the
 // worker's sweep for a resident core deleted or moved to another facility.
-type endReason int
+type endReason = database.EndReason
 
 const (
-	endByAdmin endReason = iota
-	endDeleted
-	endMoved
+	endByAdmin = database.EndByAdmin
+	endDeleted = database.EndDeleted
+	endMoved   = database.EndMoved
 )
 
 // endAccess suspends the resident's enrollments at p and closes their seat at
 // f, consumed or released by the allocation's policy, and returns its status.
 // For a deleted or moved resident the worker passes actor 0: the seat's last
 // actor is kept, the resident is read where they now are, and the event
-// records why.
+// records why. It holds the resident's lock, so the platform is read and
+// changed with no transaction open and nothing else changes their access
+// meanwhile.
 func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, actor uint, why endReason) (string, error) {
-	db := s.DB.WithContext(ctx)
-	residents := func(tx *gorm.DB) *gorm.DB {
-		switch why {
-		case endDeleted:
-			// A resident may have been moved before being deleted.
-			return tx.Unscoped()
-		case endMoved:
-			return tx
-		}
-		return tx.Where("facility_id=?", f)
-	}
-	var st models.Seat
-	var a models.Allocation
-	e := db.Transaction(func(tx *gorm.DB) error {
-		if e := database.LockScope(tx, p.ID, f); e != nil {
-			return e
-		}
-		var res models.Resident
-		if residents(tx).Where("id=? AND role=?", user, users.Student).First(&res).Error != nil {
-			return fail("Resident is outside this facility")
-		}
-		if tx.Where("provider_id=? AND facility_id=?", p.ID, f).First(&a).Error != nil {
-			return fail("Allocation not found")
-		}
-		if tx.Where("allocation_id=? AND user_id=?", a.ID, user).First(&st).Error != nil {
-			return fail("Resident has no assigned seat")
-		}
-		if st.Status == "released" || st.Status == "consumed" {
-			return nil
-		}
-		st.Status = "ending"
-		if actor != 0 {
-			st.ActorID = actor
-		}
-		st.UpdatedAt = time.Now()
-		if e := tx.Save(&st).Error; e != nil {
-			return e
-		}
-		return tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=?", p.ID, f, user).Updates(map[string]any{"desired": "inactive", "updated_at": time.Now()}).Error
+	var status string
+	err := s.store.WithResidentLock(ctx, p.ID, user, func() error {
+		var e error
+		status, e = s.endAccessLocked(ctx, p, f, user, actor, why)
+		return e
 	})
+	return status, err
+}
+
+func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user, actor uint, why endReason) (string, error) {
+	status, e := s.store.StartEndAccess(ctx, p.ID, f, user, actor, why)
 	if e != nil {
 		return "", e
 	}
-	if st.Status == "released" || st.Status == "consumed" {
-		return st.Status, nil
+	if status == "released" || status == "consumed" {
+		return status, nil
 	}
 	conn, e := s.connector(p, providers.OpListCourses)
 	if e != nil {
@@ -552,103 +339,54 @@ func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, acto
 	// since the last check; link the account their sign-in created first.
 	sp, signIn := signInProvisioning(conn)
 	if signIn {
-		if _, _, e := s.linkSignedInResident(ctx, p, sp, f, user, residents); e != nil {
+		if _, _, e := s.linkSignedInResident(ctx, p, sp, f, user, why); e != nil {
 			return "", e
 		}
 	}
-	e = db.Transaction(func(tx *gorm.DB) error {
-		if e := database.LockScope(tx, p.ID, f); e != nil {
-			return e
-		}
-		var res models.Resident
-		if residents(tx).Where("id=? AND role=?", user, users.Student).First(&res).Error != nil {
-			return fail("Resident changed facility; seat closure requires review")
-		}
-		// A reserved seat without a recorded link may have an unknown remote
-		// outcome.
-		account, found, err := database.AccountFor(tx, p.ID, user)
-		if err != nil {
-			return err
-		}
+	// A reserved seat without a recorded link may have an unknown remote
+	// outcome; FinishEndAccess decides what a missing link means.
+	account, found, e := s.store.GetResidentAccount(ctx, p.ID, user)
+	if e != nil {
+		return "", e
+	}
+	ended := database.EndedAccess{Complete: true}
+	var failed error
+	if found {
+		ended.Account = account.ExternalUserID
 		// On a sign-in provisioning platform enrollments are read from the
-		// resident's own account; one who never signed in has none.
+		// resident's own account.
 		var rows []providers.Enrollment
-		// With no account link and no enrollment ever confirmed, the platform
-		// never enrolled the resident (an enrollment needs the link), so the
-		// seat gave no access and is released whatever the allocation's
-		// policy. That includes a sign-in platform's resident who never
-		// signed in: the link was looked for just above. A confirmed
-		// enrollment whose link has gone needs review.
-		neverEnrolled := false
-		switch {
-		case !found:
-			var confirmed int64
-			if e := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND observed NOT IN ('inactive',?)", p.ID, f, user, observedAwaitingSignIn).Count(&confirmed).Error; e != nil {
-				return e
+		if signIn {
+			if rows, e = sp.StudentEnrollments(ctx, account.ExternalUserID); e != nil {
+				e = providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
 			}
-			if confirmed > 0 {
-				return fail("LMS account link must be reconciled before releasing this seat")
-			}
-			neverEnrolled = true
-			if e := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=?", p.ID, f, user).Updates(map[string]any{"desired": "inactive", "observed": "inactive", "updated_at": time.Now()}).Error; e != nil {
-				return e
-			}
-		case signIn:
-			list, e := sp.StudentEnrollments(ctx, account.ExternalUserID)
-			if e != nil {
-				return providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
-			}
-			rows = list
-			// Where the platform can switch the account off, that's one
-			// change instead of one per course (Essential Education can refuse
-			// to remove a course one at a time; see essentialed.Deactivate).
-			if providers.Supports(conn, providers.OpDeactivateStudent) && slices.ContainsFunc(rows, func(r providers.Enrollment) bool { return r.State != "inactive" }) {
-				result, e := conn.DeactivateStudent(ctx, providers.StudentRef{StudentID: account.ExternalUserID})
-				if e != nil || !result.Confirmed {
-					if e != nil {
-						slog.Warn("platform request failed", "operation", providers.OpDeactivateStudent, "error", e)
-					}
-					return fail("LMS suspension is not confirmed; the seat remains assigned")
-				}
-				if rows, e = sp.StudentEnrollments(ctx, account.ExternalUserID); e != nil {
-					return providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
-				}
-			}
-		case !signIn:
-			courses, e := conn.ListCourses(ctx, providers.CourseQuery{Options: options})
-			if e != nil {
-				return providerFailed(providers.OpListCourses, e, "LMS courses could not be listed; the seat remains assigned")
-			}
-			for _, course := range courses {
-				list, e := conn.ListEnrollments(ctx, providers.EnrollmentQuery{CourseID: course.ID, Options: options})
-				if e != nil {
-					return providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
-				}
-				for _, row := range list {
-					if row.StudentID == account.ExternalUserID {
-						row.CourseID = course.ID
-						rows = append(rows, row)
-					}
-				}
-			}
+		} else {
+			rows, e = residentEnrollments(ctx, conn, options, account.ExternalUserID)
 		}
-		// With an account but no enrollment ever recorded here (awaiting
-		// sign-in placeholders aside), enrolling failed after the account
-		// was made, so the seat gave no access. An enrollment recorded and
-		// later removed on the platform, as Kolibri's suspension does, keeps
-		// its row here and still used the seat.
-		var recordedHere int64
-		if e := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND enrollment_id NOT LIKE ?", p.ID, f, user, "%:awaiting-sign-in:%").Count(&recordedHere).Error; e != nil {
-			return e
+		if e != nil {
+			return "", e
+		}
+		elsewhere, e := s.store.CheckEndAccess(ctx, p.ID, f, user, why, account.ExternalUserID)
+		if e != nil {
+			return "", e
+		}
+		// Where the platform can switch the account off, that's one change
+		// instead of one per course (Essential Education can refuse to
+		// remove a course one at a time; see essentialed.Deactivate).
+		if signIn && providers.Supports(conn, providers.OpDeactivateStudent) && slices.ContainsFunc(rows, func(r providers.Enrollment) bool { return r.State != "inactive" }) {
+			result, e := conn.DeactivateStudent(ctx, providers.StudentRef{StudentID: account.ExternalUserID})
+			if e != nil || !result.Confirmed {
+				if e != nil {
+					slog.Warn("platform request failed", "operation", providers.OpDeactivateStudent, "error", e)
+				}
+				return "", fail("LMS suspension is not confirmed; the seat remains assigned")
+			}
+			if rows, e = sp.StudentEnrollments(ctx, account.ExternalUserID); e != nil {
+				return "", providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
+			}
 		}
 		for _, row := range rows {
-			// Canvas courses span facilities: an enrollment the resident's
-			// new facility wants active isn't this facility's to end.
-			var elsewhere int64
-			if e := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id<>? AND user_id=? AND enrollment_id=? AND desired='active'", p.ID, f, user, row.ID).Count(&elsewhere).Error; e != nil {
-				return e
-			}
-			if elsewhere > 0 {
+			if elsewhere[row.ID] {
 				continue
 			}
 			if row.State != "inactive" {
@@ -657,42 +395,47 @@ func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, acto
 					if e != nil {
 						slog.Warn("platform request failed", "operation", providers.OpChangeEnrollmentState, "error", e)
 					}
-					return fail("LMS suspension is not confirmed; the seat remains assigned")
+					// What closed so far is recorded below, so a retry
+					// finishes the rest.
+					failed = fail("LMS suspension is not confirmed; the seat remains assigned")
+					ended.Complete = false
+					break
 				}
 			}
-			if e := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND enrollment_id=?", p.ID, f, user, row.ID).Updates(map[string]any{"desired": "inactive", "observed": "inactive", "updated_at": time.Now()}).Error; e != nil {
-				return e
-			}
+			ended.Closed = append(ended.Closed, row.ID)
 		}
-		// Courses still awaiting a first sign-in were never created at the
-		// platform.
-		if e := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND observed=?", p.ID, f, user, observedAwaitingSignIn).Updates(map[string]any{"desired": "inactive", "observed": "inactive", "updated_at": time.Now()}).Error; e != nil {
-			return e
-		}
-		if found && recordedHere == 0 {
-			neverEnrolled = true
-		}
-		st.Status = "consumed"
-		if a.Policy == "term_reusable" || neverEnrolled {
-			st.Status = "released"
-		}
-		st.UpdatedAt = time.Now()
-		if e := tx.Save(&st).Error; e != nil {
-			return e
-		}
-		action := "platform_access_ended_" + st.Status
-		switch why {
-		case endDeleted:
-			action += "_resident_deleted"
-		case endMoved:
-			action += "_resident_moved"
-		}
-		return tx.Create(&models.CourseEvent{ProviderID: p.ID, FacilityID: f, UserID: user, ActorID: st.ActorID, Action: action}).Error
-	})
+	}
+	status, e = s.store.FinishEndAccess(ctx, p.ID, f, user, why, ended)
 	if e != nil {
 		return "", e
 	}
-	return st.Status, nil
+	if failed != nil {
+		return "", failed
+	}
+	return status, nil
+}
+
+// residentEnrollments lists the account's enrollments in every course on the
+// platform.
+func residentEnrollments(ctx context.Context, conn providers.Connector, options providers.ProviderOptions, account string) ([]providers.Enrollment, error) {
+	courses, e := conn.ListCourses(ctx, providers.CourseQuery{Options: options})
+	if e != nil {
+		return nil, providerFailed(providers.OpListCourses, e, "LMS courses could not be listed; the seat remains assigned")
+	}
+	var rows []providers.Enrollment
+	for _, course := range courses {
+		list, e := conn.ListEnrollments(ctx, providers.EnrollmentQuery{CourseID: course.ID, Options: options})
+		if e != nil {
+			return nil, providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
+		}
+		for _, row := range list {
+			if row.StudentID == account {
+				row.CourseID = course.ID
+				rows = append(rows, row)
+			}
+		}
+	}
+	return rows, nil
 }
 
 func (s *server) handleMyLearning(w http.ResponseWriter, r *http.Request) error {
@@ -701,37 +444,31 @@ func (s *server) handleMyLearning(w http.ResponseWriter, r *http.Request) error 
 		return fail("Resident access only")
 	}
 	ctx := r.Context()
-	db := s.DB.WithContext(ctx)
 	active, e := s.activePlatforms(ctx)
 	if e != nil {
 		return e
 	}
 	type entry struct {
 		ProviderID   uint   `json:"provider_id"`
-		Platform     string `json:"platform" gorm:"-"`
+		Platform     string `json:"platform"`
 		CourseID     string `json:"course_id"`
 		EnrollmentID string `json:"enrollment_id"`
 		LaunchReady  bool   `json:"launch_ready"`
 		// SignInLaunch: the launch signs the resident in with a form post
 		// (providers.PasswordSignIn), so the opening page sends the
 		// window on to the course afterwards.
-		SignInLaunch       bool   `json:"sign_in_launch" gorm:"-"`
-		RestrictionMessage string `json:"restriction_message,omitempty" gorm:"-"`
-		CourseName         string `json:"course_name" gorm:"-"`
+		SignInLaunch       bool   `json:"sign_in_launch"`
+		RestrictionMessage string `json:"restriction_message,omitempty"`
+		CourseName         string `json:"course_name"`
 	}
-	all := []entry{}
-	e = db.Table("lms_course_assignments a").
-		Select("a.provider_id,a.course_id,a.enrollment_id,EXISTS(SELECT 1 FROM lms_launch_configs lc JOIN provider_user_mappings m ON m.provider_platform_id=lc.provider_id AND m.user_id=a.user_id AND m.deleted_at IS NULL WHERE lc.provider_id=a.provider_id) AS launch_ready").
-		Joins(database.CurrentAccessJoins).
-		Where("a.user_id=? AND a.facility_id=? AND "+database.CurrentAccessWhere, c.UserID, c.FacilityID).
-		Order("a.provider_id,a.course_id").Scan(&all).Error
+	all, e := s.store.GetMyLearningCourses(ctx, c.UserID, c.FacilityID)
 	if e != nil {
 		return e
 	}
 	// Residents sign in to a SAML platform through UnlockEd itself: it needs
 	// no launch configuration, and its account may not exist until then.
-	var samlList []models.SAMLServiceProvider
-	if e := db.Find(&samlList).Error; e != nil {
+	samlList, e := s.store.GetSAMLServiceProviders(ctx)
+	if e != nil {
 		return e
 	}
 	samlProviders := map[uint]models.SAMLServiceProvider{}
@@ -739,12 +476,12 @@ func (s *server) handleMyLearning(w http.ResponseWriter, r *http.Request) error 
 		samlProviders[sp.ProviderID] = sp
 	}
 	rows := []entry{}
-	for _, row := range all {
-		p, ok := active[row.ProviderID]
+	for _, course := range all {
+		p, ok := active[course.ProviderID]
 		if !ok {
 			continue
 		}
-		row.Platform = p.Name
+		row := entry{ProviderID: course.ProviderID, Platform: p.Name, CourseID: course.CourseID, EnrollmentID: course.EnrollmentID, LaunchReady: course.LaunchReady}
 		if sp, ok := samlProviders[row.ProviderID]; ok {
 			row.LaunchReady = s.samlReady(ctx, p, sp, c.FacilityID) == nil
 		} else if row.LaunchReady {
@@ -755,7 +492,10 @@ func (s *server) handleMyLearning(w http.ResponseWriter, r *http.Request) error 
 				_, row.SignInLaunch = c.(providers.PasswordSignIn)
 			}
 		}
-		if _, err := database.ResidentPolicyRole(db, row.ProviderID, c.FacilityID); err != nil {
+		if _, err := s.store.GetResidentPolicyRole(ctx, row.ProviderID, c.FacilityID); err != nil {
+			if _, _, ok := pageMessage(err); !ok {
+				return err
+			}
 			row.LaunchReady = false
 			row.RestrictionMessage = "This platform's resident feature restrictions need attention. Launch is temporarily unavailable."
 		}
@@ -804,33 +544,28 @@ func (s *server) handleMyLearning(w http.ResponseWriter, r *http.Request) error 
 // and launch still requires the resident's own verified enrollment and seat.
 type availableCourse struct {
 	ProviderID uint   `json:"provider_id"`
-	Platform   string `json:"platform" gorm:"-"`
+	Platform   string `json:"platform"`
 	CourseID   string `json:"course_id"`
-	CourseName string `json:"course_name" gorm:"-"`
+	CourseName string `json:"course_name"`
 }
 
 func (s *server) approvedCatalog(ctx context.Context, facilityID uint, active map[uint]models.Platform) ([]availableCourse, error) {
-	all := []availableCourse{}
-	e := s.DB.WithContext(ctx).Table("lms_course_policies cp").Select("DISTINCT cp.provider_id,cp.course_id").
-		Joins("JOIN lms_allocations al ON al.provider_id=cp.provider_id AND al.facility_id=cp.facility_id AND al.enabled").
-		Joins("LEFT JOIN lms_subscriptions sub ON sub.id=al.subscription_id").
-		Where("cp.facility_id=? AND cp.decision='approved' AND (al.starts_at IS NULL OR (al.starts_at<=now() AND al.ends_at>now())) AND (al.subscription_id IS NULL OR (sub.id IS NOT NULL AND (sub.starts_at IS NULL OR sub.starts_at<=now()) AND (sub.ends_at IS NULL OR sub.ends_at>now())))", facilityID).
-		Order("cp.provider_id,cp.course_id").Scan(&all).Error
+	all, e := s.store.GetApprovedCourses(ctx, facilityID)
 	if e != nil {
 		return nil, e
 	}
 	courses := []availableCourse{}
 	saved := []reportCourse{}
 	listed := []models.Platform{}
-	for _, course := range all {
-		p, ok := active[course.ProviderID]
+	for _, approved := range all {
+		p, ok := active[approved.ProviderID]
 		if !ok {
 			continue
 		}
 		if len(listed) == 0 || listed[len(listed)-1].ID != p.ID {
 			listed = append(listed, p)
 		}
-		course.Platform = p.Name
+		course := availableCourse{ProviderID: approved.ProviderID, Platform: p.Name, CourseID: approved.CourseID}
 		courses = append(courses, course)
 		saved = append(saved, reportCourse{ProviderID: course.ProviderID, ID: course.CourseID, Name: "Course " + course.CourseID})
 	}

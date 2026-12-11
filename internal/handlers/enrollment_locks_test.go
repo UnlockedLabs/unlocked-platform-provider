@@ -1,0 +1,162 @@
+package handlers
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+)
+
+// lockHeld reports whether another session holds the advisory lock on key.
+func lockHeld(t *testing.T, owner *sql.DB, key string) bool {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := owner.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	var got bool
+	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1,0))", key).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got {
+		_, _ = conn.ExecContext(ctx, "SELECT pg_advisory_unlock(hashtextextended($1,0))", key)
+	}
+	return !got
+}
+
+// TestEnrollAndEndAccessCallThePlatformWithNoFacilityLock checks enrolling,
+// ending access and enrolling again make their platform calls holding the
+// resident's lock but not the facility's scope lock.
+func TestEnrollAndEndAccessCallThePlatformWithNoFacilityLock(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	calls := map[providers.Operation]int{}
+	var underFacilityLock, withoutResidentLock []providers.Operation
+	f.lms.duringCall = func(op providers.Operation) {
+		calls[op]++
+		if lockHeld(t, f.owner, "lms-access/1/1") {
+			underFacilityLock = append(underFacilityLock, op)
+		}
+		if !lockHeld(t, f.owner, "lms-resident/1/101") {
+			withoutResidentLock = append(withoutResidentLock, op)
+		}
+	}
+	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
+		t.Fatal(code, msg)
+	}
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/residents/101/end-access", nil)
+	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
+		t.Fatal(code, msg)
+	}
+	for _, op := range []providers.Operation{providers.OpCreateStudent, providers.OpCreateEnrollment, providers.OpListCourses, providers.OpListEnrollments, providers.OpChangeEnrollmentState} {
+		if calls[op] == 0 {
+			t.Errorf("%s not called", op)
+		}
+	}
+	// End access suspends, and enrolling again reactivates.
+	if calls[providers.OpChangeEnrollmentState] != 2 {
+		t.Errorf("enrollment state changed %d times, want 2", calls[providers.OpChangeEnrollmentState])
+	}
+	if len(underFacilityLock) > 0 || len(withoutResidentLock) > 0 {
+		t.Fatalf("called with the facility lock held: %v; without the resident's lock: %v", underFacilityLock, withoutResidentLock)
+	}
+}
+
+// TestEnrollmentWithdrawnDuringThePlatformCallIsRecorded checks an
+// enrollment the platform made while the course was withdrawn is recorded as
+// unwanted, not lost, and the worker then closes it.
+func TestEnrollmentWithdrawnDuringThePlatformCallIsRecorded(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.lms.duringCall = func(op providers.Operation) {
+		if op == providers.OpCreateEnrollment {
+			f.lms.duringCall = nil
+			f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+		}
+	}
+	code, msg, _ := f.enroll(101, "5")
+	if code != http.StatusBadRequest || !strings.HasPrefix(msg, "The course must be approved for this facility. The platform enrolled the resident") {
+		t.Fatalf("got %d %q", code, msg)
+	}
+	var a models.CourseAssignment
+	if err := f.db.Where("user_id=101 AND course_id='5'").Take(&a).Error; err != nil {
+		t.Fatal("platform enrollment not recorded: ", err)
+	}
+	if a.Desired != "inactive" || a.Observed != "active" || f.lms.state(a.EnrollmentID) != "active" {
+		t.Fatalf("%+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	}
+	if f.count("lms_enrollment_requests", "user_id=101 AND status='failed' AND message=?", msg) != 1 {
+		t.Fatal("request not failed with the refusal")
+	}
+	// The platform may have enrolled the resident, so the seat stays held.
+	if f.count("lms_seat_assignments", "user_id=101 AND status='reserved'") != 1 {
+		t.Fatal("seat given back")
+	}
+	f.worker().ProcessOne(context.Background())
+	if f.lms.state(a.EnrollmentID) != "inactive" {
+		t.Fatal("withdrawal didn't suspend the recorded enrollment")
+	}
+}
+
+// TestEndAccessKeepsWhatClosedBeforeAFailure checks a platform failure
+// partway through End access keeps the enrollments already suspended
+// recorded, and a retry finishes the rest.
+func TestEndAccessKeepsWhatClosedBeforeAFailure(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.approve("6")
+	for _, course := range []string{"5", "6"} {
+		if code, msg, _ := f.enroll(101, course); code != http.StatusOK {
+			t.Fatal(code, msg)
+		}
+	}
+	var first, second models.CourseAssignment
+	f.db.Where("user_id=101 AND course_id='5'").Take(&first)
+	f.db.Where("user_id=101 AND course_id='6'").Take(&second)
+	f.lms.failChangeFor = second.EnrollmentID
+	end := "/api/platform-provider/providers/1/residents/101/end-access"
+	f.refused(warden, "POST", end, nil, "LMS suspension is not confirmed; the seat remains assigned")
+	f.db.Where("id=?", first.ID).Take(&first)
+	f.db.Where("id=?", second.ID).Take(&second)
+	if f.lms.state(first.EnrollmentID) != "inactive" || first.Observed != "inactive" {
+		t.Fatalf("first suspension not recorded: %+v lms=%q", first, f.lms.state(first.EnrollmentID))
+	}
+	if second.Observed != "active" || f.count("lms_seat_assignments", "user_id=101 AND status='ending'") != 1 {
+		t.Fatalf("seat closed though a suspension failed: %+v", second)
+	}
+	f.lms.failChangeFor = ""
+	f.ok(warden, "POST", end, nil)
+	f.db.Where("id=?", second.ID).Take(&second)
+	if second.Observed != "inactive" || f.count("lms_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
+		t.Fatalf("retry didn't finish: %+v", second)
+	}
+}
+
+// TestEnrollmentDatabaseFailureIsNotAUserMessage checks a table that can't
+// be read answers 500, not the 400 for a row that isn't there.
+func TestEnrollmentDatabaseFailureIsNotAUserMessage(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	if _, msg, _ := f.enroll(101, "5"); msg != "The course must be approved for this facility" {
+		t.Fatalf("got %q", msg)
+	}
+	end := "/api/platform-provider/providers/1/residents/102/end-access"
+	f.refused(warden, "POST", end, nil, "Resident has no assigned seat")
+	coreExec(t, f.owner, "ALTER TABLE provider.lms_course_policies RENAME TO lms_course_policies_gone")
+	if code, msg, _ := f.enroll(101, "5"); code != http.StatusInternalServerError || msg == "The course must be approved for this facility" {
+		t.Fatalf("enroll: got %d %q, want a 500", code, msg)
+	}
+	coreExec(t, f.owner, "ALTER TABLE provider.lms_seat_assignments RENAME TO lms_seat_assignments_gone")
+	if code, msg, _ := f.call(warden, "POST", end, nil); code != http.StatusInternalServerError || msg == "Resident has no assigned seat" {
+		t.Fatalf("end access: got %d %q, want a 500", code, msg)
+	}
+}

@@ -3,23 +3,14 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
-	"time"
-
-	"gorm.io/gorm"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-// observedAwaitingSignIn is an assignment's observed state on a platform that
-// creates the account and course at the resident's first sign-in
-// (providers.SignInProvisioning). Until then the assignment has a placeholder
-// enrollment ID and can be launched; afterwards the account is linked and
-// treated like any other.
-const observedAwaitingSignIn = "awaiting_sign_in"
+const observedAwaitingSignIn = database.ObservedAwaitingSignIn
 
 func signInProvisioning(c providers.Connector) (providers.SignInProvisioning, bool) {
 	sp, ok := c.(providers.SignInProvisioning)
@@ -27,28 +18,34 @@ func signInProvisioning(c providers.Connector) (providers.SignInProvisioning, bo
 }
 
 func awaitingEnrollmentID(course string, user uint) string {
-	return fmt.Sprintf("%s:awaiting-sign-in:%d", course, user)
+	return database.AwaitingEnrollmentID(course, user)
 }
 
 // linkSignedIn returns the resident's account at p, first linking the one
 // their sign-in created when none is linked yet. found is false when the
 // resident hasn't signed in.
 func (s *server) linkSignedIn(ctx context.Context, p models.Platform, sp providers.SignInProvisioning, f, user uint) (models.UserMapping, bool, error) {
-	return s.linkSignedInResident(ctx, p, sp, f, user, func(tx *gorm.DB) *gorm.DB { return tx.Where("facility_id=?", f) })
+	return s.linkSignedInResident(ctx, p, sp, f, user, endByAdmin)
 }
 
-// linkSignedInResident is linkSignedIn with the resident read through
-// lookup, so ending access can find a resident who was deleted or moved.
-func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp providers.SignInProvisioning, f, user uint, lookup func(*gorm.DB) *gorm.DB) (models.UserMapping, bool, error) {
-	db := s.DB.WithContext(ctx)
-	if m, found, e := database.AccountFor(db, p.ID, user); e != nil || found {
+// linkSignedInResident is linkSignedIn with the resident read as ending
+// their access for why reads them, so it can find one who was deleted or
+// moved. The platform is read before the link is recorded.
+func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp providers.SignInProvisioning, f, user uint, why endReason) (models.UserMapping, bool, error) {
+	enrollmentID := func(external string) func(string) string {
+		return func(course string) string { return sp.EnrollmentID(external, course) }
+	}
+	if m, found, e := s.store.GetResidentAccount(ctx, p.ID, user); e != nil || found {
 		if found {
-			e = db.Transaction(func(tx *gorm.DB) error { return rekeyAwaiting(tx, p.ID, sp, user, m.ExternalUserID) })
+			e = s.store.RekeyAwaiting(ctx, p.ID, user, enrollmentID(m.ExternalUserID))
 		}
 		return m, found, e
 	}
-	var res models.Resident
-	if lookup(db).Where("id=?", user).First(&res).Error != nil || res.KratosID == nil || *res.KratosID == "" {
+	res, found, e := s.store.FindResident(ctx, user, f, why)
+	if e != nil {
+		return models.UserMapping{}, false, e
+	}
+	if !found || res.KratosID == nil || *res.KratosID == "" {
 		return models.UserMapping{}, false, nil
 	}
 	acct, found, e := sp.FindStudent(ctx, *res.KratosID)
@@ -58,61 +55,10 @@ func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp
 	if !found || acct.ID == "" {
 		return models.UserMapping{}, false, nil
 	}
-	var m models.UserMapping
-	e = db.Transaction(func(tx *gorm.DB) error {
-		if e := database.LockScope(tx, p.ID, f); e != nil {
-			return e
-		}
-		current, linked, e := database.AccountFor(tx, p.ID, user)
-		if e != nil {
-			return e
-		}
-		if linked {
-			m = current
-		} else {
-			login := acct.Username
-			m = models.UserMapping{ProviderPlatformID: p.ID, UserID: user, ExternalUserID: acct.ID, ExternalUsername: res.Username, ExternalLoginID: &login}
-			if e := database.LinkAccount(tx, &m); e != nil {
-				return e
-			}
-		}
-		return rekeyAwaiting(tx, p.ID, sp, user, m.ExternalUserID)
-	})
+	login := acct.Username
+	m := models.UserMapping{ProviderPlatformID: p.ID, UserID: user, ExternalUserID: acct.ID, ExternalUsername: res.Username, ExternalLoginID: &login}
+	m, e = s.store.LinkSignedInAccount(ctx, f, m, enrollmentID(acct.ID))
 	return m, e == nil, e
-}
-
-// rekeyAwaiting gives the resident's placeholder assignments the enrollment
-// IDs the platform uses for their account. A placeholder whose real
-// enrollment is already recorded is merged into it.
-func rekeyAwaiting(tx *gorm.DB, provider uint, sp providers.SignInProvisioning, user uint, external string) error {
-	var rows []models.CourseAssignment
-	if e := tx.Where("provider_id=? AND user_id=? AND enrollment_id LIKE ?", provider, user, "%:awaiting-sign-in:%").Find(&rows).Error; e != nil {
-		return e
-	}
-	for _, a := range rows {
-		if a.EnrollmentID != awaitingEnrollmentID(a.CourseID, user) {
-			continue
-		}
-		real := sp.EnrollmentID(external, a.CourseID)
-		var existing models.CourseAssignment
-		e := tx.Where("provider_id=? AND facility_id=? AND enrollment_id=?", provider, a.FacilityID, real).First(&existing).Error
-		switch {
-		case e == nil:
-			if e := tx.Model(&existing).Updates(map[string]any{"desired": a.Desired, "observed": a.Observed, "updated_at": time.Now()}).Error; e != nil {
-				return e
-			}
-			if e := tx.Delete(&a).Error; e != nil {
-				return e
-			}
-		case errors.Is(e, gorm.ErrRecordNotFound):
-			if e := tx.Model(&a).Updates(map[string]any{"enrollment_id": real, "updated_at": time.Now()}).Error; e != nil {
-				return e
-			}
-		default:
-			return e
-		}
-	}
-	return nil
 }
 
 // confirmSignIns links the facility's residents awaiting a first sign-in who
@@ -125,8 +71,8 @@ func (s *server) confirmSignIns(ctx context.Context, p models.Platform, c provid
 	if !ok {
 		return nil, nil
 	}
-	var waiting []uint
-	if e := s.DB.WithContext(ctx).Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND observed=?", p.ID, f, observedAwaitingSignIn).Distinct().Pluck("user_id", &waiting).Error; e != nil {
+	waiting, e := s.store.GetAwaitingSignInResidents(ctx, p.ID, f)
+	if e != nil {
 		return nil, e
 	}
 	var unchecked []uint
@@ -144,7 +90,6 @@ func (s *server) confirmSignIns(ctx context.Context, p models.Platform, c provid
 
 // confirmSignIn does confirmSignIns' work for one resident.
 func (s *server) confirmSignIn(ctx context.Context, p models.Platform, sp providers.SignInProvisioning, f, user uint) error {
-	db := s.DB.WithContext(ctx)
 	m, found, e := s.linkSignedIn(ctx, p, sp, f, user)
 	if e != nil {
 		return e
@@ -160,17 +105,7 @@ func (s *server) confirmSignIn(ctx context.Context, p models.Platform, sp provid
 		if enrollment.State != "active" {
 			continue
 		}
-		e := db.Transaction(func(tx *gorm.DB) error {
-			if e := database.LockScope(tx, p.ID, f); e != nil {
-				return e
-			}
-			r := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND enrollment_id=? AND observed=?", p.ID, f, user, enrollment.ID, observedAwaitingSignIn).Updates(map[string]any{"observed": enrollment.State, "updated_at": time.Now()})
-			if r.Error != nil || r.RowsAffected == 0 {
-				return r.Error
-			}
-			return tx.Create(&models.CourseEvent{ProviderID: p.ID, FacilityID: f, CourseID: enrollment.CourseID, UserID: user, ActorID: user, Action: "sign_in_verified"}).Error
-		})
-		if e != nil {
+		if e := s.store.ConfirmSignInEnrollment(ctx, p.ID, f, user, enrollment.ID, enrollment.CourseID, enrollment.State); e != nil {
 			return e
 		}
 	}
@@ -178,11 +113,9 @@ func (s *server) confirmSignIn(ctx context.Context, p models.Platform, sp provid
 }
 
 func (s *server) sweepSignIns(ctx context.Context) {
-	var scopes []struct {
-		ProviderID uint
-		FacilityID uint
-	}
-	if s.DB.WithContext(ctx).Model(&models.CourseAssignment{}).Where("observed=? AND desired='active'", observedAwaitingSignIn).Distinct("provider_id", "facility_id").Scan(&scopes).Error != nil {
+	scopes, e := s.store.GetAwaitingSignInScopes(ctx)
+	if e != nil {
+		slog.Warn("sign-in confirmation: list platforms awaiting sign-in", "error", e)
 		return
 	}
 	for _, scope := range scopes {
@@ -196,16 +129,14 @@ func (s *server) sweepSignIns(ctx context.Context) {
 	}
 }
 
-// enrollAtPlatform returns the enrollment to record. On a sign-in
-// provisioning platform a resident without an account is recorded as awaiting
-// sign-in, and one with an account gets the course via ChangeEnrollmentState.
-func enrollAtPlatform(ctx context.Context, tx *gorm.DB, p models.Platform, conn providers.Connector, f, user uint, course string) (providers.Enrollment, error) {
-	account, found, e := database.AccountFor(tx, p.ID, user)
-	if e != nil {
-		return providers.Enrollment{}, e
-	}
+// enrollAtPlatform returns the enrollment to record, for the account and
+// restriction reference in plan. On a sign-in provisioning platform a
+// resident without an account is recorded as awaiting sign-in, and one with
+// an account gets the course via ChangeEnrollmentState.
+func enrollAtPlatform(ctx context.Context, conn providers.Connector, plan database.EnrollmentPlan, user uint, course string) (providers.Enrollment, error) {
+	account := plan.Account
 	if sp, ok := signInProvisioning(conn); ok {
-		if !found {
+		if !plan.Linked {
 			return providers.Enrollment{ID: awaitingEnrollmentID(course, user), CourseID: course, State: observedAwaitingSignIn}, nil
 		}
 		result, e := conn.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: account.ExternalUserID, CourseID: course, EnrollmentID: sp.EnrollmentID(account.ExternalUserID, course), State: "active"})
@@ -222,16 +153,12 @@ func enrollAtPlatform(ctx context.Context, tx *gorm.DB, p models.Platform, conn 
 		}
 		return result, nil
 	}
-	if !found {
+	if !plan.Linked {
 		return providers.Enrollment{}, fail("LMS account link changed; retry the enrollment")
 	}
-	role, e := database.ResidentPolicyRole(tx, p.ID, f)
-	if e != nil {
-		return providers.Enrollment{}, e
-	}
 	request := providers.EnrollmentRequest{StudentID: account.ExternalUserID, CourseID: course}
-	if role != "" {
-		request.Options = providers.ProviderOptions{RestrictionReferenceOption: role}
+	if plan.Role != "" {
+		request.Options = providers.ProviderOptions{RestrictionReferenceOption: plan.Role}
 	}
 	result, e := conn.CreateEnrollment(ctx, request)
 	if e != nil {

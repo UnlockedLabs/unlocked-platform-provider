@@ -263,3 +263,45 @@ type DepartedSeat struct {
 	ProviderID, FacilityID, UserID uint
 	Deleted                        bool
 }
+
+// AllocationFields is Allocation's columns: gorm fills an embedded struct
+// only when its type name is exported.
+type AllocationFields Allocation
+
+// AllocationUse is an allocation with how many of its seats aren't
+// released, for the institution page.
+type AllocationUse struct {
+	AllocationFields `gorm:"embedded"`
+	Used             int `json:"used"`
+}
+
+// SeatView is a resident's seat on a platform, for the institution page.
+type SeatView struct {
+	UserID     uint   `json:"user_id"`
+	ProviderID uint   `json:"provider_id"`
+	Status     string `json:"status"`
+}
+
+// ActiveEnrollment is a course a resident is meant to have, for the
+// institution page.
+type ActiveEnrollment struct {
+	ProviderID uint   `json:"provider_id"`
+	UserID     uint   `json:"user_id"`
+	CourseID   string `json:"course_id"`
+}
+
+// ResidentCourse is a course on a resident's My Learning: LaunchReady when
+// the platform has launch settings and the resident an account there.
+type ResidentCourse struct {
+	ProviderID   uint
+	CourseID     string
+	EnrollmentID string
+	LaunchReady  bool
+}
+
+// ApprovedCourse is a course approved at an institution whose allocation is
+// enabled and within its terms.
+type ApprovedCourse struct {
+	ProviderID uint
+	CourseID   string
+}
