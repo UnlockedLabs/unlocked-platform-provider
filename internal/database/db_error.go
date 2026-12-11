@@ -28,14 +28,16 @@ func NewDBError(err error, msg string) DBError {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		dbErr.Status = http.StatusBadRequest
-	case errors.Is(err, gorm.ErrForeignKeyViolated),
-		errors.Is(err, gorm.ErrDuplicatedKey),
-		errors.Is(err, gorm.ErrCheckConstraintViolated):
-		dbErr.Status = http.StatusUnprocessableEntity
 	default:
 		dbErr.Status = http.StatusInternalServerError
 	}
 	return dbErr
+}
+
+// internalDBError is a failed query where not finding the row can't happen,
+// so even that is logged and answered generically.
+func internalDBError(err error, table string) DBError {
+	return DBError{Status: http.StatusInternalServerError, Message: fmt.Sprintf("error getting %s", table), InternalErr: err}
 }
 
 // refuse is a business rule's refusal from inside a store method, answered

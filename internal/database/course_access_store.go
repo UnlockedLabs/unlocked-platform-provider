@@ -10,11 +10,11 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 )
 
-// RestrictedPlatformTypes are the platform types whose connector applies
+// restrictedPlatformTypes are the platform types whose connector applies
 // resident restrictions. Their residents can't be enrolled or launch until the
 // facility's restrictions are applied and verified: Kolibri's own defaults let
 // a learner sign in with a username alone.
-var RestrictedPlatformTypes = map[providerplatforms.ProviderType]bool{
+var restrictedPlatformTypes = map[providerplatforms.ProviderType]bool{
 	providerplatforms.CanvasOSS:   true,
 	providerplatforms.CanvasCloud: true,
 	providerplatforms.Kolibri:     true,
@@ -33,7 +33,7 @@ func residentPolicyRole(tx *gorm.DB, provider, facility uint) (string, error) {
 		if err := tx.Table("provider_platforms").Where("id=?", provider).Select("type").Scan(&t).Error; err != nil {
 			return "", newGetRecordsDBError(err, "platform type")
 		}
-		if RestrictedPlatformTypes[t] {
+		if restrictedPlatformTypes[t] {
 			return "", refuse("Apply resident restrictions for this facility on Platform Setup before enrolling residents or opening courses")
 		}
 		return "", nil

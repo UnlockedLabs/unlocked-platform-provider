@@ -119,7 +119,7 @@ func signInFixture(t *testing.T) (*fixture, *signInLMS) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.cfg.SAML, err = LoadOrCreateSAMLKey(context.Background(), database.NewDB(f.db), testAppKey); err != nil {
+	if f.cfg.SAML, err = LoadOrCreateSAMLKey(context.Background(), database.NewDB(f.db, f.cfg.Locks), testAppKey); err != nil {
 		t.Fatal(err)
 	}
 	f.cfg.Registry = registry
@@ -170,7 +170,7 @@ func TestFirstSignInCreatesTheAccountAndLinksIt(t *testing.T) {
 	if req.Status != "succeeded" || req.Message != "Enrolled. The resident's platform account and course access are created the first time they open the course from UnlockEd." {
 		t.Fatal(req)
 	}
-	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != observedAwaitingSignIn || a.EnrollmentID != "GED_ACADEMY:awaiting-sign-in:101" || a.Desired != "active" {
+	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != database.ObservedAwaitingSignIn || a.EnrollmentID != "GED_ACADEMY:awaiting-sign-in:101" || a.Desired != "active" {
 		t.Fatal(a)
 	}
 	if lms.changes != 0 || len(lms.accounts) != 0 || f.count("provider_user_mappings", "provider_platform_id=2") != 0 {
@@ -191,7 +191,7 @@ func TestFirstSignInCreatesTheAccountAndLinksIt(t *testing.T) {
 
 	// Until the resident signs in, the sweep leaves it waiting.
 	f.worker().Sweep(context.Background())
-	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != observedAwaitingSignIn {
+	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != database.ObservedAwaitingSignIn {
 		t.Fatal(a)
 	}
 
@@ -290,7 +290,7 @@ func TestWithdrawingAndResumingACourseAwaitingSignIn(t *testing.T) {
 	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "active" || a.Desired != "active" {
 		t.Fatal(a)
 	}
-	if a := f.assignment(102, "GED_ACADEMY"); a.Observed != observedAwaitingSignIn || a.Desired != "active" {
+	if a := f.assignment(102, "GED_ACADEMY"); a.Observed != database.ObservedAwaitingSignIn || a.Desired != "active" {
 		t.Fatal(a)
 	}
 	if _, ok := lms.accounts["k-102"]; ok {
@@ -340,7 +340,7 @@ func TestCourseOnlyASignInCanAdd(t *testing.T) {
 	if req.Status != "succeeded" || req.Message != "Enrolled. The platform adds this course to the resident's account the next time they open a course on it from UnlockEd." {
 		t.Fatal(req)
 	}
-	if a := f.assignment(101, "TABE1314_PRACTICE_ACADEMY"); a.Observed != observedAwaitingSignIn || a.EnrollmentID != "TABE1314_PRACTICE_ACADEMY:"+account || a.Desired != "active" {
+	if a := f.assignment(101, "TABE1314_PRACTICE_ACADEMY"); a.Observed != database.ObservedAwaitingSignIn || a.EnrollmentID != "TABE1314_PRACTICE_ACADEMY:"+account || a.Desired != "active" {
 		t.Fatal(a)
 	}
 	if lms.has(account, "TABE1314_PRACTICE_ACADEMY") {
@@ -357,7 +357,7 @@ func TestCourseOnlyASignInCanAdd(t *testing.T) {
 		t.Fatal("both courses must be listed and launchable", mine)
 	}
 	f.worker().Sweep(context.Background())
-	if a := f.assignment(101, "TABE1314_PRACTICE_ACADEMY"); a.Observed != observedAwaitingSignIn {
+	if a := f.assignment(101, "TABE1314_PRACTICE_ACADEMY"); a.Observed != database.ObservedAwaitingSignIn {
 		t.Fatal("confirmed before the sign-in", a)
 	}
 	lms.signIn("k-101", "TABE1314_PRACTICE_ACADEMY")
@@ -410,7 +410,7 @@ func TestOneResidentsSignInFailureHoldsUpNoOneElse(t *testing.T) {
 	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "inactive" {
 		t.Fatal("another resident's failure stopped this withdrawal", a)
 	}
-	if a := f.assignment(102, "GED_ACADEMY"); a.Observed != observedAwaitingSignIn {
+	if a := f.assignment(102, "GED_ACADEMY"); a.Observed != database.ObservedAwaitingSignIn {
 		t.Fatal("an unchecked resident's course was marked ended", a)
 	}
 	var op models.CourseOperation

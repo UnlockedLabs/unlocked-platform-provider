@@ -37,7 +37,8 @@ func (db *DB) CreateEnrollmentRequest(ctx context.Context, in models.EnrollmentR
 	}
 	var req models.EnrollmentRequest
 	if err := tx.Where("provider_id=? AND facility_id=? AND user_id=? AND course_id=?", in.ProviderID, in.FacilityID, in.UserID, in.CourseID).First(&req).Error; err != nil {
-		return req, newGetRecordsDBError(err, "enrollment request")
+		// It was just saved, and requests aren't deleted.
+		return req, internalDBError(err, "enrollment request")
 	}
 	return req, nil
 }
@@ -268,13 +269,15 @@ func (db *DB) PrepareEnrollment(ctx context.Context, provider, f, user, actor ui
 	return plan, err
 }
 
-// RecordEnrollment records the enrollment the platform made for req: the
-// assignment, the active seat and the request's success with message. When
-// the enrollment's checks now refuse, because the course was withdrawn or
-// access ended while the platform call ran, the enrollment is recorded all
-// the same, as no longer wanted so the worker or End access closes it, and
-// the refusal is returned.
-func (db *DB) RecordEnrollment(ctx context.Context, req *models.EnrollmentRequest, actor uint, enrollmentID, observed, message string) error {
+// RecordEnrollment records the enrollment the platform made for req, under
+// the restriction role the call used: the assignment, the active seat and
+// the request's success with message. When the enrollment's checks now
+// refuse, because something changed while the platform call ran (the
+// course withdrawn, access ended, the allocation or term, the resident, or
+// the restriction role), the enrollment is recorded all the same, as no
+// longer wanted, a suspension is queued to close it, and the refusal is
+// returned.
+func (db *DB) RecordEnrollment(ctx context.Context, req *models.EnrollmentRequest, actor uint, role, enrollmentID, observed, message string) error {
 	provider, f, user, course := req.ProviderID, req.FacilityID, req.UserID, req.CourseID
 	var refused DBError
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -288,7 +291,19 @@ func (db *DB) RecordEnrollment(ctx context.Context, req *models.EnrollmentReques
 			if _, st, err = enrollmentGate(tx, provider, f, user, actor, course); err != nil {
 				return err
 			}
-			return enrollmentBlocked(tx, provider, f, user, course)
+			if err := enrollmentBlocked(tx, provider, f, user, course); err != nil {
+				return err
+			}
+			// Restrictions applied while the call ran may have verified
+			// another role; this enrollment has the old one.
+			current, err := residentPolicyRole(tx, provider, f)
+			if err != nil {
+				return err
+			}
+			if current != role {
+				return refuse("The resident restrictions changed")
+			}
+			return nil
 		})
 		desired := "active"
 		if err != nil {
@@ -308,7 +323,7 @@ func (db *DB) RecordEnrollment(ctx context.Context, req *models.EnrollmentReques
 			return newUpdateDBError(err, "course assignment")
 		}
 		if desired != "active" {
-			return nil
+			return enqueueResidentSuspend(tx, provider, f, actor, user, course)
 		}
 		st.Status = "active"
 		st.UpdatedAt = time.Now()
@@ -329,7 +344,7 @@ func (db *DB) RecordEnrollment(ctx context.Context, req *models.EnrollmentReques
 		return err
 	}
 	if refused.InternalErr != nil {
-		return refuse(strings.TrimSuffix(refused.Message, ".") + ". The platform enrolled the resident before this changed; that enrollment is recorded and will be closed.")
+		return refuse(strings.TrimSuffix(refused.Message, ".") + ". The platform enrolled the resident before this changed; that enrollment is recorded and queued to be closed.")
 	}
 	return nil
 }

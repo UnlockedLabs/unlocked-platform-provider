@@ -16,7 +16,6 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
 
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
 
@@ -793,13 +792,11 @@ func TestSetupCheckReadsTheFormAsSaveDoes(t *testing.T) {
 }
 
 // TestHugeSeatQuantityIsRefused checks a seat count past what the tables
-// hold is a clear refusal, not a failed save.
+// hold is a clear refusal, not a failed save. database's own test covers an
+// allocation's.
 func TestHugeSeatQuantityIsRefused(t *testing.T) {
 	f := newFixture(t)
 	f.refused(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 1, "product": "Courses", "quantity": 3000000000, "policy": "unverified"}, "Choose a platform and a seat quantity from 0 to 1,000,000")
-	if msg, _, _ := pageMessage(database.ValidateAllocation(models.Allocation{ProviderID: 1, FacilityID: 1, Quantity: 3000000000, Policy: "unverified"})); msg != "Seat quantities must be 1,000,000 or fewer" {
-		t.Fatal(msg)
-	}
 }
 
 // TestFailedLaunchShowsAPage checks Open course, which the browser opens as

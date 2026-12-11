@@ -84,7 +84,7 @@ func (w *Worker) ProcessOne(ctx context.Context) bool {
 		status = "failed"
 		message = operationMessage(e)
 	}
-	if errors.Is(e, errSuperseded) {
+	if errors.Is(e, database.ErrSuperseded) {
 		status = "cancelled"
 	}
 	if err := w.s.store.FinishCourseOperation(ctx, o, status, message, unresolved); err != nil {
@@ -102,8 +102,6 @@ func operationMessage(e error) string {
 	slog.Error("course access operation failed", "error", e)
 	return "The operation could not be completed; retry required"
 }
-
-var errSuperseded = database.ErrSuperseded
 
 // touch renews o's lease before a platform change.
 func (w *Worker) touch(ctx context.Context, o models.CourseOperation) {
@@ -207,7 +205,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 		if e := w.applyEnrollment(ctx, o, c, res, enrollment, desired); e != nil {
 			// One resident's failure doesn't stop the others' changes; the
 			// operation still fails, and its retry redoes only what's left.
-			if errors.Is(e, errSuperseded) || ctx.Err() != nil {
+			if errors.Is(e, database.ErrSuperseded) || ctx.Err() != nil {
 				return unresolved, e
 			}
 			if failed == nil {
@@ -268,7 +266,7 @@ func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, 
 		if enrollment.State != desired {
 			return fail("LMS enrollment state not confirmed")
 		}
-		return w.s.store.RecordEnrollmentChange(ctx, o, res.UserID, enrollment.ID, enrollment.State)
+		return w.s.store.RecordEnrollmentChange(context.WithoutCancel(ctx), o, res.UserID, enrollment.ID, enrollment.State)
 	})
 }
 

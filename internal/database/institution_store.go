@@ -58,8 +58,8 @@ func (db *DB) GetMyLearningCourses(ctx context.Context, user, facility uint) ([]
 	rows := []models.ResidentCourse{}
 	err := db.WithContext(ctx).Table("lms_course_assignments a").
 		Select("a.provider_id,a.course_id,a.enrollment_id,EXISTS(SELECT 1 FROM lms_launch_configs lc JOIN provider_user_mappings m ON m.provider_platform_id=lc.provider_id AND m.user_id=a.user_id AND m.deleted_at IS NULL WHERE lc.provider_id=a.provider_id) AS launch_ready").
-		Joins(CurrentAccessJoins).
-		Where("a.user_id=? AND a.facility_id=? AND "+CurrentAccessWhere, user, facility).
+		Joins(currentAccessJoins).
+		Where("a.user_id=? AND a.facility_id=? AND "+currentAccessWhere, user, facility).
 		Order("a.provider_id,a.course_id").Scan(&rows).Error
 	if err != nil {
 		return nil, newGetRecordsDBError(err, "course assignments")

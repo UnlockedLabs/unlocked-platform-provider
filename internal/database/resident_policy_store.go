@@ -73,8 +73,9 @@ func (db *DB) FinishResidentPolicy(ctx context.Context, a models.Allocation, p *
 			return err
 		}
 		var current models.ResidentPolicy
+		// StartResidentPolicy saved it, and policies aren't deleted.
 		if err := tx.First(&current, "allocation_id=?", a.ID).Error; err != nil {
-			return newGetRecordsDBError(err, "resident restrictions")
+			return internalDBError(err, "resident restrictions")
 		}
 		if current.Revision != p.Revision {
 			return refuse("A newer policy revision is already being applied")

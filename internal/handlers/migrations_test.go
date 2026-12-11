@@ -12,7 +12,7 @@ import (
 // the tables 00001 moved back in public, and that they then apply again, as
 // core's `make migrate-fresh` does.
 func TestMigrationsResetAndRunAgain(t *testing.T) {
-	_, raw := testDB(t)
+	_, _, raw := testDB(t)
 	ctx := context.Background()
 	if err := database.Reset(ctx, raw); err != nil {
 		t.Fatal(err)
@@ -34,7 +34,7 @@ func TestMigrationsResetAndRunAgain(t *testing.T) {
 // roll back on an ordinary connection, so its records can't be dropped by
 // accident.
 func TestWorkflowRollbackIsRefusedOutsideAReset(t *testing.T) {
-	_, raw := testDB(t)
+	_, _, raw := testDB(t)
 	err := database.RollbackTo(context.Background(), raw, 2)
 	if err == nil || !strings.Contains(err.Error(), "Export and explicitly migrate LMS workflow state") {
 		t.Fatal(err)

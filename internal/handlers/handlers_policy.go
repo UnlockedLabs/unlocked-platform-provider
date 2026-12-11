@@ -81,7 +81,7 @@ func (s *server) handleResidentPolicyApply(w http.ResponseWriter, r *http.Reques
 		if e != nil {
 			return e
 		}
-		return s.store.FinishResidentPolicy(ctx, a, &p, result)
+		return s.store.FinishResidentPolicy(context.WithoutCancel(ctx), a, &p, result)
 	})
 	if e != nil {
 		return e

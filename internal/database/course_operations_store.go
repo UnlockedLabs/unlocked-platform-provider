@@ -55,6 +55,26 @@ func enqueue(tx *gorm.DB, p models.CoursePolicy, actor uint, action string, user
 	return nil
 }
 
+// enqueueResidentSuspend queues closing one resident's enrollment in the
+// course, made at the platform while a check came to refuse it. A withdrawn
+// course's own suspension already covers everyone in it. Each gets a key of
+// its own, as a resume does: an earlier one may have finished already.
+func enqueueResidentSuspend(tx *gorm.DB, provider, facility, actor, user uint, course string) error {
+	var p models.CoursePolicy
+	err := tx.Where("provider_id=? AND facility_id=? AND course_id=?", provider, facility, course).First(&p).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return newGetRecordsDBError(err, "course decision")
+	}
+	if p.Decision == "withdrawn" {
+		return nil
+	}
+	o := models.CourseOperation{Key: fmt.Sprintf("suspend/%d/%d", user, time.Now().UnixNano()), ProviderID: provider, FacilityID: facility, CourseID: course, UserID: user, Action: "suspend", Revision: p.Revision, ActorID: actor, Status: "pending", NextAt: time.Now()}
+	if err := tx.Create(&o).Error; err != nil {
+		return newCreateDBError(err, "course operation")
+	}
+	return nil
+}
+
 // ResumeCourseAccess queues reactivation of a resident's confirmed-suspended
 // enrollment.
 func (db *DB) ResumeCourseAccess(ctx context.Context, provider, facility, actor, user uint, course string) error {

@@ -9,6 +9,7 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -39,6 +40,9 @@ type Config struct {
 	Registry *providers.Registry
 	// DB runs as the provider role. Nil serves only /status.
 	DB *gorm.DB
+	// Locks is a pool of its own, from database.OpenLocks, for the
+	// session-level locks held across platform calls.
+	Locks *sql.DB
 	// AppKey is Provider Platforms' APP_KEY, so access keys it stored keep
 	// decrypting.
 	AppKey string
@@ -60,7 +64,7 @@ type server struct {
 }
 
 func newServer(cfg Config) *server {
-	return &server{Config: cfg, store: database.NewDB(cfg.DB)}
+	return &server{Config: cfg, store: database.NewDB(cfg.DB, cfg.Locks)}
 }
 
 // Handler returns the routes wrapped in the service-token and identity checks.

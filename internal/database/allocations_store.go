@@ -36,7 +36,7 @@ func (db *DB) GetAllocationByID(ctx context.Context, id uint) (models.Allocation
 	return a, nil
 }
 
-func ValidateAllocation(a models.Allocation) error {
+func validateAllocation(a models.Allocation) error {
 	if a.ProviderID == 0 || a.FacilityID == 0 {
 		return refuse("Choose a platform and facility")
 	}
@@ -114,7 +114,7 @@ func (db *DB) SaveAllocation(ctx context.Context, in *models.Allocation, actor u
 			in.StartsAt = sub.StartsAt
 			in.EndsAt = sub.EndsAt
 		}
-		if err := ValidateAllocation(*in); err != nil {
+		if err := validateAllocation(*in); err != nil {
 			return err
 		}
 		if old.ID != 0 {

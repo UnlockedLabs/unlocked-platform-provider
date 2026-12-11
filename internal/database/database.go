@@ -1,5 +1,5 @@
-// Package database opens the service's Postgres connection and migrates the
-// provider schema. Migration 00001 is Provider Platforms' own, carried over
+// Package database opens the service's Postgres connection, migrates the
+// provider schema and runs every query, as methods on DB. Migration 00001 is Provider Platforms' own, carried over
 // with its ledger, so a database it migrated continues from there.
 package database
 

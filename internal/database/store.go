@@ -2,18 +2,28 @@ package database
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 
 	"gorm.io/gorm"
 )
 
 // DB runs the service's queries, as the provider role. The handlers and the
-// worker call its methods; a method that writes more than one row runs them
-// in one transaction of its own.
-type DB struct{ *gorm.DB }
+// worker call its methods. A method that writes more than one row runs them
+// in one transaction of its own, unless each row must stand alone, as in
+// RequeueWithdrawnCourseSuspensions, where one course's failure doesn't
+// stop the others. locks is a pool of its own for the session-level locks,
+// so a lock held across a platform call never takes a connection its
+// queries need.
+type DB struct {
+	*gorm.DB
+	locks *sql.DB
+}
 
-func NewDB(db *gorm.DB) *DB {
-	return &DB{db}
+func NewDB(db *gorm.DB, locks *sql.DB) *DB {
+	return &DB{DB: db, locks: locks}
 }
 
 // WithResidentLock runs fn holding a lock on one resident's account at one
@@ -32,24 +42,29 @@ func (db *DB) WithSignOnLock(ctx context.Context, provider uint, fn func() error
 }
 
 // withSessionLock holds a session-level advisory lock on key, on a
-// connection of its own, while fn runs.
+// connection from the lock pool, while fn runs. A holder or a waiter takes
+// a lock connection only, so the queries fn runs always get theirs.
 func (db *DB) withSessionLock(ctx context.Context, key string, fn func() error) error {
-	sqlDB, err := db.DB.DB()
-	if err != nil {
-		return err
+	if db.locks == nil {
+		return errors.New("session locks need the lock pool")
 	}
-	conn, err := sqlDB.Conn(ctx)
+	conn, err := db.locks.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
+	// A connection that may still hold the lock is discarded rather than
+	// returned to the pool.
+	discard := func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }
 	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock(hashtextextended($1,0))", key); err != nil {
+		discard()
 		return err
 	}
-	// The unlock runs even when ctx was canceled during fn; closing the
-	// connection would return it to the pool still holding the lock.
+	// The unlock runs even when ctx was canceled during fn.
 	defer func() {
-		_, _ = conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock(hashtextextended($1,0))", key)
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock(hashtextextended($1,0))", key); err != nil {
+			discard()
+		}
 	}()
 	return fn()
 }

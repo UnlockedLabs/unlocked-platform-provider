@@ -119,7 +119,7 @@ func (s *server) ensureAccount(ctx context.Context, p models.Platform, c provide
 			m.AuthenticationProviderStatus = models.AuthStatusOpenIDConnect
 		}
 	}
-	return s.store.LinkCreatedAccount(ctx, f, &m)
+	return s.store.LinkCreatedAccount(context.WithoutCancel(ctx), f, &m)
 }
 
 func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) error {
@@ -221,12 +221,14 @@ func (s *server) enroll(ctx context.Context, p models.Platform, conn providers.C
 		return e
 	}
 	message := "Enrollment verified in the LMS"
-	if result.State == observedAwaitingSignIn && result.ID == awaitingEnrollmentID(course, user) {
+	if result.State == database.ObservedAwaitingSignIn && result.ID == database.AwaitingEnrollmentID(course, user) {
 		message = "Enrolled. The resident's platform account and course access are created the first time they open the course from UnlockEd."
-	} else if result.State == observedAwaitingSignIn {
+	} else if result.State == database.ObservedAwaitingSignIn {
 		message = "Enrolled. The platform adds this course to the resident's account the next time they open a course on it from UnlockEd."
 	}
-	return s.store.RecordEnrollment(ctx, req, actor, result.ID, result.State, message)
+	// The platform has enrolled the resident: a client that has gone mustn't
+	// lose the record.
+	return s.store.RecordEnrollment(context.WithoutCancel(ctx), req, actor, plan.Role, result.ID, result.State, message)
 }
 
 // giveBackSeat returns the seat a failed enrollment reserved, as
@@ -279,23 +281,13 @@ func (s *server) handleEndAccess(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return fail("Choose an existing resident")
 	}
-	status, e := s.endAccess(r.Context(), p, f, user, c.UserID, endByAdmin)
+	status, e := s.endAccess(r.Context(), p, f, user, c.UserID, database.EndByAdmin)
 	if e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": status})
 	return nil
 }
-
-// endReason says why access is ending: an administrator's End access, or the
-// worker's sweep for a resident core deleted or moved to another facility.
-type endReason = database.EndReason
-
-const (
-	endByAdmin = database.EndByAdmin
-	endDeleted = database.EndDeleted
-	endMoved   = database.EndMoved
-)
 
 // endAccess suspends the resident's enrollments at p and closes their seat at
 // f, consumed or released by the allocation's policy, and returns its status.
@@ -304,7 +296,7 @@ const (
 // records why. It holds the resident's lock, so the platform is read and
 // changed with no transaction open and nothing else changes their access
 // meanwhile.
-func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, actor uint, why endReason) (string, error) {
+func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, actor uint, why database.EndReason) (string, error) {
 	var status string
 	err := s.store.WithResidentLock(ctx, p.ID, user, func() error {
 		var e error
@@ -314,7 +306,7 @@ func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, acto
 	return status, err
 }
 
-func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user, actor uint, why endReason) (string, error) {
+func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user, actor uint, why database.EndReason) (string, error) {
 	status, e := s.store.StartEndAccess(ctx, p.ID, f, user, actor, why)
 	if e != nil {
 		return "", e
@@ -405,7 +397,7 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 			ended.Closed = append(ended.Closed, row.ID)
 		}
 	}
-	status, e = s.store.FinishEndAccess(ctx, p.ID, f, user, why, ended)
+	status, e = s.store.FinishEndAccess(context.WithoutCancel(ctx), p.ID, f, user, why, ended)
 	if e != nil {
 		return "", e
 	}

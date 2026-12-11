@@ -30,7 +30,9 @@ import (
 
 var dbCounter atomic.Int64
 
-func testDB(t *testing.T) (*gorm.DB, *sql.DB) {
+// testDB returns a fresh migrated database: the provider role's pool, its
+// lock pool and the owner's connection.
+func testDB(t *testing.T) (*gorm.DB, *sql.DB, *sql.DB) {
 	t.Helper()
 	admin := os.Getenv("PLATFORM_PROVIDER_TEST_DSN")
 	if admin == "" {
@@ -87,14 +89,19 @@ func testDB(t *testing.T) (*gorm.DB, *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	locks, err := database.OpenLocks(ctx, dsn, database.Role)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		if s, err := gdb.DB(); err == nil {
 			_ = s.Close()
 		}
+		_ = locks.Close()
 		_ = raw.Close()
 		_, _ = root.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 	})
-	return gdb, raw
+	return gdb, locks, raw
 }
 
 // coreExec runs SQL as the database owner, for fixtures in core's tables.
@@ -310,7 +317,7 @@ func (f *fixture) setPlatform(id uint, changes map[string]any) {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	db, owner := testDB(t)
+	db, locks, owner := testDB(t)
 	coreExec(t, owner, "INSERT INTO public.facilities(id,name) VALUES (1,'BCF'),(2,'Potosi')")
 	coreExec(t, owner, `INSERT INTO public.users(id,username,name_first,name_last,role,kratos_id,facility_id) VALUES
 		(9,'central','Central','Office','system_admin','k-9',1),
@@ -342,7 +349,7 @@ func newFixture(t *testing.T) *fixture {
 			t.Fatal(err)
 		}
 	}
-	cfg := Config{Token: "svc", Store: fakeStore{}, Registry: registry, DB: db, AppKey: testAppKey, AllowedOrigins: []string{lmsOrigin, "https://ee.example.org"}}
+	cfg := Config{Token: "svc", Store: fakeStore{}, Registry: registry, DB: db, Locks: locks, AppKey: testAppKey, AllowedOrigins: []string{lmsOrigin, "https://ee.example.org"}}
 	return &fixture{t: t, db: db, owner: owner, lms: lms, h: Handler(cfg), cfg: cfg}
 }
 

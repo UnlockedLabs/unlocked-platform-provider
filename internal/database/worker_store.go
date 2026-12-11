@@ -231,7 +231,8 @@ func (db *DB) PrepareEnrollmentChange(ctx context.Context, o models.CourseOperat
 // RecordEnrollmentChange records the enrollment's state as the platform
 // now has it, after the platform call, with its verified event. A resume
 // that stopped applying while the call ran is recorded all the same, since
-// the platform has made the change, and ErrSuperseded is returned.
+// the platform has made the change, as no longer wanted with a suspension
+// queued to close it, and ErrSuperseded is returned.
 func (db *DB) RecordEnrollmentChange(ctx context.Context, o models.CourseOperation, user uint, enrollmentID, observed string) error {
 	superseded := false
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -251,7 +252,13 @@ func (db *DB) RecordEnrollmentChange(ctx context.Context, o models.CourseOperati
 		if err := tx.Create(&models.CourseEvent{ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: user, ActorID: o.ActorID, Action: observed + "_verified"}).Error; err != nil {
 			return newCreateDBError(err, "course event")
 		}
-		return nil
+		if !superseded {
+			return nil
+		}
+		if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND enrollment_id=?", o.ProviderID, o.FacilityID, enrollmentID).Updates(map[string]any{"desired": "inactive", "updated_at": time.Now()}).Error; err != nil {
+			return newUpdateDBError(err, "course assignment")
+		}
+		return enqueueResidentSuspend(tx, o.ProviderID, o.FacilityID, o.ActorID, user, o.CourseID)
 	})
 	if err != nil {
 		return err

@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"time"
@@ -21,6 +22,34 @@ const Role = Schema
 // before public, as unlocked-programs' database.OpenAs does. Migration 00001
 // makes the connecting user a member of role.
 func OpenAs(ctx context.Context, dsn, role string) (*gorm.DB, error) {
+	sqlDB, err := openPool(ctx, dsn, role)
+	if err != nil {
+		return nil, err
+	}
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{
+		// Queries are parameterized, so values never reach the logs.
+		Logger: logger.New(slogWriter{}, logger.Config{
+			LogLevel:                  logger.Warn,
+			SlowThreshold:             200 * time.Millisecond,
+			IgnoreRecordNotFoundError: true,
+			ParameterizedQueries:      true,
+		}),
+	})
+	if err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("open gorm: %w", err)
+	}
+	return db, nil
+}
+
+// OpenLocks opens the pool DB takes its session-level locks from, separate
+// from OpenAs's so lock holders and waiters can't use up the connections
+// their own queries need.
+func OpenLocks(ctx context.Context, dsn, role string) (*sql.DB, error) {
+	return openPool(ctx, dsn, role)
+}
+
+func openPool(ctx context.Context, dsn, role string) (*sql.DB, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("read database connection string: %w", err)
@@ -39,20 +68,7 @@ func OpenAs(ctx context.Context, dsn, role string) (*gorm.DB, error) {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("connect to database as %s: %w", role, err)
 	}
-	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{
-		// Queries are parameterized, so values never reach the logs.
-		Logger: logger.New(slogWriter{}, logger.Config{
-			LogLevel:                  logger.Warn,
-			SlowThreshold:             200 * time.Millisecond,
-			IgnoreRecordNotFoundError: true,
-			ParameterizedQueries:      true,
-		}),
-	})
-	if err != nil {
-		_ = sqlDB.Close()
-		return nil, fmt.Errorf("open gorm: %w", err)
-	}
-	return db, nil
+	return sqlDB, nil
 }
 
 type slogWriter struct{}

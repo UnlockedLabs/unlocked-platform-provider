@@ -99,7 +99,7 @@ func TestPlatformStartedLaunch(t *testing.T) {
 
 	f.cfg.Registry = registry
 	f.cfg.Transport = metadataSite.Client().Transport
-	keys, err := LoadOrCreateSAMLKey(context.Background(), database.NewDB(f.db), testAppKey)
+	keys, err := LoadOrCreateSAMLKey(context.Background(), database.NewDB(f.db, f.cfg.Locks), testAppKey)
 	if err != nil {
 		t.Fatal(err)
 	}

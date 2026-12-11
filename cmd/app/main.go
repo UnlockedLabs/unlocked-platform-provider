@@ -174,8 +174,17 @@ func platformConfig(ctx context.Context, token, dsn string, origins []string, re
 		_ = db.Close()
 		return handlers.Config{}, nil, err
 	}
+	locks, err := database.OpenLocks(ctx, dsn, database.Role)
+	if err != nil {
+		_ = db.Close()
+		if sqlDB, err := gdb.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+		return handlers.Config{}, nil, err
+	}
 	closeDB := func() {
 		_ = db.Close()
+		_ = locks.Close()
 		if sqlDB, err := gdb.DB(); err == nil {
 			_ = sqlDB.Close()
 		}
@@ -185,7 +194,7 @@ func platformConfig(ctx context.Context, token, dsn string, origins []string, re
 	if os.Getenv("SAML_IDP_KEY_FILE") != "" || os.Getenv("SAML_IDP_CERT_FILE") != "" {
 		slog.Warn("SAML_IDP_KEY_FILE and SAML_IDP_CERT_FILE are ignored; the SAML signing key is generated and stored in the database")
 	}
-	samlKeys, err := handlers.LoadOrCreateSAMLKey(ctx, database.NewDB(gdb), appKey)
+	samlKeys, err := handlers.LoadOrCreateSAMLKey(ctx, database.NewDB(gdb, locks), appKey)
 	if err != nil {
 		slog.Warn("SAML sign-in is disabled", "error", err)
 	}
@@ -198,7 +207,7 @@ func platformConfig(ctx context.Context, token, dsn string, origins []string, re
 		}
 	}
 	return handlers.Config{
-		Token: token, Store: database.Store{DB: db}, Registry: reg, DB: gdb, AppKey: appKey,
+		Token: token, Store: database.Store{DB: db}, Registry: reg, DB: gdb, Locks: locks, AppKey: appKey,
 		OIDC: handlers.OIDCConfig{
 			AppURL: os.Getenv("APP_URL"), HydraAdminURL: os.Getenv("HYDRA_ADMIN_URL"),
 			HydraPublicURL: os.Getenv("HYDRA_PUBLIC_URL"), OryToken: os.Getenv("ORY_TOKEN"),

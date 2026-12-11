@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"testing"
 	"time"
@@ -21,7 +22,12 @@ func TestWithResidentLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db := NewDB(g)
+	locks, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = locks.Close() })
+	db := NewDB(g, locks)
 	ctx := context.Background()
 	held, release := make(chan struct{}), make(chan struct{})
 	go func() {

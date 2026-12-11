@@ -10,28 +10,22 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-const observedAwaitingSignIn = database.ObservedAwaitingSignIn
-
 func signInProvisioning(c providers.Connector) (providers.SignInProvisioning, bool) {
 	sp, ok := c.(providers.SignInProvisioning)
 	return sp, ok
-}
-
-func awaitingEnrollmentID(course string, user uint) string {
-	return database.AwaitingEnrollmentID(course, user)
 }
 
 // linkSignedIn returns the resident's account at p, first linking the one
 // their sign-in created when none is linked yet. found is false when the
 // resident hasn't signed in.
 func (s *server) linkSignedIn(ctx context.Context, p models.Platform, sp providers.SignInProvisioning, f, user uint) (models.UserMapping, bool, error) {
-	return s.linkSignedInResident(ctx, p, sp, f, user, endByAdmin)
+	return s.linkSignedInResident(ctx, p, sp, f, user, database.EndByAdmin)
 }
 
 // linkSignedInResident is linkSignedIn with the resident read as ending
 // their access for why reads them, so it can find one who was deleted or
 // moved. The platform is read before the link is recorded.
-func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp providers.SignInProvisioning, f, user uint, why endReason) (models.UserMapping, bool, error) {
+func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp providers.SignInProvisioning, f, user uint, why database.EndReason) (models.UserMapping, bool, error) {
 	enrollmentID := func(external string) func(string) string {
 		return func(course string) string { return sp.EnrollmentID(external, course) }
 	}
@@ -137,13 +131,13 @@ func enrollAtPlatform(ctx context.Context, conn providers.Connector, plan databa
 	account := plan.Account
 	if sp, ok := signInProvisioning(conn); ok {
 		if !plan.Linked {
-			return providers.Enrollment{ID: awaitingEnrollmentID(course, user), CourseID: course, State: observedAwaitingSignIn}, nil
+			return providers.Enrollment{ID: database.AwaitingEnrollmentID(course, user), CourseID: course, State: database.ObservedAwaitingSignIn}, nil
 		}
 		result, e := conn.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: account.ExternalUserID, CourseID: course, EnrollmentID: sp.EnrollmentID(account.ExternalUserID, course), State: "active"})
 		if errors.Is(e, providers.ErrGrantedAtSignIn) {
 			// The platform adds it at the resident's next sign-in, which
 			// confirmSignIns then confirms.
-			return providers.Enrollment{ID: sp.EnrollmentID(account.ExternalUserID, course), CourseID: course, State: observedAwaitingSignIn}, nil
+			return providers.Enrollment{ID: sp.EnrollmentID(account.ExternalUserID, course), CourseID: course, State: database.ObservedAwaitingSignIn}, nil
 		}
 		if e != nil {
 			return providers.Enrollment{}, providerFailed(providers.OpChangeEnrollmentState, e, "The platform could not give the resident this course")
