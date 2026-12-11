@@ -1,6 +1,6 @@
 module github.com/UnlockedLabs/unlocked-platform-provider
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/UnlockedLabs/unlocked-contracts v0.5.0
