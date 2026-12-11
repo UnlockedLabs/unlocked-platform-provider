@@ -28,7 +28,7 @@ func (db *DB) GetOIDCClientsForPlatform(ctx context.Context, provider uint) ([]m
 func (db *DB) GetOIDCClientByID(ctx context.Context, id uint) (models.OIDCClient, error) {
 	var c models.OIDCClient
 	if err := db.WithContext(ctx).Where("id = ?", id).Take(&c).Error; err != nil {
-		return models.OIDCClient{}, NewDBError(err, "Client not found")
+		return models.OIDCClient{}, newNotFoundDBError(err, "sign-on client")
 	}
 	return c, nil
 }

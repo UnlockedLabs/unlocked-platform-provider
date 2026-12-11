@@ -16,7 +16,7 @@ import (
 // course's assignments inactive and queues a suspension.
 func (db *DB) SaveCourseDecision(ctx context.Context, provider, facility, actor uint, course, decision string) error {
 	if decision != "approved" && decision != "withdrawn" {
-		return refuse("invalid decision")
+		return newBadRequestDBError(ErrInvalidDecision, ErrInvalidDecision.Error())
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockScope(tx, provider, facility); err != nil {
@@ -85,27 +85,25 @@ func (db *DB) ResumeCourseAccess(ctx context.Context, provider, facility, actor,
 		if _, err := residentPolicyRole(tx, provider, facility); err != nil {
 			return err
 		}
-		if problem, err := resumeSeatProblem(tx, provider, facility, user); err != nil {
+		if err := checkResumeSeat(tx, provider, facility, user); err != nil {
 			return err
-		} else if problem != "" {
-			return refuse(problem)
 		}
 		var p models.CoursePolicy
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("provider_id=? AND facility_id=? AND course_id=? AND decision='approved'", provider, facility, course).First(&p).Error; err != nil {
-			return NewDBError(err, "course must be approved before resuming")
+			return refuseIfNotFound(err, ErrCourseNotApproved, "course decision")
 		}
 		var count int64
 		if err := tx.Model(&models.Resident{}).Where("id=? AND facility_id=? AND role='student'", user, facility).Count(&count).Error; err != nil {
 			return newGetRecordsDBError(err, "resident")
 		}
 		if count != 1 {
-			return refuse("resident is outside facility")
+			return newBadRequestDBError(ErrResidentOutsideFacility, ErrResidentOutsideFacility.Error())
 		}
 		if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND observed='inactive'", provider, facility, course, user).Count(&count).Error; err != nil {
 			return newGetRecordsDBError(err, "course assignments")
 		}
 		if count == 0 {
-			return refuse("no confirmed suspended enrollment for this resident")
+			return newBadRequestDBError(ErrNoSuspendedEnrollment, ErrNoSuspendedEnrollment.Error())
 		}
 		if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=?", provider, facility, course, user).Update("desired", "active").Error; err != nil {
 			return newUpdateDBError(err, "course assignments")
@@ -127,7 +125,7 @@ func (db *DB) RetryCourseOperation(ctx context.Context, provider, facility, acto
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var o models.CourseOperation
 		if err := tx.Where("id=? AND provider_id=? AND facility_id=? AND status='failed'", id, provider, facility).First(&o).Error; err != nil {
-			return NewDBError(err, "Failed operation not found in this facility")
+			return newNotFoundDBError(err, "failed operation")
 		}
 		if err := tx.Create(&models.CourseEvent{ProviderID: provider, FacilityID: facility, CourseID: o.CourseID, UserID: o.UserID, ActorID: actor, Action: "operation_retry"}).Error; err != nil {
 			return newCreateDBError(err, "course event")
@@ -138,7 +136,7 @@ func (db *DB) RetryCourseOperation(ctx context.Context, provider, facility, acto
 			return newUpdateDBError(r.Error, "course operation")
 		}
 		if r.RowsAffected == 0 {
-			return refuse("This operation is already being retried")
+			return newBadRequestDBError(ErrOperationRetrying, ErrOperationRetrying.Error())
 		}
 		return nil
 	})
@@ -173,7 +171,7 @@ func (db *DB) EnableEnforcement(ctx context.Context, provider, facility, actor u
 			return newGetRecordsDBError(err, "course settings")
 		}
 		if settingBefore.Enabled {
-			return refuse("Enforcement is already enabled")
+			return newBadRequestDBError(ErrEnforcementEnabled, ErrEnforcementEnabled.Error())
 		}
 		for _, c := range courses {
 			var current models.CoursePolicy
@@ -181,7 +179,7 @@ func (db *DB) EnableEnforcement(ctx context.Context, provider, facility, actor u
 				return newGetRecordsDBError(err, "course decision")
 			}
 			if current.Revision != c.Revision {
-				return refuse("approvals changed; review again")
+				return newBadRequestDBError(ErrApprovalsChanged, ErrApprovalsChanged.Error())
 			}
 			if c.Decision != "approved" {
 				current = models.CoursePolicy{ProviderID: provider, FacilityID: facility, CourseID: c.ID, Decision: "withdrawn", Revision: current.Revision + 1, ActorID: actor, UpdatedAt: time.Now()}
@@ -227,18 +225,18 @@ func (db *DB) EnableEnforcement(ctx context.Context, provider, facility, actor u
 	})
 }
 
-// resumeSeatProblem is why the resident can't have access resumed on their
-// seat, or "" when they can: a platform with seat allocations needs the
-// resident's active seat, on an enabled allocation, within the allocation's
-// and its agreement's terms. Resuming and the worker's resume both use it,
+// checkResumeSeat refuses resuming the resident's access on their seat,
+// with ErrNoActiveSeat or ErrSeatOutsideTerm: a platform with seat
+// allocations needs the resident's active seat, on an enabled allocation,
+// within the allocation's and its agreement's terms. Resuming and the worker's resume both use it,
 // with the caller's transaction (or *gorm.DB).
-func resumeSeatProblem(tx *gorm.DB, provider, facility, user uint) (string, error) {
+func checkResumeSeat(tx *gorm.DB, provider, facility, user uint) error {
 	var allocations int64
 	if err := tx.Table("lms_allocations").Where("provider_id=? AND facility_id=?", provider, facility).Count(&allocations).Error; err != nil {
-		return "", newGetRecordsDBError(err, "allocations")
+		return newGetRecordsDBError(err, "allocations")
 	}
 	if allocations == 0 {
-		return "", nil
+		return nil
 	}
 	seats := func() *gorm.DB {
 		return tx.Table("lms_seat_assignments ss").Joins("JOIN lms_allocations a ON a.id=ss.allocation_id").
@@ -246,10 +244,10 @@ func resumeSeatProblem(tx *gorm.DB, provider, facility, user uint) (string, erro
 	}
 	var active int64
 	if err := seats().Count(&active).Error; err != nil {
-		return "", newGetRecordsDBError(err, "seats")
+		return newGetRecordsDBError(err, "seats")
 	}
 	if active != 1 {
-		return "This resident has no active seat. Enroll them in the course again instead.", nil
+		return newBadRequestDBError(ErrNoActiveSeat, ErrNoActiveSeat.Error())
 	}
 	now := time.Now()
 	var current int64
@@ -257,10 +255,10 @@ func resumeSeatProblem(tx *gorm.DB, provider, facility, user uint) (string, erro
 		Joins("LEFT JOIN lms_subscriptions sub ON sub.id=a.subscription_id").
 		Where("a.subscription_id IS NULL OR (sub.id IS NOT NULL AND (sub.starts_at IS NULL OR sub.starts_at<=?) AND (sub.ends_at IS NULL OR sub.ends_at>?))", now, now).
 		Count(&current).Error; err != nil {
-		return "", newGetRecordsDBError(err, "seats")
+		return newGetRecordsDBError(err, "seats")
 	}
 	if current != 1 {
-		return "The resident's seat is outside its license or agreement term, so access can't be resumed.", nil
+		return newBadRequestDBError(ErrSeatOutsideTerm, ErrSeatOutsideTerm.Error())
 	}
-	return "", nil
+	return nil
 }

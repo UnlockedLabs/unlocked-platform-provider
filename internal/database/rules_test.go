@@ -48,7 +48,7 @@ func TestRestrictedPlatformTypesMatchConnectors(t *testing.T) {
 func TestHugeSeatQuantityIsRefused(t *testing.T) {
 	var refused DBError
 	err := validateAllocation(models.Allocation{ProviderID: 1, FacilityID: 1, Quantity: 3000000000, Policy: "unverified"})
-	if !errors.As(err, &refused) || refused.Status != http.StatusBadRequest || refused.Message != "Seat quantities must be 1,000,000 or fewer" {
+	if !errors.As(err, &refused) || refused.Status != http.StatusBadRequest || !errors.Is(err, ErrSeatsTooMany) {
 		t.Fatal(err)
 	}
 }

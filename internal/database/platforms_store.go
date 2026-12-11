@@ -112,7 +112,7 @@ func refuseDuplicate(tx *gorm.DB, self uint, baseURL, account string) error {
 		return newGetRecordsDBError(err, "platforms")
 	}
 	if n > 0 {
-		return refuse("A platform for this address and account already exists")
+		return newBadRequestDBError(ErrDuplicatePlatform, ErrDuplicatePlatform.Error())
 	}
 	return nil
 }

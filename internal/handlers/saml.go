@@ -362,6 +362,9 @@ func (s *server) samlSession(r *http.Request, p models.Platform, course string, 
 	}
 	c := callerClaims(r)
 	res, err := s.store.GetResidentAtFacility(ctx, c.UserID, c.FacilityID)
+	if notFound(err, "resident") {
+		return nil, "", fail("Your UnlockEd account could not be read")
+	}
 	if err != nil {
 		return nil, "", err
 	}

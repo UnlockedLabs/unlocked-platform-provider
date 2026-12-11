@@ -1,0 +1,124 @@
+package handlers
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
+)
+
+// The page's wording for what the store refuses, as core's handlers word
+// their store's errors. A handler whose sentence differs picks its own at
+// the call site.
+
+// ruleMessages word the rules the store checks under its locks.
+var ruleMessages = map[error]string{
+	database.ErrAccountLinkConflict:       "This resident has more than one account link for this platform. Review resident account links before enrolling.",
+	database.ErrAccountLinkedElsewhere:    "LMS account link is ambiguous; review resident account links before enrolling",
+	database.ErrAccountLinkChanged:        "LMS account link changed; retry ending access",
+	database.ErrAccountLinkUnreconciled:   "LMS account link must be reconciled before releasing this seat",
+	database.ErrAgreementRequired:         "Select the agreement that funds this allocation",
+	database.ErrAgreementOtherPlatform:    "Choose an agreement for this platform",
+	database.ErrAgreementMoved:            "An existing agreement cannot be moved to another platform",
+	database.ErrAgreementMissing:          "Agreement record is unavailable",
+	database.ErrAgreementMismatch:         "Agreement scope or policy does not match the facility allocation",
+	database.ErrAgreementTermInactive:     "The configured agreement term is not active",
+	database.ErrAgreementIncomplete:       "The agreement is missing details its seat policy needs. Run Test setup to see which.",
+	database.ErrAgreementHistoryLocked:    "This agreement has seat history; preserve its customer/contract references, product, verified policy and term",
+	database.ErrAgreementBelowAllocated:   "Purchased quantity cannot be smaller than the total facility allocations, including disabled allocations",
+	database.ErrAgreementExceeded:         "Facility allocations would exceed the agreement's purchased quantity",
+	database.ErrAllocationHistoryLocked:   "This allocation already has seat history; retain its license policy and term",
+	database.ErrAllocationRequired:        "Seats must be allocated for this platform and facility",
+	database.ErrAllocationBelowUsed:       "Seat quantity cannot be smaller than reserved, active and consumed seats",
+	database.ErrApprovalsChanged:          "approvals changed; review again",
+	database.ErrAssignmentGone:            "Resident enrollment no longer found in this facility",
+	database.ErrCourseNotApproved:         "The course must be approved for this facility",
+	database.ErrCoveredFacilityGone:       "A covered facility no longer exists",
+	database.ErrCoveredFacilityAllocated:  "Retain facilities that already have allocations under this agreement",
+	database.ErrDuplicatePlatform:         "A platform for this address and account already exists",
+	database.ErrEarlierAccessClosing:      "The resident's earlier access to this course is still closing. Try again once it has ended.",
+	database.ErrEndingResidentMoved:       "Resident changed facility; seat closure requires review",
+	database.ErrEnforcementEnabled:        "Enforcement is already enabled",
+	database.ErrFacilityNotCovered:        "This facility is not covered by the selected agreement",
+	database.ErrInvalidDecision:           "invalid decision",
+	database.ErrLicenseTermInactive:       "The license term is not active",
+	database.ErrMappingChanged:            "Resident mapping changed; review and retry required",
+	database.ErrNewerPolicyRevision:       "A newer policy revision is already being applied",
+	database.ErrNoActiveSeat:              "This resident has no active seat. Enroll them in the course again instead.",
+	database.ErrNoSeatsLeft:               "No seats remain in this facility's allocation",
+	database.ErrNoSuspendedEnrollment:     "no confirmed suspended enrollment for this resident",
+	database.ErrOperationRetrying:         "This operation is already being retried",
+	database.ErrPlatformAndFacility:       "Choose a platform and facility",
+	database.ErrPlatformOrFacilityMissing: "Platform or facility not found",
+	database.ErrResidentOutsideFacility:   "Resident is outside this facility",
+	database.ErrRestrictionsChanged:       "The resident restrictions changed",
+	database.ErrRestrictionsNotApplied:    "Apply resident restrictions for this facility on Platform Setup before enrolling residents or opening courses",
+	database.ErrRestrictionsUnverified:    "Central office must resolve resident feature restrictions before enrollment or launch",
+	database.ErrSAMLEntityIDTaken:         "Another platform already uses that SAML entity ID",
+	database.ErrSeatEnding:                "This resident's access is still closing. Try again once it has ended.",
+	database.ErrSeatOutsideTerm:           "The resident's seat is outside its license or agreement term, so access can't be resumed.",
+	database.ErrSeatsNone:                 "Assign at least 1 seat to this facility",
+	database.ErrSeatsTooMany:              "Seat quantities must be 1,000,000 or fewer",
+	database.ErrSuperseded:                "Resume cancelled because course approval or resident access changed",
+	database.ErrTermInvalid:               "Reusable seats require a valid license start and end",
+	database.ErrTermNotUsed:               "Non-reusable seats do not use a license term",
+}
+
+// recordMessages word a store failure on a given thing by its generic
+// message: mostly a row that isn't there.
+var recordMessages = map[string]string{
+	"active resident not found":                  "Choose an active resident at this facility",
+	"agreement not found":                        "Agreement not found",
+	"allocation not found":                       "Allocation not found",
+	"course decision not found":                  "Course policy could not be verified",
+	"facility allocation not found":              "Facility allocation not found",
+	"facility not found":                         "Facility not found",
+	"failed operation not found":                 "Failed operation not found in this facility",
+	"launch config not found":                    "Staff must finish configuring platform launch",
+	"seat not found":                             "Resident has no assigned seat",
+	"sign-on client not found":                   "Client not found",
+	"error updating requested course assignment": "Could not save enrollment request",
+}
+
+// dbMessage is the page's sentence for de, a DBError under 500 that err
+// carries. One with no wording shows its generic message, as core's do.
+func dbMessage(err error, de database.DBError) string {
+	msg := de.Message
+	var school database.SchoolInUseError
+	if errors.As(de, &school) {
+		msg = "Residents at this facility already have access through school " + school.School + "; their accounts can't move to another school"
+	} else if m, ok := recordMessages[de.Message]; ok {
+		msg = m
+	}
+	for rule, m := range ruleMessages {
+		if errors.Is(de, rule) {
+			msg = m
+		}
+	}
+	if errors.Is(err, database.ErrEnrolledThenRefused) {
+		msg = strings.TrimSuffix(msg, ".") + ". The platform enrolled the resident before this changed; that enrollment is recorded and queued to be closed."
+	}
+	return msg
+}
+
+// notFound reports whether err is the store not finding thing, for a
+// handler that words it its own way.
+func notFound(err error, thing string) bool {
+	var de database.DBError
+	return errors.As(err, &de) && de.Message == thing+" not found" && de.Status < http.StatusInternalServerError
+}
+
+// restrictionsMessage is the message saved with resident restrictions the
+// platform has applied.
+func restrictionsMessage(r database.AppliedRestrictions, needsMigration bool) string {
+	issues := slices.Clone(r.Issues)
+	if needsMigration {
+		issues = append(issues, "Existing resident enrollments require a verified migration that preserves academic history. No enrollment was replaced; already-open LMS sessions may retain their current access.")
+	}
+	if r.Verified && len(issues) == 0 {
+		return "LMS resident restrictions verified. New enrollments use the verified restrictions."
+	}
+	return strings.Join(issues, " ") + " New enrollment and launch are blocked."
+}

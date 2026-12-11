@@ -31,8 +31,8 @@ Laid out like Programs and Open Content:
 |---|---|
 | `cmd/app` | The commands above. |
 | `internal/models` | The tables as Go types: the service's own `lms_*` tables, Provider Platforms' tables and the rows of core's `users` and `facilities` it reads. |
-| `internal/database` | The connection, which runs as the `provider` role (with a pool of its own for the locks held across platform calls), the migrations, and every query, as `*database.DB` methods in one `<area>_store.go` file per area. A method that checks and writes runs its own transaction. |
-| `internal/handlers` | The `/api/platform-provider` routes and their access checks, and the HTTP side of the agreement, seat, enrollment and launch workflow, resident sign-in (SAML identity provider, Kolibri one-time passwords, Canvas sign-on registration) and the worker's jobs. They call the platforms and `internal/database`, never a query of their own. |
+| `internal/database` | The connection, which runs as the `provider` role (with a pool of its own for the locks held across platform calls), the migrations, and every query, as `*database.DB` methods in one `<area>_store.go` file per area. A method that checks and writes runs its own transaction, and refuses with a named error such as `ErrNoSeatsLeft`. |
+| `internal/handlers` | The `/api/platform-provider` routes and their access checks, and the HTTP side of the agreement, seat, enrollment and launch workflow, resident sign-in (SAML identity provider, Kolibri one-time passwords, Canvas sign-on registration) and the worker's jobs. They call the platforms and `internal/database`, never a query of their own, and word what the page shows, the store's refusals included (`messages.go`). |
 | `internal/handlers/signed` | The optional signed `/v1` connector API. |
 | `internal/tasks` | The worker: runs the jobs on their schedule. |
 | `internal/server` | The HTTP servers: health checks, version, graceful stop. |

@@ -31,31 +31,31 @@ func (db *DB) GetAllocations(ctx context.Context, provider uint) ([]models.Alloc
 func (db *DB) GetAllocationByID(ctx context.Context, id uint) (models.Allocation, error) {
 	var a models.Allocation
 	if err := db.WithContext(ctx).First(&a, id).Error; err != nil {
-		return a, NewDBError(err, "Facility allocation not found")
+		return a, newNotFoundDBError(err, "facility allocation")
 	}
 	return a, nil
 }
 
 func validateAllocation(a models.Allocation) error {
 	if a.ProviderID == 0 || a.FacilityID == 0 {
-		return refuse("Choose a platform and facility")
+		return newBadRequestDBError(ErrPlatformAndFacility, ErrPlatformAndFacility.Error())
 	}
 	// A covered institution's allocation must give it seats; uncheck
 	// "available" to pause an institution instead of zeroing its seats.
 	if a.Quantity < 1 {
-		return refuse("Assign at least 1 seat to this facility")
+		return newBadRequestDBError(ErrSeatsNone, ErrSeatsNone.Error())
 	}
 	if a.Quantity > MaxSeats {
-		return refuse("Seat quantities must be 1,000,000 or fewer")
+		return newBadRequestDBError(ErrSeatsTooMany, ErrSeatsTooMany.Error())
 	}
 	if a.Policy == "non_reusable" || a.Policy == "unverified" {
 		if a.StartsAt != nil || a.EndsAt != nil {
-			return refuse("Non-reusable seats do not use a license term")
+			return newBadRequestDBError(ErrTermNotUsed, ErrTermNotUsed.Error())
 		}
 		return nil
 	}
 	if a.Policy != "term_reusable" || a.StartsAt == nil || a.EndsAt == nil || !a.EndsAt.After(*a.StartsAt) {
-		return refuse("Reusable seats require a valid license start and end")
+		return newBadRequestDBError(ErrTermInvalid, ErrTermInvalid.Error())
 	}
 	return nil
 }
@@ -72,11 +72,11 @@ func (db *DB) SaveAllocation(ctx context.Context, in *models.Allocation, actor u
 			return err
 		}
 		if in.ProviderID == 0 {
-			return refuse("Platform or facility not found")
+			return newBadRequestDBError(ErrPlatformOrFacilityMissing, ErrPlatformOrFacilityMissing.Error())
 		}
 		var f models.Facility
 		if err := tx.First(&f, in.FacilityID).Error; err != nil {
-			return NewDBError(err, "Platform or facility not found")
+			return refuseIfNotFound(err, ErrPlatformOrFacilityMissing, "facility")
 		}
 		var old models.Allocation
 		err := tx.Where("provider_id=? AND facility_id=?", in.ProviderID, in.FacilityID).First(&old).Error
@@ -84,28 +84,28 @@ func (db *DB) SaveAllocation(ctx context.Context, in *models.Allocation, actor u
 			return newGetRecordsDBError(err, "allocation")
 		}
 		if in.SubscriptionID == nil {
-			return refuse("Select the agreement that funds this allocation")
+			return newBadRequestDBError(ErrAgreementRequired, ErrAgreementRequired.Error())
 		}
 		var sub models.Subscription
 		if err := tx.First(&sub, *in.SubscriptionID).Error; err != nil {
-			return NewDBError(err, "Choose an agreement for this platform")
+			return refuseIfNotFound(err, ErrAgreementOtherPlatform, "agreement")
 		}
 		if sub.ProviderID != in.ProviderID {
-			return refuse("Choose an agreement for this platform")
+			return newBadRequestDBError(ErrAgreementOtherPlatform, ErrAgreementOtherPlatform.Error())
 		}
 		var covered int64
 		if err := tx.Model(&models.SubscriptionFacility{}).Where("subscription_id=? AND facility_id=?", sub.ID, in.FacilityID).Count(&covered).Error; err != nil {
 			return newGetRecordsDBError(err, "covered facilities")
 		}
 		if covered != 1 {
-			return refuse("This facility is not covered by the selected agreement")
+			return newBadRequestDBError(ErrFacilityNotCovered, ErrFacilityNotCovered.Error())
 		}
 		var allocated int64
 		if err := tx.Model(&models.Allocation{}).Where("subscription_id=? AND id<>?", sub.ID, old.ID).Select("COALESCE(sum(quantity),0)").Scan(&allocated).Error; err != nil {
 			return newGetRecordsDBError(err, "allocations")
 		}
 		if int64(in.Quantity) > int64(sub.Quantity)-allocated {
-			return refuse("Facility allocations would exceed the agreement's purchased quantity")
+			return newBadRequestDBError(ErrAgreementExceeded, ErrAgreementExceeded.Error())
 		}
 		in.Policy = sub.Policy
 		in.StartsAt = nil
@@ -123,10 +123,10 @@ func (db *DB) SaveAllocation(ctx context.Context, in *models.Allocation, actor u
 				return newGetRecordsDBError(err, "seats")
 			}
 			if int64(in.Quantity) < used {
-				return refuse("Seat quantity cannot be smaller than reserved, active and consumed seats")
+				return newBadRequestDBError(ErrAllocationBelowUsed, ErrAllocationBelowUsed.Error())
 			}
 			if used > 0 && ((old.SubscriptionID != nil && *old.SubscriptionID != *in.SubscriptionID) || old.Policy != "unverified" && (old.Policy != in.Policy || !sameTime(old.StartsAt, in.StartsAt) || !sameTime(old.EndsAt, in.EndsAt))) {
-				return refuse("This allocation already has seat history; retain its license policy and term")
+				return newBadRequestDBError(ErrAllocationHistoryLocked, ErrAllocationHistoryLocked.Error())
 			}
 			in.ID = old.ID
 		} else {

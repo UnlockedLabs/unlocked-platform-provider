@@ -3,8 +3,8 @@ package database
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/users"
@@ -18,7 +18,7 @@ import (
 func (db *DB) GetActiveResident(ctx context.Context, user, facility uint) (models.Resident, error) {
 	var res models.Resident
 	if err := activeResident(db.WithContext(ctx), user, facility).First(&res).Error; err != nil {
-		return res, NewDBError(err, "Choose an active resident at this facility")
+		return res, newNotFoundDBError(err, "active resident")
 	}
 	return res, nil
 }
@@ -75,15 +75,15 @@ func enrollmentGate(tx *gorm.DB, provider, f, user, actor uint, course string) (
 	var res models.Resident
 	var st models.Seat
 	if err := activeResident(tx, user, f).First(&res).Error; err != nil {
-		return res, st, NewDBError(err, "Choose an active resident at this facility")
+		return res, st, newNotFoundDBError(err, "active resident")
 	}
 	var policy models.CoursePolicy
 	if err := tx.Where("provider_id=? AND facility_id=? AND course_id=? AND decision='approved'", provider, f, course).First(&policy).Error; err != nil {
-		return res, st, NewDBError(err, "The course must be approved for this facility")
+		return res, st, refuseIfNotFound(err, ErrCourseNotApproved, "course decision")
 	}
 	var a models.Allocation
 	if err := tx.Where("provider_id=? AND facility_id=? AND enabled", provider, f).First(&a).Error; err != nil {
-		return res, st, NewDBError(err, "Seats must be allocated for this platform and facility")
+		return res, st, refuseIfNotFound(err, ErrAllocationRequired, "allocation")
 	}
 	if _, err := residentPolicyRole(tx, provider, f); err != nil {
 		return res, st, err
@@ -92,14 +92,14 @@ func enrollmentGate(tx *gorm.DB, provider, f, user, actor uint, course string) (
 		return res, st, err
 	}
 	if a.StartsAt != nil && (time.Now().Before(*a.StartsAt) || !time.Now().Before(*a.EndsAt)) {
-		return res, st, refuse("The license term is not active")
+		return res, st, newBadRequestDBError(ErrLicenseTermInactive, ErrLicenseTermInactive.Error())
 	}
 	err := tx.Where("allocation_id=? AND user_id=?", a.ID, res.ID).First(&st).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return res, st, newGetRecordsDBError(err, "seat")
 	}
 	if st.Status == "ending" {
-		return res, st, refuse("This resident's access is still closing. Try again once it has ended.")
+		return res, st, newBadRequestDBError(ErrSeatEnding, ErrSeatEnding.Error())
 	}
 	// A consumed seat (one resident per seat) stays this resident's and stays
 	// counted, so enrolling them again reopens it without using another.
@@ -117,7 +117,7 @@ func enrollmentGate(tx *gorm.DB, provider, f, user, actor uint, course string) (
 			return res, st, newGetRecordsDBError(err, "seats")
 		}
 		if used >= int64(a.Quantity) {
-			return res, st, refuse("No seats remain in this facility's allocation")
+			return res, st, newBadRequestDBError(ErrNoSeatsLeft, ErrNoSeatsLeft.Error())
 		}
 		st.AllocationID = a.ID
 		st.UserID = res.ID
@@ -150,7 +150,7 @@ func enrollmentBlocked(tx *gorm.DB, provider, f, user uint, course string) error
 		return err
 	}
 	if existing.ID != 0 && existing.Desired != "active" && existing.Observed != "inactive" {
-		return refuse("The resident's earlier access to this course is still closing. Try again once it has ended.")
+		return newBadRequestDBError(ErrEarlierAccessClosing, ErrEarlierAccessClosing.Error())
 	}
 	return nil
 }
@@ -223,7 +223,7 @@ func (db *DB) LinkCreatedAccount(ctx context.Context, f uint, m *models.UserMapp
 		}
 		if found {
 			if current.ExternalUserID != m.ExternalUserID {
-				return refuse("This resident has more than one account link for this platform. Review resident account links before enrolling.")
+				return newBadRequestDBError(ErrAccountLinkConflict, ErrAccountLinkConflict.Error())
 			}
 			*m = current
 			return nil
@@ -276,7 +276,7 @@ func (db *DB) PrepareEnrollment(ctx context.Context, provider, f, user, actor ui
 // course withdrawn, access ended, the allocation or term, the resident, or
 // the restriction role), the enrollment is recorded all the same, as no
 // longer wanted, a suspension is queued to close it, and the refusal is
-// returned.
+// returned wrapped in ErrEnrolledThenRefused.
 func (db *DB) RecordEnrollment(ctx context.Context, req *models.EnrollmentRequest, actor uint, role, enrollmentID, observed, message string) error {
 	provider, f, user, course := req.ProviderID, req.FacilityID, req.UserID, req.CourseID
 	var refused DBError
@@ -301,7 +301,7 @@ func (db *DB) RecordEnrollment(ctx context.Context, req *models.EnrollmentReques
 				return err
 			}
 			if current != role {
-				return refuse("The resident restrictions changed")
+				return newBadRequestDBError(ErrRestrictionsChanged, ErrRestrictionsChanged.Error())
 			}
 			return nil
 		})
@@ -344,7 +344,7 @@ func (db *DB) RecordEnrollment(ctx context.Context, req *models.EnrollmentReques
 		return err
 	}
 	if refused.InternalErr != nil {
-		return refuse(strings.TrimSuffix(refused.Message, ".") + ". The platform enrolled the resident before this changed; that enrollment is recorded and queued to be closed.")
+		return fmt.Errorf("%w: %w", ErrEnrolledThenRefused, refused)
 	}
 	return nil
 }
@@ -398,14 +398,14 @@ func (db *DB) StartEndAccess(ctx context.Context, provider, f, user, actor uint,
 		}
 		var res models.Resident
 		if err := endingResident(tx, f, why).Where("id=? AND role=?", user, users.Student).First(&res).Error; err != nil {
-			return NewDBError(err, "Resident is outside this facility")
+			return refuseIfNotFound(err, ErrResidentOutsideFacility, "resident")
 		}
 		var a models.Allocation
 		if err := tx.Where("provider_id=? AND facility_id=?", provider, f).First(&a).Error; err != nil {
-			return NewDBError(err, "Allocation not found")
+			return newNotFoundDBError(err, "allocation")
 		}
 		if err := tx.Where("allocation_id=? AND user_id=?", a.ID, user).First(&st).Error; err != nil {
-			return NewDBError(err, "Resident has no assigned seat")
+			return newNotFoundDBError(err, "seat")
 		}
 		if st.Status == "released" || st.Status == "consumed" {
 			return nil
@@ -431,14 +431,14 @@ func (db *DB) StartEndAccess(ctx context.Context, provider, f, user, actor uint,
 func checkEndingAccount(tx *gorm.DB, provider, f, user uint, why EndReason, account string) error {
 	var res models.Resident
 	if err := endingResident(tx, f, why).Where("id=? AND role=?", user, users.Student).First(&res).Error; err != nil {
-		return NewDBError(err, "Resident changed facility; seat closure requires review")
+		return refuseIfNotFound(err, ErrEndingResidentMoved, "resident")
 	}
 	m, found, err := accountFor(tx, provider, user)
 	if err != nil {
 		return err
 	}
 	if found != (account != "") || found && m.ExternalUserID != account {
-		return refuse("LMS account link changed; retry ending access")
+		return newBadRequestDBError(ErrAccountLinkChanged, ErrAccountLinkChanged.Error())
 	}
 	return nil
 }
@@ -511,10 +511,10 @@ func (db *DB) FinishEndAccess(ctx context.Context, provider, f, user uint, why E
 		}
 		var a models.Allocation
 		if err := tx.Where("provider_id=? AND facility_id=?", provider, f).First(&a).Error; err != nil {
-			return NewDBError(err, "Allocation not found")
+			return newNotFoundDBError(err, "allocation")
 		}
 		if err := tx.Where("allocation_id=? AND user_id=?", a.ID, user).First(&st).Error; err != nil {
-			return NewDBError(err, "Resident has no assigned seat")
+			return newNotFoundDBError(err, "seat")
 		}
 		if st.Status == "released" || st.Status == "consumed" {
 			return nil
@@ -532,7 +532,7 @@ func (db *DB) FinishEndAccess(ctx context.Context, provider, f, user uint, why E
 				return newGetRecordsDBError(err, "course assignments")
 			}
 			if confirmed > 0 {
-				return refuse("LMS account link must be reconciled before releasing this seat")
+				return newBadRequestDBError(ErrAccountLinkUnreconciled, ErrAccountLinkUnreconciled.Error())
 			}
 			neverEnrolled = true
 			if err := inactive(assignments()); err != nil {

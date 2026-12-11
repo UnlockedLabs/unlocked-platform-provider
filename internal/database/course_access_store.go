@@ -34,7 +34,7 @@ func residentPolicyRole(tx *gorm.DB, provider, facility uint) (string, error) {
 			return "", newGetRecordsDBError(err, "platform type")
 		}
 		if restrictedPlatformTypes[t] {
-			return "", refuse("Apply resident restrictions for this facility on Platform Setup before enrolling residents or opening courses")
+			return "", newBadRequestDBError(ErrRestrictionsNotApplied, ErrRestrictionsNotApplied.Error())
 		}
 		return "", nil
 	}
@@ -42,7 +42,7 @@ func residentPolicyRole(tx *gorm.DB, provider, facility uint) (string, error) {
 		return "", newGetRecordsDBError(err, "resident restrictions")
 	}
 	if p.Status != "verified" {
-		return "", refuse("Central office must resolve resident feature restrictions before enrollment or launch")
+		return "", newBadRequestDBError(ErrRestrictionsUnverified, ErrRestrictionsUnverified.Error())
 	}
 	return p.RoleID, nil
 }
@@ -54,7 +54,7 @@ func (db *DB) GetResidentPolicyRole(ctx context.Context, provider, facility uint
 func (db *DB) GetFacilityByID(ctx context.Context, id uint) (models.Facility, error) {
 	var f models.Facility
 	if err := db.WithContext(ctx).First(&f, id).Error; err != nil {
-		return f, NewDBError(err, "Facility not found")
+		return f, newNotFoundDBError(err, "facility")
 	}
 	return f, nil
 }

@@ -83,7 +83,7 @@ func (db *DB) GetSAMLServiceProviderByEntityID(ctx context.Context, entityID str
 func (db *DB) SaveSAMLServiceProvider(ctx context.Context, sp *models.SAMLServiceProvider) error {
 	if err := db.WithContext(ctx).Save(sp).Error; err != nil {
 		if strings.Contains(err.Error(), "lms_saml_service_providers_entity_id_key") {
-			return refuse("Another platform already uses that SAML entity ID")
+			return newBadRequestDBError(ErrSAMLEntityIDTaken, ErrSAMLEntityIDTaken.Error())
 		}
 		return newUpdateDBError(err, "SAML settings")
 	}

@@ -31,7 +31,7 @@ func (db *DB) GetLaunchConfigs(ctx context.Context) ([]models.LaunchConfig, erro
 func (db *DB) GetLaunchConfig(ctx context.Context, provider uint) (models.LaunchConfig, error) {
 	var config models.LaunchConfig
 	if err := db.WithContext(ctx).Where("provider_id=?", provider).First(&config).Error; err != nil {
-		return models.LaunchConfig{}, NewDBError(err, "Staff must finish configuring platform launch")
+		return models.LaunchConfig{}, newNotFoundDBError(err, "launch config")
 	}
 	return config, nil
 }

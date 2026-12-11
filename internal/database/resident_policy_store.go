@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -66,8 +65,10 @@ type AppliedRestrictions struct {
 }
 
 // FinishResidentPolicy records the platform's result for p, which
-// StartResidentPolicy saved, unless a newer revision was saved since.
-func (db *DB) FinishResidentPolicy(ctx context.Context, a models.Allocation, p *models.ResidentPolicy, result AppliedRestrictions) error {
+// StartResidentPolicy saved, unless a newer revision was saved since. The
+// message saved with it is describe's, given the result and whether
+// existing enrollments need a migration to the platform's new reference.
+func (db *DB) FinishResidentPolicy(ctx context.Context, a models.Allocation, p *models.ResidentPolicy, result AppliedRestrictions, describe func(result AppliedRestrictions, needsMigration bool) string) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockScope(tx, a.ProviderID, a.FacilityID); err != nil {
 			return err
@@ -78,9 +79,8 @@ func (db *DB) FinishResidentPolicy(ctx context.Context, a models.Allocation, p *
 			return internalDBError(err, "resident restrictions")
 		}
 		if current.Revision != p.Revision {
-			return refuse("A newer policy revision is already being applied")
+			return newBadRequestDBError(ErrNewerPolicyRevision, ErrNewerPolicyRevision.Error())
 		}
-		issues := result.Issues
 		reference := result.Reference
 		var existing int64
 		if err := tx.Table("lms_course_assignments").Where("provider_id=? AND facility_id=?", a.ProviderID, a.FacilityID).Count(&existing).Error; err != nil {
@@ -91,24 +91,19 @@ func (db *DB) FinishResidentPolicy(ctx context.Context, a models.Allocation, p *
 		// have, updated in place; a different role doesn't. Platform-wide
 		// ones, with no reference (Kolibri's sign-in settings), cover every
 		// enrollment at once.
-		if existing > 0 && reference != "" && reference != current.RoleID {
-			issues = append(issues, "Existing resident enrollments require a verified migration that preserves academic history. No enrollment was replaced; already-open LMS sessions may retain their current access.")
-		}
+		needsMigration := existing > 0 && reference != "" && reference != current.RoleID
 		// The role is recorded once verified: an apply that needed a
 		// migration mustn't make the next one look like the same role.
-		if result.Verified && len(issues) == 0 {
+		if result.Verified && len(result.Issues) == 0 && !needsMigration {
 			p.RoleID = reference
-		}
-		if result.Verified && len(issues) == 0 {
 			p.Status = "verified"
 			now := time.Now()
 			p.VerifiedAt = &now
-			p.Message = "LMS resident restrictions verified. New enrollments use the verified restrictions."
 		} else {
 			p.Status = "needs_attention"
 			p.VerifiedAt = nil
-			p.Message = strings.Join(issues, " ") + " New enrollment and launch are blocked."
 		}
+		p.Message = describe(result, needsMigration)
 		p.UpdatedAt = time.Now()
 		if err := tx.Save(p).Error; err != nil {
 			return newUpdateDBError(err, "resident restrictions")

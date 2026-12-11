@@ -11,9 +11,6 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 )
 
-// ErrSuperseded cancels a queued resume that no longer applies.
-var ErrSuperseded = refuse("Resume cancelled because course approval or resident access changed")
-
 // RequeueStaleOperations returns operations running since before to
 // pending: an interrupted worker lease, never a discarded withdrawal.
 func (db *DB) RequeueStaleOperations(ctx context.Context, before time.Time) error {
@@ -101,7 +98,10 @@ func (db *DB) FinishCourseOperation(ctx context.Context, o models.CourseOperatio
 // are unchanged. A database error is returned, so the resume is retried
 // rather than cancelled.
 func resumeAllowed(tx *gorm.DB, o models.CourseOperation) (bool, error) {
-	if problem, err := resumeSeatProblem(tx, o.ProviderID, o.FacilityID, o.UserID); err != nil || problem != "" {
+	if err := checkResumeSeat(tx, o.ProviderID, o.FacilityID, o.UserID); err != nil {
+		if errors.Is(err, ErrNoActiveSeat) || errors.Is(err, ErrSeatOutsideTerm) {
+			return false, nil
+		}
 		return false, err
 	}
 	var p models.CoursePolicy
@@ -118,7 +118,7 @@ func resumeAllowed(tx *gorm.DB, o models.CourseOperation) (bool, error) {
 	return n > 0, nil
 }
 
-// stillResuming returns ErrSuperseded when a queued resume no longer
+// stillResuming refuses with ErrSuperseded when a queued resume no longer
 // applies, or the error that stopped resumeAllowed checking.
 func stillResuming(tx *gorm.DB, o models.CourseOperation) error {
 	ok, err := resumeAllowed(tx, o)
@@ -126,7 +126,7 @@ func stillResuming(tx *gorm.DB, o models.CourseOperation) error {
 		return err
 	}
 	if !ok {
-		return ErrSuperseded
+		return newBadRequestDBError(ErrSuperseded, ErrSuperseded.Error())
 	}
 	return nil
 }
@@ -196,7 +196,7 @@ func (db *DB) PrepareEnrollmentChange(ctx context.Context, o models.CourseOperat
 		}
 		m := current[ch.StudentID]
 		if len(m) != 1 || m[0].UserID != ch.User || m[0].FacilityID != o.FacilityID {
-			return refuse("Resident mapping changed; review and retry required")
+			return newBadRequestDBError(ErrMappingChanged, ErrMappingChanged.Error())
 		}
 		if o.Action == "resume" {
 			if err := stillResuming(tx, o); err != nil {
@@ -206,7 +206,7 @@ func (db *DB) PrepareEnrollmentChange(ctx context.Context, o models.CourseOperat
 		if o.Action == "suspend" {
 			var policy models.CoursePolicy
 			if err := tx.Where("provider_id=? AND facility_id=? AND course_id=?", o.ProviderID, o.FacilityID, o.CourseID).First(&policy).Error; err != nil {
-				return NewDBError(err, "Course policy could not be verified")
+				return newNotFoundDBError(err, "course decision")
 			}
 			if policy.Decision == "approved" && policy.Revision > o.Revision {
 				var n int64
@@ -220,7 +220,7 @@ func (db *DB) PrepareEnrollmentChange(ctx context.Context, o models.CourseOperat
 		}
 		row := models.CourseAssignment{ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: ch.User, EnrollmentID: ch.EnrollmentID, Desired: ch.Desired, Observed: ch.Observed, UpdatedAt: time.Now()}
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "provider_id"}, {Name: "facility_id"}, {Name: "enrollment_id"}}, DoUpdates: clause.AssignmentColumns([]string{"desired", "observed", "updated_at"})}).Create(&row).Error; err != nil {
-			return NewDBError(err, "Could not save enrollment request")
+			return newUpdateDBError(err, "requested course assignment")
 		}
 		apply = true
 		return nil
@@ -272,7 +272,7 @@ func (db *DB) RecordEnrollmentChange(ctx context.Context, o models.CourseOperati
 		return err
 	}
 	if superseded {
-		return ErrSuperseded
+		return newBadRequestDBError(ErrSuperseded, ErrSuperseded.Error())
 	}
 	return nil
 }
@@ -326,7 +326,7 @@ func (db *DB) ResumeAwaitingSignIn(ctx context.Context, o models.CourseOperation
 			return newUpdateDBError(r.Error, "course assignment")
 		}
 		if r.RowsAffected == 0 {
-			return refuse("Resident enrollment no longer found in this facility")
+			return newBadRequestDBError(ErrAssignmentGone, ErrAssignmentGone.Error())
 		}
 		if err := tx.Create(&models.CourseEvent{ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: o.UserID, ActorID: o.ActorID, Action: "resumed_awaiting_sign_in"}).Error; err != nil {
 			return newCreateDBError(err, "course event")

@@ -63,7 +63,7 @@ func (db *DB) SaveFacilityOrgUnit(ctx context.Context, unit models.FacilityOrgUn
 				}
 			}
 			if used > 0 {
-				return refuse("Residents at this facility already have access through school " + current.OrgUnitID + "; their accounts can't move to another school")
+				return newBadRequestDBError(SchoolInUseError{School: current.OrgUnitID}, "facility's school is in use")
 			}
 		}
 		err = tx.Clauses(clause.OnConflict{

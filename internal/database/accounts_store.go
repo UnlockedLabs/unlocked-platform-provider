@@ -44,7 +44,7 @@ func accountFor(tx *gorm.DB, provider, user uint) (models.UserMapping, bool, err
 	}
 	for _, r := range rows[1:] {
 		if r.ExternalUserID != rows[0].ExternalUserID {
-			return models.UserMapping{}, false, refuse("This resident has more than one account link for this platform. Review resident account links before enrolling.")
+			return models.UserMapping{}, false, newBadRequestDBError(ErrAccountLinkConflict, ErrAccountLinkConflict.Error())
 		}
 	}
 	return rows[0], true, nil
@@ -63,7 +63,7 @@ func linkAccount(tx *gorm.DB, m *models.UserMapping) error {
 		return newGetRecordsDBError(err, "account links")
 	}
 	if others > 0 {
-		return refuse("LMS account link is ambiguous; review resident account links before enrolling")
+		return newBadRequestDBError(ErrAccountLinkedElsewhere, ErrAccountLinkedElsewhere.Error())
 	}
 	if err := tx.Create(m).Error; err != nil {
 		return newCreateDBError(err, "account link")
@@ -75,7 +75,7 @@ func linkAccount(tx *gorm.DB, m *models.UserMapping) error {
 func (db *DB) GetResidentAtFacility(ctx context.Context, user, facility uint) (models.Resident, error) {
 	var res models.Resident
 	if err := db.WithContext(ctx).Where("id=? AND facility_id=?", user, facility).First(&res).Error; err != nil {
-		return models.Resident{}, NewDBError(err, "Your UnlockEd account could not be read")
+		return models.Resident{}, newNotFoundDBError(err, "resident")
 	}
 	return res, nil
 }

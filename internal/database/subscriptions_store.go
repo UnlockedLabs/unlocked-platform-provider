@@ -118,17 +118,17 @@ func (db *DB) SaveSubscription(ctx context.Context, in *models.Subscription, act
 				return err
 			}
 			if count != int64(len(in.CoveredFacilityIDs)) {
-				return refuse("A covered facility no longer exists")
+				return newBadRequestDBError(ErrCoveredFacilityGone, ErrCoveredFacilityGone.Error())
 			}
 		}
 		var old models.Subscription
 		allocations := []models.Allocation{}
 		if in.ID != 0 {
 			if err := tx.First(&old, in.ID).Error; err != nil {
-				return NewDBError(err, "Agreement not found")
+				return newNotFoundDBError(err, "agreement")
 			}
 			if old.ProviderID != in.ProviderID {
-				return refuse("An existing agreement cannot be moved to another platform")
+				return newBadRequestDBError(ErrAgreementMoved, ErrAgreementMoved.Error())
 			}
 			if err := tx.Where("subscription_id=?", in.ID).Order("facility_id,id").Find(&allocations).Error; err != nil {
 				return newGetRecordsDBError(err, "allocations")
@@ -141,18 +141,18 @@ func (db *DB) SaveSubscription(ctx context.Context, in *models.Subscription, act
 			}
 			total += int64(a.Quantity)
 			if !slices.Contains(in.CoveredFacilityIDs, a.FacilityID) {
-				return refuse("Retain facilities that already have allocations under this agreement")
+				return newBadRequestDBError(ErrCoveredFacilityAllocated, ErrCoveredFacilityAllocated.Error())
 			}
 			var used int64
 			if err := tx.Model(&models.Seat{}).Where("allocation_id=?", a.ID).Count(&used).Error; err != nil {
 				return newGetRecordsDBError(err, "seats")
 			}
 			if used > 0 && HistoryLocked(old, *in) {
-				return refuse("This agreement has seat history; preserve its customer/contract references, product, verified policy and term")
+				return newBadRequestDBError(ErrAgreementHistoryLocked, ErrAgreementHistoryLocked.Error())
 			}
 		}
 		if total > int64(in.Quantity) {
-			return refuse("Purchased quantity cannot be smaller than the total facility allocations, including disabled allocations")
+			return newBadRequestDBError(ErrAgreementBelowAllocated, ErrAgreementBelowAllocated.Error())
 		}
 		in.ActorID = actor
 		in.UpdatedAt = time.Now()
@@ -165,7 +165,7 @@ func (db *DB) SaveSubscription(ctx context.Context, in *models.Subscription, act
 			// The caller's checks mirror the table's; a gap between them is
 			// the admin's input to fix, not a server error.
 			if strings.Contains(err.Error(), "lms_subscriptions_check") {
-				return refuse("The agreement is missing details its seat policy needs. Run Test setup to see which.")
+				return newBadRequestDBError(ErrAgreementIncomplete, ErrAgreementIncomplete.Error())
 			}
 			return newUpdateDBError(err, "agreement")
 		}
@@ -206,18 +206,18 @@ func checkSubscription(tx *gorm.DB, a models.Allocation) error {
 	}
 	var sub models.Subscription
 	if err := tx.First(&sub, *a.SubscriptionID).Error; err != nil {
-		return NewDBError(err, "Agreement record is unavailable")
+		return refuseIfNotFound(err, ErrAgreementMissing, "agreement")
 	}
 	var covered int64
 	if err := tx.Model(&models.SubscriptionFacility{}).Where("subscription_id=? AND facility_id=?", sub.ID, a.FacilityID).Count(&covered).Error; err != nil {
 		return newGetRecordsDBError(err, "covered facilities")
 	}
 	if sub.ProviderID != a.ProviderID || covered != 1 || sub.Policy != a.Policy {
-		return refuse("Agreement scope or policy does not match the facility allocation")
+		return newBadRequestDBError(ErrAgreementMismatch, ErrAgreementMismatch.Error())
 	}
 	now := time.Now()
 	if sub.StartsAt != nil && now.Before(*sub.StartsAt) || sub.EndsAt != nil && !now.Before(*sub.EndsAt) {
-		return refuse("The configured agreement term is not active")
+		return newBadRequestDBError(ErrAgreementTermInactive, ErrAgreementTermInactive.Error())
 	}
 	return nil
 }
