@@ -135,3 +135,33 @@ func TestRecheckWaitsForTheInterval(t *testing.T) {
 		t.Fatalf("want only the current revision re-checked: %+v", ops)
 	}
 }
+
+// TestSweepKeepsAnApprovalSavedMeanwhile: an approval saved after the sweep
+// found a course undecided, but before it withdrew it, stands, and no
+// suspension is queued.
+func TestSweepKeepsAnApprovalSavedMeanwhile(t *testing.T) {
+	f := newFixture(t)
+	store := f.worker().s.store
+	ctx := context.Background()
+	decided, err := store.CourseHasDecision(ctx, 1, 1, "6")
+	if err != nil || decided {
+		t.Fatal("course 6 should be undecided", err)
+	}
+	f.approve("6")
+	if err := store.WithdrawUndecidedCourse(ctx, 1, 1, 9, "6"); err != nil {
+		t.Fatal(err)
+	}
+	if f.count("lms_course_policies", "course_id='6' AND decision='approved'") != 1 {
+		t.Fatal("the sweep overwrote an approval")
+	}
+	if f.count("lms_course_operations", "course_id='6' AND action='suspend'") != 0 {
+		t.Fatal("the sweep queued a suspension of an approved course")
+	}
+	// Still undecided: withdrawn and suspended.
+	if err := store.WithdrawUndecidedCourse(ctx, 1, 1, 9, "7"); err != nil {
+		t.Fatal(err)
+	}
+	if f.count("lms_course_policies", "course_id='7' AND decision='withdrawn'") != 1 || f.count("lms_course_operations", "course_id='7' AND action='suspend'") != 1 {
+		t.Fatal("an undecided course wasn't withdrawn")
+	}
+}

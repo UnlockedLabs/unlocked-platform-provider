@@ -18,6 +18,17 @@ func (db *DB) SaveCourseDecision(ctx context.Context, provider, facility, actor 
 	if decision != "approved" && decision != "withdrawn" {
 		return newBadRequestDBError(ErrInvalidDecision, ErrInvalidDecision.Error())
 	}
+	return db.saveCourseDecision(ctx, provider, facility, actor, course, decision, false)
+}
+
+// WithdrawUndecidedCourse withdraws a course found on an enforced platform,
+// as SaveCourseDecision does, but only while it has no decision: one saved
+// since the caller looked, such as an approval, is kept.
+func (db *DB) WithdrawUndecidedCourse(ctx context.Context, provider, facility, actor uint, course string) error {
+	return db.saveCourseDecision(ctx, provider, facility, actor, course, "withdrawn", true)
+}
+
+func (db *DB) saveCourseDecision(ctx context.Context, provider, facility, actor uint, course, decision string, onlyIfNone bool) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockScope(tx, provider, facility); err != nil {
 			return err
@@ -27,7 +38,7 @@ func (db *DB) SaveCourseDecision(ctx context.Context, provider, facility, actor 
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return newGetRecordsDBError(err, "course decision")
 		}
-		if err == nil && p.Decision == decision {
+		if err == nil && (p.Decision == decision || onlyIfNone) {
 			return nil
 		}
 		p = models.CoursePolicy{ProviderID: provider, FacilityID: facility, CourseID: course, Decision: decision, ActorID: actor, Revision: p.Revision + 1, UpdatedAt: time.Now()}

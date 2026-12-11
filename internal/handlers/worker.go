@@ -52,7 +52,8 @@ func (w *Worker) Sweep(ctx context.Context) {
 		}
 		for _, course := range courses {
 			if decided, err := w.s.store.CourseHasDecision(ctx, setting.ProviderID, setting.FacilityID, course.ID); err == nil && !decided {
-				_ = w.s.store.SaveCourseDecision(ctx, setting.ProviderID, setting.FacilityID, setting.ActorID, course.ID, "withdrawn")
+				// Checked again under the lock: an approval saved since stays.
+				_ = w.s.store.WithdrawUndecidedCourse(ctx, setting.ProviderID, setting.FacilityID, setting.ActorID, course.ID)
 			}
 		}
 	}
