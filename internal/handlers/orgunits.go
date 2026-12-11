@@ -7,9 +7,6 @@ import (
 	"regexp"
 	"time"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
@@ -27,13 +24,12 @@ func (s *server) facilityOptions(ctx context.Context, p models.Platform, c provi
 	if _, ok := c.(providers.OrgDirectory); !ok {
 		return options, nil
 	}
-	var unit models.FacilityOrgUnit
-	err := s.DB.WithContext(ctx).Where("provider_id=? AND facility_id=?", p.ID, f).First(&unit).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, errNoOrgUnit
-	}
+	unit, found, err := s.store.GetFacilityOrgUnit(ctx, p.ID, f)
 	if err != nil {
 		return nil, err
+	}
+	if !found {
+		return nil, errNoOrgUnit
 	}
 	options[providers.OrgUnitOption] = unit.OrgUnitID
 	return options, nil
@@ -90,22 +86,21 @@ func (s *server) handleFacilityOrgUnits(w http.ResponseWriter, r *http.Request) 
 		return fail("Provider not found")
 	}
 	claims := callerClaims(r)
-	q := s.DB.WithContext(r.Context()).Where("provider_id=?", id)
+	var only *uint
 	if !claims.CanSwitchFacility() {
-		q = q.Where("facility_id=?", claims.FacilityID)
+		only = &claims.FacilityID
 	}
-	rows := []models.FacilityOrgUnit{}
-	if err := q.Order("facility_id").Find(&rows).Error; err != nil {
+	rows, err := s.store.GetFacilityOrgUnits(r.Context(), id, only)
+	if err != nil {
 		return err
 	}
 	writeData(w, http.StatusOK, map[string]any{"facility_org_units": rows})
 	return nil
 }
 
-// handleFacilityOrgUnitSave refuses to move a facility whose residents
-// already have course access or enrollment requests on the platform: accounts
-// can't leave their unit (an Essential Education school can't be changed
-// after an account is created).
+// handleFacilityOrgUnitSave checks the school with the platform before
+// saving it; the save refuses to move a facility whose residents already use
+// the platform (SaveFacilityOrgUnit).
 func (s *server) handleFacilityOrgUnitSave(w http.ResponseWriter, r *http.Request) error {
 	p, f, claims, err := s.accessScope(r)
 	if err != nil {
@@ -127,35 +122,8 @@ func (s *server) handleFacilityOrgUnitSave(w http.ResponseWriter, r *http.Reques
 		}
 		return providerFailed(providers.OpCheckConfiguration, err, "The school could not be verified")
 	}
-	err = s.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := lockScope(tx, p.ID, f); err != nil {
-			return err
-		}
-		var current models.FacilityOrgUnit
-		err := tx.Where("provider_id=? AND facility_id=?", p.ID, f).First(&current).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if err == nil && current.OrgUnitID != in.OrgUnitID {
-			var used int64
-			if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=?", p.ID, f).Count(&used).Error; err != nil {
-				return err
-			}
-			if used == 0 {
-				if err := tx.Model(&models.EnrollmentRequest{}).Where("provider_id=? AND facility_id=?", p.ID, f).Count(&used).Error; err != nil {
-					return err
-				}
-			}
-			if used > 0 {
-				return fail("Residents at this facility already have access through school " + current.OrgUnitID + "; their accounts can't move to another school")
-			}
-		}
-		return tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "provider_id"}, {Name: "facility_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"org_unit_id", "actor_id", "updated_at"}),
-		}).Create(&models.FacilityOrgUnit{ProviderID: p.ID, FacilityID: f, OrgUnitID: in.OrgUnitID, ActorID: claims.UserID, UpdatedAt: time.Now()}).Error
-	})
-	if err != nil {
+	unit := models.FacilityOrgUnit{ProviderID: p.ID, FacilityID: f, OrgUnitID: in.OrgUnitID, ActorID: claims.UserID, UpdatedAt: time.Now()}
+	if err := s.store.SaveFacilityOrgUnit(r.Context(), unit); err != nil {
 		return err
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "saved", "org_unit_id": in.OrgUnitID})

@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
@@ -172,10 +173,10 @@ func enrollmentGate(tx *gorm.DB, p models.Platform, f, user, actor uint, course 
 // the LMS is never forgotten when a later step fails.
 func (s *server) ensureAccount(ctx context.Context, p models.Platform, c providers.Connector, f, user, actor uint) error {
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, p.ID, f); e != nil {
+		if e := database.LockScope(tx, p.ID, f); e != nil {
 			return e
 		}
-		if _, found, e := accountFor(tx, p.ID, user); e != nil || found {
+		if _, found, e := database.AccountFor(tx, p.ID, user); e != nil || found {
 			return e
 		}
 		var res models.Resident
@@ -209,7 +210,7 @@ func (s *server) ensureAccount(ctx context.Context, p models.Platform, c provide
 				m.AuthenticationProviderStatus = models.AuthStatusOpenIDConnect
 			}
 		}
-		return linkAccount(tx, &m)
+		return database.LinkAccount(tx, &m)
 	})
 }
 
@@ -273,7 +274,7 @@ func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) er
 	// one, so a failed enrollment can give the seat back.
 	var priorSeat string
 	e = db.Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, p.ID, f); e != nil {
+		if e := database.LockScope(tx, p.ID, f); e != nil {
 			return e
 		}
 		// Refusals the second step would make are made before a seat is
@@ -311,7 +312,7 @@ func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) er
 		return failed(e)
 	}
 	e = db.Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, p.ID, f); e != nil {
+		if e := database.LockScope(tx, p.ID, f); e != nil {
 			return e
 		}
 		res, st, e := enrollmentGate(tx, p, f, in.UserID, c.UserID, in.CourseID)
@@ -399,7 +400,7 @@ func (s *server) giveBackSeat(ctx context.Context, provider, f, user uint, prior
 		back = "consumed"
 	}
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, provider, f); e != nil {
+		if e := database.LockScope(tx, provider, f); e != nil {
 			return e
 		}
 		var active int64
@@ -427,7 +428,7 @@ func reenrollAtPlatform(ctx context.Context, tx *gorm.DB, p models.Platform, con
 	if removes || signIn || existing.EnrollmentID == "" {
 		return enrollAtPlatform(ctx, tx, p, conn, f, user, existing.CourseID)
 	}
-	account, found, e := accountFor(tx, p.ID, user)
+	account, found, e := database.AccountFor(tx, p.ID, user)
 	if e != nil {
 		return providers.Enrollment{}, e
 	}
@@ -502,7 +503,7 @@ func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, acto
 	var st models.Seat
 	var a models.Allocation
 	e := db.Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, p.ID, f); e != nil {
+		if e := database.LockScope(tx, p.ID, f); e != nil {
 			return e
 		}
 		var res models.Resident
@@ -556,7 +557,7 @@ func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, acto
 		}
 	}
 	e = db.Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, p.ID, f); e != nil {
+		if e := database.LockScope(tx, p.ID, f); e != nil {
 			return e
 		}
 		var res models.Resident
@@ -565,7 +566,7 @@ func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, acto
 		}
 		// A reserved seat without a recorded link may have an unknown remote
 		// outcome.
-		account, found, err := accountFor(tx, p.ID, user)
+		account, found, err := database.AccountFor(tx, p.ID, user)
 		if err != nil {
 			return err
 		}
@@ -694,18 +695,6 @@ func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, acto
 	return st.Status, nil
 }
 
-// currentAccessJoins is the condition, over lms_course_assignments a, that the
-// resident's assignment is approved, active on both sides (or awaiting the
-// first sign-in that creates it at the platform), on an enabled
-// allocation with an active seat, and within the allocation's term and its
-// subscription's dates.
-const currentAccessJoins = "JOIN lms_course_policies cp ON cp.provider_id=a.provider_id AND cp.facility_id=a.facility_id AND cp.course_id=a.course_id AND cp.decision='approved' " +
-	"JOIN lms_allocations al ON al.provider_id=a.provider_id AND al.facility_id=a.facility_id AND al.enabled " +
-	"JOIN lms_seat_assignments ss ON ss.allocation_id=al.id AND ss.user_id=a.user_id AND ss.status='active' " +
-	"LEFT JOIN lms_subscriptions sub ON sub.id=al.subscription_id"
-
-const currentAccessWhere = "a.desired='active' AND a.observed IN ('active','awaiting_sign_in') AND (al.starts_at IS NULL OR (al.starts_at<=now() AND al.ends_at>now())) AND (al.subscription_id IS NULL OR (sub.id IS NOT NULL AND (sub.starts_at IS NULL OR sub.starts_at<=now()) AND (sub.ends_at IS NULL OR sub.ends_at>now())))"
-
 func (s *server) handleMyLearning(w http.ResponseWriter, r *http.Request) error {
 	c := callerClaims(r)
 	if c.Role != users.Student {
@@ -733,8 +722,8 @@ func (s *server) handleMyLearning(w http.ResponseWriter, r *http.Request) error 
 	all := []entry{}
 	e = db.Table("lms_course_assignments a").
 		Select("a.provider_id,a.course_id,a.enrollment_id,EXISTS(SELECT 1 FROM lms_launch_configs lc JOIN provider_user_mappings m ON m.provider_platform_id=lc.provider_id AND m.user_id=a.user_id AND m.deleted_at IS NULL WHERE lc.provider_id=a.provider_id) AS launch_ready").
-		Joins(currentAccessJoins).
-		Where("a.user_id=? AND a.facility_id=? AND "+currentAccessWhere, c.UserID, c.FacilityID).
+		Joins(database.CurrentAccessJoins).
+		Where("a.user_id=? AND a.facility_id=? AND "+database.CurrentAccessWhere, c.UserID, c.FacilityID).
 		Order("a.provider_id,a.course_id").Scan(&all).Error
 	if e != nil {
 		return e

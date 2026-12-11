@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"gorm.io/gorm"
-
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
@@ -23,30 +21,26 @@ const (
 	stateArchived = "archived"
 )
 
-// loadPlatforms runs q for platforms (deleted ones excluded) and decrypts each
-// access key and trims each base URL, as Provider Platforms' AfterFind did: a
-// key that doesn't decrypt is kept as stored.
-func (s *server) loadPlatforms(q *gorm.DB) ([]models.Platform, error) {
-	var list []models.Platform
-	if err := q.Find(&list).Error; err != nil {
-		return nil, err
-	}
+// openKeys decrypts each platform's access key and trims each base URL, as
+// Provider Platforms' AfterFind did: a key that doesn't decrypt is kept as
+// stored.
+func (s *server) openKeys(list []models.Platform) []models.Platform {
 	for i := range list {
 		if key, err := decryptAccessKey(s.AppKey, list[i].AccessKey); err == nil {
 			list[i].AccessKey = strings.TrimSpace(key)
 		}
 		list[i].BaseURL = strings.TrimSpace(list[i].BaseURL)
 	}
-	return list, nil
+	return list
 }
 
 func (s *server) activePlatforms(ctx context.Context) (map[uint]models.Platform, error) {
-	list, err := s.loadPlatforms(s.DB.WithContext(ctx).Where("state = ?", stateEnabled))
+	list, err := s.store.GetPlatformsByState(ctx, stateEnabled)
 	if err != nil {
 		return nil, fmt.Errorf("list active platforms: %w", err)
 	}
 	out := make(map[uint]models.Platform, len(list))
-	for _, p := range list {
+	for _, p := range s.openKeys(list) {
 		out[p.ID] = p
 	}
 	return out, nil
@@ -66,15 +60,17 @@ func (s *server) enabledPlatform(ctx context.Context, id uint) (models.Platform,
 	return p, nil
 }
 
+// anyPlatform is the platform with its access key opened, and false when
+// there is none (or it was deleted).
 func (s *server) anyPlatform(ctx context.Context, id uint) (models.Platform, bool, error) {
-	list, err := s.loadPlatforms(s.DB.WithContext(ctx).Where("id = ?", id))
+	p, found, err := s.store.GetPlatformByID(ctx, id)
 	if err != nil {
 		return models.Platform{}, false, fmt.Errorf("read platform %d: %w", id, err)
 	}
-	if len(list) == 0 {
+	if !found {
 		return models.Platform{}, false, nil
 	}
-	return list[0], true, nil
+	return s.openKeys([]models.Platform{p})[0], true, nil
 }
 
 func pathID(r *http.Request, name string) (uint, bool) {

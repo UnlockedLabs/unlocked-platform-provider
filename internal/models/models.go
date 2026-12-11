@@ -237,3 +237,18 @@ func (UserMapping) TableName() string { return "provider_user_mappings" }
 // authentication_provider_status for a login that signs in through UnlockEd's
 // OpenID Connect provider; links without one keep the column's default, "none".
 const AuthStatusOpenIDConnect = "openid_connect"
+
+// ResidentMapping is a resident's linked account at a platform, with the
+// facility core has them at.
+type ResidentMapping struct {
+	ExternalUserID string
+	UserID         uint
+	FacilityID     uint
+}
+
+// DepartedSeat is an open seat of a resident core has soft-deleted or moved
+// away from the seat's facility.
+type DepartedSeat struct {
+	ProviderID, FacilityID, UserID uint
+	Deleted                        bool
+}

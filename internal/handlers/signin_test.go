@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
@@ -118,7 +119,7 @@ func signInFixture(t *testing.T) (*fixture, *signInLMS) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.cfg.SAML, err = LoadOrCreateSAMLKey(context.Background(), f.db, testAppKey); err != nil {
+	if f.cfg.SAML, err = LoadOrCreateSAMLKey(context.Background(), database.NewDB(f.db), testAppKey); err != nil {
 		t.Fatal(err)
 	}
 	f.cfg.Registry = registry

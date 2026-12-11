@@ -19,6 +19,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
 	"github.com/crewjam/saml"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
@@ -51,7 +52,7 @@ func TestSAMLSigningKeyIsTheDeploymentsOwn(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got[i], errs[i] = LoadOrCreateSAMLKey(ctx, db, testAppKey)
+			got[i], errs[i] = LoadOrCreateSAMLKey(ctx, database.NewDB(db), testAppKey)
 		}()
 	}
 	wg.Wait()
@@ -66,7 +67,7 @@ func TestSAMLSigningKeyIsTheDeploymentsOwn(t *testing.T) {
 		t.Fatal("keys stored:", rows)
 	}
 
-	again, err := LoadOrCreateSAMLKey(ctx, db, testAppKey)
+	again, err := LoadOrCreateSAMLKey(ctx, database.NewDB(db), testAppKey)
 	if err != nil || !bytes.Equal(again.Certificate.Raw, got[0].Certificate.Raw) || !publicKeysEqual(again.Key.Public(), got[0].Key.Public()) {
 		t.Fatal("key changed between starts", err)
 	}
@@ -83,7 +84,7 @@ func TestSAMLSigningKeyIsTheDeploymentsOwn(t *testing.T) {
 	}
 
 	// Another APP_KEY can't open it, and nothing is replaced.
-	wrong, err := LoadOrCreateSAMLKey(ctx, db, "another-app-key")
+	wrong, err := LoadOrCreateSAMLKey(ctx, database.NewDB(db), "another-app-key")
 	if err == nil || wrong.Key != nil || !strings.Contains(wrong.Problem, "APP_KEY") {
 		t.Fatal("opened with the wrong APP_KEY", wrong, err)
 	}
@@ -94,7 +95,7 @@ func TestSAMLSigningKeyIsTheDeploymentsOwn(t *testing.T) {
 
 	// Another deployment has its own key.
 	other, _ := testDB(t)
-	theirs, err := LoadOrCreateSAMLKey(ctx, other, testAppKey)
+	theirs, err := LoadOrCreateSAMLKey(ctx, database.NewDB(other), testAppKey)
 	if err != nil || bytes.Equal(theirs.Certificate.Raw, again.Certificate.Raw) {
 		t.Fatal("two deployments share a key", err)
 	}
@@ -108,7 +109,7 @@ func TestResidentLaunchPostsASignedAssertion(t *testing.T) {
 	f.cfg.SAML = SAMLConfig{Problem: "UnlockEd's stored SAML signing key can't be read with this deployment's APP_KEY."}
 	f.h = Handler(f.cfg)
 	f.refused(central, "GET", "/api/platform-provider/saml/metadata", nil, "UnlockEd's stored SAML signing key can't be read with this deployment's APP_KEY.")
-	keys, err := LoadOrCreateSAMLKey(context.Background(), f.db, testAppKey)
+	keys, err := LoadOrCreateSAMLKey(context.Background(), database.NewDB(f.db), testAppKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +246,7 @@ func xmlUnmarshal(s string, v any) error { return xml.Unmarshal([]byte(s), v) }
 
 func TestPlatformStartedSignIn(t *testing.T) {
 	f, _ := orgFixture(t)
-	keys, err := LoadOrCreateSAMLKey(context.Background(), f.db, testAppKey)
+	keys, err := LoadOrCreateSAMLKey(context.Background(), database.NewDB(f.db), testAppKey)
 	if err != nil {
 		t.Fatal(err)
 	}

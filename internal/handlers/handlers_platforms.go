@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
-	"gorm.io/gorm"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
@@ -220,26 +219,6 @@ func (s *server) recheckAccount(ctx context.Context, existing models.Platform, i
 	return fail(fmt.Sprintf("This access token doesn't administer the platform's Canvas account (%s), which can't be changed. Use a token from an administrator of that account.", existing.AccountID))
 }
 
-// refuseDuplicate refuses a platform at the same address and account as
-// another one, which also stops a retried add from saving a second copy. It
-// locks platform writes for the rest of tx, so two saves can't both pass.
-func refuseDuplicate(tx *gorm.DB, self uint, baseURL, account string) error {
-	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('provider-platforms-write',0))").Error; err != nil {
-		return err
-	}
-	var n int64
-	err := tx.Model(&models.Platform{}).
-		Where("id <> ? AND lower(rtrim(base_url,'/')) = lower(rtrim(?,'/')) AND coalesce(account_id,'') = ?", self, baseURL, account).
-		Count(&n).Error
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		return fail("A platform for this address and account already exists")
-	}
-	return nil
-}
-
 func (s *server) handlePlatformAccounts(w http.ResponseWriter, r *http.Request) error {
 	var in platformInput
 	if !decode(w, r, 16*1024, &in) {
@@ -256,32 +235,6 @@ func (s *server) handlePlatformAccounts(w http.ResponseWriter, r *http.Request) 
 	writeData(w, http.StatusOK, accounts)
 	return nil
 }
-
-func withOidcIDs(db *gorm.DB, list []models.Platform) error {
-	if len(list) == 0 {
-		return nil
-	}
-	ids := make([]uint, len(list))
-	for i, p := range list {
-		ids[i] = p.ID
-	}
-	var clients []models.OIDCClient
-	if err := db.Where("provider_platform_id IN ?", ids).Order("id").Find(&clients).Error; err != nil {
-		return err
-	}
-	byPlatform := map[uint]uint{}
-	for _, c := range clients {
-		byPlatform[c.ProviderPlatformID] = c.ID
-	}
-	for i := range list {
-		list[i].OidcID = byPlatform[list[i].ID]
-	}
-	return nil
-}
-
-// stateOrder lists enabled platforms first and archived ones last, as
-// Provider Platforms' list did.
-const stateOrder = "CASE state WHEN 'enabled' THEN 0 WHEN 'archived' THEN 2 ELSE 1 END"
 
 // pageMeta is Provider Platforms' pagination block, which UnlockEd's pages
 // read.
@@ -315,27 +268,14 @@ func writePage(w http.ResponseWriter, data any, page, perPage int, total int64) 
 }
 
 func (s *server) handlePlatforms(w http.ResponseWriter, r *http.Request) error {
-	db := s.DB.WithContext(r.Context())
-	q := db.Model(&models.Platform{})
-	if r.URL.Query().Get("only") == "oidc_enabled" {
-		// Platforms residents can get accounts on through sign-on; Kolibri
-		// creates its users itself.
-		q = q.Where("type <> ? AND EXISTS (SELECT 1 FROM oidc_clients c WHERE c.provider_platform_id = provider_platforms.id AND c.deleted_at IS NULL)", providerplatforms.Kolibri)
-	}
-	q = q.Session(&gorm.Session{})
-	var total int64
-	if err := q.Count(&total).Error; err != nil {
-		return err
-	}
 	page, perPage := pageParams(r)
-	list, err := s.loadPlatforms(q.Order(stateOrder).Order("id").Offset((page - 1) * perPage).Limit(perPage))
+	// Platforms residents can get accounts on through sign-on.
+	signOnOnly := r.URL.Query().Get("only") == "oidc_enabled"
+	list, total, err := s.store.GetPlatformsPage(r.Context(), signOnOnly, (page-1)*perPage, perPage)
 	if err != nil {
 		return err
 	}
-	if err := withOidcIDs(db, list); err != nil {
-		return err
-	}
-	writePage(w, list, page, perPage, total)
+	writePage(w, s.openKeys(list), page, perPage, total)
 	return nil
 }
 
@@ -360,7 +300,7 @@ func (s *server) handlePlatform(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	list := []models.Platform{p}
-	if err := withOidcIDs(s.DB.WithContext(r.Context()), list); err != nil {
+	if err := s.store.AddPlatformOidcIDs(r.Context(), list); err != nil {
 		return err
 	}
 	writeData(w, http.StatusOK, list[0])
@@ -392,13 +332,7 @@ func (s *server) handlePlatformCreate(w http.ResponseWriter, r *http.Request) er
 		Type: in.Type, Name: in.Name, AccountID: account,
 		AccessKey: key, BaseURL: in.BaseURL, State: in.State, CreateUserID: &actor,
 	}
-	err = s.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := refuseDuplicate(tx, 0, p.BaseURL, p.AccountID); err != nil {
-			return err
-		}
-		return tx.Create(&p).Error
-	})
-	if err != nil {
+	if err := s.store.CreatePlatform(r.Context(), &p); err != nil {
 		return err
 	}
 	created, _, err := s.anyPlatform(r.Context(), p.ID)
@@ -448,15 +382,7 @@ func (s *server) handlePlatformUpdate(w http.ResponseWriter, r *http.Request) er
 		}
 		changes["access_key"] = key
 	}
-	err = s.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		if in.BaseURL != "" {
-			if err := refuseDuplicate(tx, existing.ID, in.BaseURL, existing.AccountID); err != nil {
-				return err
-			}
-		}
-		return tx.Model(&models.Platform{}).Where("id = ?", existing.ID).Updates(changes).Error
-	})
-	if err != nil {
+	if err := s.store.UpdatePlatform(r.Context(), existing, in.BaseURL, changes); err != nil {
 		return err
 	}
 	updated, _, err := s.anyPlatform(r.Context(), existing.ID)
@@ -467,14 +393,12 @@ func (s *server) handlePlatformUpdate(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
-// handlePlatformDelete soft-deletes the platform (deleted_at), as Provider
-// Platforms did, so the rows that refer to it keep their history.
 func (s *server) handlePlatformDelete(w http.ResponseWriter, r *http.Request) error {
 	p, err := s.platformByPath(r)
 	if err != nil {
 		return err
 	}
-	if err := s.DB.WithContext(r.Context()).Delete(&models.Platform{}, p.ID).Error; err != nil {
+	if err := s.store.DeletePlatform(r.Context(), p.ID); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

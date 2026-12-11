@@ -16,9 +16,8 @@ import (
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
+
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // OIDCConfig is what sign-on registration needs, from the environment
@@ -167,7 +166,7 @@ func (s *server) createHydraClient(ctx context.Context, p models.Platform) (mode
 	if p.Type == providerplatforms.Kolibri {
 		return models.OIDCClient{}, errKolibriSignIn
 	}
-	origin, err := s.browserOrigin(ctx, p.ID)
+	origin, err := s.store.GetBrowserOrigin(ctx, p.ID)
 	if err != nil {
 		return models.OIDCClient{}, err
 	}
@@ -198,30 +197,19 @@ func (s *server) createHydraClient(ctx context.Context, p models.Platform) (mode
 	}, nil
 }
 
-func (s *server) browserOrigin(ctx context.Context, providerID uint) (string, error) {
-	var rows []models.LaunchConfig
-	if err := s.DB.WithContext(ctx).Where("provider_id = ?", providerID).Limit(1).Find(&rows).Error; err != nil {
-		return "", fmt.Errorf("read browser address: %w", err)
-	}
-	if len(rows) == 0 {
-		return "", nil
-	}
-	return rows[0].PublicOrigin, nil
-}
-
 // syncRedirectURIs updates the platform's Hydra clients to its current
 // addresses, so changing the browser address needs no re-registration (which
 // would leave the old Canvas authentication provider behind), and clients
 // registered with Provider Platforms' fixed local origin lose it.
 func (s *server) syncRedirectURIs(ctx context.Context, p models.Platform) error {
-	var clients []models.OIDCClient
-	if err := s.DB.WithContext(ctx).Where("provider_platform_id = ?", p.ID).Order("id").Find(&clients).Error; err != nil {
+	clients, err := s.store.GetOIDCClientsForPlatform(ctx, p.ID)
+	if err != nil {
 		return err
 	}
 	if len(clients) == 0 || !s.OIDC.complete() {
 		return nil
 	}
-	origin, err := s.browserOrigin(ctx, p.ID)
+	origin, err := s.store.GetBrowserOrigin(ctx, p.ID)
 	if err != nil {
 		return err
 	}
@@ -243,7 +231,7 @@ func (s *server) syncRedirectURIs(ctx context.Context, p models.Platform) error 
 		if c.RedirectURIs == joined {
 			continue
 		}
-		if err := s.DB.WithContext(ctx).Model(&models.OIDCClient{}).Where("id = ?", c.ID).Update("redirect_uris", joined).Error; err != nil {
+		if err := s.store.UpdateOIDCClientRedirectURIs(ctx, c.ID, joined); err != nil {
 			return err
 		}
 	}
@@ -412,13 +400,13 @@ func ReconcileSignOn(ctx context.Context, cfg Config) {
 }
 
 func (s *server) reconcileOnce(ctx context.Context) bool {
-	list, err := s.loadPlatforms(s.DB.WithContext(ctx))
+	list, err := s.store.GetPlatforms(ctx)
 	if err != nil {
 		slog.Warn("sign-on reconcile: read platforms", "error", err)
 		return false
 	}
 	ok := true
-	for _, p := range list {
+	for _, p := range s.openKeys(list) {
 		if p.Type == providerplatforms.Kolibri {
 			// Kolibri has no OpenID Connect sign-on (errKolibriSignIn).
 			continue
@@ -467,12 +455,7 @@ func (s *server) newClient(ctx context.Context, p models.Platform, autoRegister 
 	if actor != 0 {
 		c.CreateUserID = &actor
 	}
-	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&c).Error; err != nil {
-			return err
-		}
-		return tx.Model(&models.Platform{}).Where("id = ?", p.ID).Updates(map[string]any{"external_auth_provider_id": external, "updated_at": time.Now()}).Error
-	})
+	err = s.store.CreateOIDCClient(ctx, &c, external)
 	if err == nil && canvasErr != nil {
 		return c, errCanvasLoginNotRegistered
 	}
@@ -480,19 +463,23 @@ func (s *server) newClient(ctx context.Context, p models.Platform, autoRegister 
 }
 
 // finishCanvasLogin registers Canvas's authentication provider for p's saved
-// client, for a registration whose Canvas step failed. It holds p's row
-// while it does, so two at once can't both add a provider to Canvas.
+// client, for a registration whose Canvas step failed. It holds p's sign-on
+// lock, not a transaction, while Canvas is called, so two at once can't both
+// add a provider to Canvas.
 func (s *server) finishCanvasLogin(ctx context.Context, p models.Platform, oidcID uint) (models.OIDCClient, error) {
 	var c models.OIDCClient
-	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var current models.Platform
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", p.ID).Take(&current).Error; err != nil {
+	err := s.store.WithSignOnLock(ctx, p.ID, func() error {
+		current, found, err := s.store.GetPlatformByID(ctx, p.ID)
+		if err != nil {
 			return err
+		}
+		if !found {
+			return fail("Platform not found")
 		}
 		if current.ExternalAuthProviderID != "" {
 			return fail("Client already registered")
 		}
-		if err := tx.Where("id = ?", oidcID).Take(&c).Error; err != nil {
+		if c, err = s.store.GetOIDCClientByID(ctx, oidcID); err != nil {
 			return err
 		}
 		external, err := s.registerCanvasLogin(ctx, p, c)
@@ -500,7 +487,7 @@ func (s *server) finishCanvasLogin(ctx context.Context, p models.Platform, oidcI
 			slog.Warn("Canvas authentication provider registration failed", "platform", p.ID, "error", err)
 			return errCanvasLoginNotRegistered
 		}
-		return tx.Model(&models.Platform{}).Where("id = ?", p.ID).Updates(map[string]any{"external_auth_provider_id": external, "updated_at": time.Now()}).Error
+		return s.store.SetPlatformAuthProvider(ctx, p.ID, external)
 	})
 	return c, err
 }
@@ -536,7 +523,7 @@ func (s *server) handleRegisterClient(w http.ResponseWriter, r *http.Request) er
 		return errKolibriSignIn
 	}
 	list := []models.Platform{p}
-	if err := withOidcIDs(s.DB.WithContext(r.Context()), list); err != nil {
+	if err := s.store.AddPlatformOidcIDs(r.Context(), list); err != nil {
 		return err
 	}
 	if list[0].OidcID != 0 && p.ExternalAuthProviderID == "" && in.AutoRegister && isCanvas(p.Type) {
@@ -563,17 +550,12 @@ func (s *server) clientByPath(r *http.Request) (models.OIDCClient, error) {
 	if !ok {
 		return models.OIDCClient{}, fail("Invalid client")
 	}
-	var c models.OIDCClient
-	err := s.DB.WithContext(r.Context()).Where("id = ?", id).Take(&c).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return models.OIDCClient{}, fail("Client not found")
-	}
-	return c, err
+	return s.store.GetOIDCClientByID(r.Context(), id)
 }
 
 func (s *server) handleClients(w http.ResponseWriter, r *http.Request) error {
-	var clients []models.OIDCClient
-	if err := s.DB.WithContext(r.Context()).Order("id").Find(&clients).Error; err != nil {
+	clients, err := s.store.GetOIDCClients(r.Context())
+	if err != nil {
 		return err
 	}
 	// The list leaves out secrets; one client's own read has its secret,

@@ -1,0 +1,117 @@
+package database
+
+import (
+	"context"
+	"fmt"
+
+	"gorm.io/gorm"
+
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
+)
+
+// LockScope, ResidentMappings, AccountFor and LinkAccount take the caller's
+// transaction (or *gorm.DB), for the handlers whose transactions haven't
+// moved into store methods yet.
+
+// LockScope serializes workflow changes for one platform at one institution.
+// Every course-access change takes it, and every LMS change is recorded as a
+// durable operation before it is attempted.
+func LockScope(tx *gorm.DB, provider, facility uint) error {
+	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("lms-access/%d/%d", provider, facility)).Error
+}
+
+// ResidentMappings returns the platform's linked resident accounts by
+// external user ID, from Provider Platforms' provider_user_mappings. A list
+// longer than one is ambiguous, and callers treat it as unresolved rather
+// than guess.
+func ResidentMappings(tx *gorm.DB, provider uint) (map[string][]models.ResidentMapping, error) {
+	var rows []models.ResidentMapping
+	e := tx.Table("provider_user_mappings AS m").Select("m.external_user_id,m.user_id,u.facility_id").
+		Joins("JOIN users u ON u.id=m.user_id AND u.deleted_at IS NULL").
+		Where("m.provider_platform_id=? AND m.deleted_at IS NULL AND u.role='student'", provider).Order("m.id").Scan(&rows).Error
+	out := map[string][]models.ResidentMapping{}
+	for _, r := range rows {
+		out[r.ExternalUserID] = append(out[r.ExternalUserID], r)
+	}
+	return out, e
+}
+
+// AccountFor returns the resident's account at the platform, if any. More
+// than one distinct account is refused.
+func AccountFor(tx *gorm.DB, provider, user uint) (models.UserMapping, bool, error) {
+	var rows []models.UserMapping
+	if err := tx.Where("provider_platform_id=? AND user_id=?", provider, user).Order("id").Find(&rows).Error; err != nil {
+		return models.UserMapping{}, false, newGetRecordsDBError(err, "account links")
+	}
+	if len(rows) == 0 {
+		return models.UserMapping{}, false, nil
+	}
+	for _, r := range rows[1:] {
+		if r.ExternalUserID != rows[0].ExternalUserID {
+			return models.UserMapping{}, false, refuse("This resident has more than one account link for this platform. Review resident account links before enrolling.")
+		}
+	}
+	return rows[0], true, nil
+}
+
+func (db *DB) GetResidentAccount(ctx context.Context, provider, user uint) (models.UserMapping, bool, error) {
+	return AccountFor(db.WithContext(ctx), provider, user)
+}
+
+// LinkAccount records a new account for a resident who has none. The table
+// has no unique constraints, so callers must hold the facility's LockScope;
+// an account already linked to another resident is refused.
+func LinkAccount(tx *gorm.DB, m *models.UserMapping) error {
+	var others int64
+	if err := tx.Model(&models.UserMapping{}).Where("provider_platform_id=? AND external_user_id=? AND user_id<>?", m.ProviderPlatformID, m.ExternalUserID, m.UserID).Count(&others).Error; err != nil {
+		return newGetRecordsDBError(err, "account links")
+	}
+	if others > 0 {
+		return refuse("LMS account link is ambiguous; review resident account links before enrolling")
+	}
+	if err := tx.Create(m).Error; err != nil {
+		return newCreateDBError(err, "account link")
+	}
+	return nil
+}
+
+// GetResidentAtFacility is the caller's own row in core's users.
+func (db *DB) GetResidentAtFacility(ctx context.Context, user, facility uint) (models.Resident, error) {
+	var res models.Resident
+	if err := db.WithContext(ctx).Where("id=? AND facility_id=?", user, facility).First(&res).Error; err != nil {
+		return models.Resident{}, NewDBError(err, "Your UnlockEd account could not be read")
+	}
+	return res, nil
+}
+
+// openSeatStatuses are the seat states that still hold platform access.
+var openSeatStatuses = []string{"reserved", "active", "ending"}
+
+// GetDepartedSeats lists the open seats of residents core has soft-deleted
+// or moved to another facility.
+func (db *DB) GetDepartedSeats(ctx context.Context) ([]models.DepartedSeat, error) {
+	var open []models.DepartedSeat
+	err := db.WithContext(ctx).Table("lms_seat_assignments s").Select("a.provider_id,a.facility_id,s.user_id,u.deleted_at IS NOT NULL AS deleted").
+		Joins("JOIN lms_allocations a ON a.id=s.allocation_id").
+		Joins("JOIN users u ON u.id=s.user_id").
+		Where("(u.deleted_at IS NOT NULL OR u.facility_id IS DISTINCT FROM a.facility_id) AND s.status IN ?", openSeatStatuses).
+		Order("s.id").Scan(&open).Error
+	if err != nil {
+		return nil, newGetRecordsDBError(err, "seats")
+	}
+	return open, nil
+}
+
+// DeleteDeletedResidentsAccounts removes the account links of residents core
+// has soft-deleted once nothing is left to undo for them at the platform, and
+// returns how many it removed.
+func (db *DB) DeleteDeletedResidentsAccounts(ctx context.Context) (int64, error) {
+	res := db.WithContext(ctx).Where("user_id IN (SELECT id FROM users WHERE deleted_at IS NOT NULL)").
+		Where("NOT EXISTS (SELECT 1 FROM lms_seat_assignments s JOIN lms_allocations a ON a.id=s.allocation_id WHERE s.user_id=provider_user_mappings.user_id AND a.provider_id=provider_user_mappings.provider_platform_id AND s.status IN ?)", openSeatStatuses).
+		Where("NOT EXISTS (SELECT 1 FROM lms_course_operations o WHERE o.user_id=provider_user_mappings.user_id AND o.provider_id=provider_user_mappings.provider_platform_id AND o.status IN ?)", []string{"pending", "running", "failed"}).
+		Delete(&models.UserMapping{})
+	if res.Error != nil {
+		return 0, newDeleteDBError(res.Error, "account links")
+	}
+	return res.RowsAffected, nil
+}

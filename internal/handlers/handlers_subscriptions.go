@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
@@ -190,7 +191,7 @@ func (s *server) handleSubscriptionSave(w http.ResponseWriter, r *http.Request) 
 		}
 		var total int64
 		for _, a := range allocations {
-			if e := lockScope(tx, a.ProviderID, a.FacilityID); e != nil {
+			if e := database.LockScope(tx, a.ProviderID, a.FacilityID); e != nil {
 				return e
 			}
 			total += int64(a.Quantity)
@@ -334,7 +335,7 @@ func (s *server) handleAllocationSave(w http.ResponseWriter, r *http.Request) er
 		if e := lockSubscriptions(tx); e != nil {
 			return e
 		}
-		if e := lockScope(tx, in.ProviderID, in.FacilityID); e != nil {
+		if e := database.LockScope(tx, in.ProviderID, in.FacilityID); e != nil {
 			return e
 		}
 		var f models.Facility
@@ -583,7 +584,7 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 			}
 			if isCanvas(p.Type) {
 				signOn := []models.Platform{p}
-				if err := withOidcIDs(db, signOn); err != nil {
+				if err := s.store.AddPlatformOidcIDs(ctx, signOn); err != nil {
 					return err
 				}
 				if signOn[0].OidcID == 0 || p.ExternalAuthProviderID == "" {

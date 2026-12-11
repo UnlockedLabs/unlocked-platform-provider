@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
@@ -131,7 +132,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 			return 0, e
 		}
 	}
-	mapping, e := mappings(db, o.ProviderID)
+	mapping, e := database.ResidentMappings(db, o.ProviderID)
 	if e != nil {
 		return 0, fail("Resident mapping lookup failed")
 	}
@@ -162,7 +163,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 		if o.Action == "resume" {
 			return 0, w.resumeAtSignIn(ctx, o, p, c, sp)
 		}
-		if mapping, e = mappings(db, o.ProviderID); e != nil {
+		if mapping, e = database.ResidentMappings(db, o.ProviderID); e != nil {
 			return 0, fail("Resident mapping lookup failed")
 		}
 	}
@@ -182,9 +183,9 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 			// it could belong to: one for the whole course, unless every
 			// resident it may be is at another facility, or one for a
 			// resident among its candidates.
-			mine := len(m) == 0 || slices.ContainsFunc(m, func(r residentMapping) bool { return r.FacilityID == o.FacilityID })
+			mine := len(m) == 0 || slices.ContainsFunc(m, func(r models.ResidentMapping) bool { return r.FacilityID == o.FacilityID })
 			if o.UserID != 0 {
-				mine = slices.ContainsFunc(m, func(r residentMapping) bool { return r.UserID == o.UserID })
+				mine = slices.ContainsFunc(m, func(r models.ResidentMapping) bool { return r.UserID == o.UserID })
 			}
 			if mine && (enrollment.State == "active" || enrollment.State == "invited") {
 				unresolved++
@@ -217,7 +218,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 	}
 	if signIn && o.Action == "suspend" {
 		if e := w.s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if e := lockScope(tx, o.ProviderID, o.FacilityID); e != nil {
+			if e := database.LockScope(tx, o.ProviderID, o.FacilityID); e != nil {
 				return e
 			}
 			q := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND desired='inactive' AND observed=?", o.ProviderID, o.FacilityID, o.CourseID, observedAwaitingSignIn)
@@ -296,12 +297,12 @@ func stillResuming(db *gorm.DB, o models.CourseOperation) error {
 // applyEnrollment serializes each remote change with policy changes. A
 // withdrawal acknowledged after an in-flight resume always queues a later
 // suspension, never a stale activation.
-func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, p models.Platform, c providers.Connector, res residentMapping, enrollment providers.Enrollment, desired string) error {
+func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, p models.Platform, c providers.Connector, res models.ResidentMapping, enrollment providers.Enrollment, desired string) error {
 	return w.s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, o.ProviderID, o.FacilityID); e != nil {
+		if e := database.LockScope(tx, o.ProviderID, o.FacilityID); e != nil {
 			return fail("Could not lock course access state")
 		}
-		current, e := mappings(tx, o.ProviderID)
+		current, e := database.ResidentMappings(tx, o.ProviderID)
 		if e != nil || len(current[enrollment.StudentID]) != 1 || current[enrollment.StudentID][0].UserID != res.UserID || current[enrollment.StudentID][0].FacilityID != o.FacilityID {
 			return fail("Resident mapping changed; review and retry required")
 		}
@@ -359,10 +360,10 @@ func (w *Worker) resumeAtSignIn(ctx context.Context, o models.CourseOperation, p
 	}
 	if found {
 		enrollment := providers.Enrollment{ID: sp.EnrollmentID(m.ExternalUserID, o.CourseID), StudentID: m.ExternalUserID, CourseID: o.CourseID, State: "inactive"}
-		return w.applyEnrollment(ctx, o, p, c, residentMapping{ExternalUserID: m.ExternalUserID, UserID: o.UserID, FacilityID: o.FacilityID}, enrollment, "active")
+		return w.applyEnrollment(ctx, o, p, c, models.ResidentMapping{ExternalUserID: m.ExternalUserID, UserID: o.UserID, FacilityID: o.FacilityID}, enrollment, "active")
 	}
 	return w.s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, o.ProviderID, o.FacilityID); e != nil {
+		if e := database.LockScope(tx, o.ProviderID, o.FacilityID); e != nil {
 			return fail("Could not lock course access state")
 		}
 		if e := stillResuming(tx, o); e != nil {

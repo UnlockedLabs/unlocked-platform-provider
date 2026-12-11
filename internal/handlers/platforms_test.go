@@ -202,8 +202,10 @@ func (h *fakeHydra) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type fakeCanvasAuth struct {
-	mu     sync.Mutex
-	fail   bool
+	mu   sync.Mutex
+	fail bool
+	// during, when set, runs while Canvas handles each request.
+	during func()
 	form   url.Values
 	auth   string
 	target string
@@ -218,6 +220,9 @@ func (c *fakeCanvasAuth) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	c.auth = r.Header.Get("Authorization")
 	c.target = r.Method + " " + r.URL.String()
+	if c.during != nil {
+		c.during()
+	}
 	if c.fail {
 		return &http.Response{StatusCode: 401, Body: io.NopCloser(strings.NewReader(`{"errors":[]}`)), Header: http.Header{}, Request: r}, nil
 	}
@@ -327,6 +332,41 @@ func TestFailedCanvasRegistrationCanBeFinished(t *testing.T) {
 	_ = json.Unmarshal(f.ok(central, "GET", "/api/platform-provider/oidc/clients", nil), &listed)
 	if len(listed) != 1 || listed[0].ClientSecret != "" {
 		t.Fatalf("client list: %+v", listed)
+	}
+}
+
+// TestFinishingCanvasRegistrationHoldsNoTransaction checks Canvas is called,
+// when a registration is finished, with no transaction holding the
+// platform's row, and under the platform's sign-on lock.
+func TestFinishingCanvasRegistrationHoldsNoTransaction(t *testing.T) {
+	f, _, cv := oidcFixture(t)
+	cv.fail = true
+	register := map[string]any{"provider_platform_id": 1, "auto_register": true}
+	f.refused(central, "POST", "/api/platform-provider/oidc/clients", register, errCanvasLoginNotRegistered.Error())
+	cv.fail = false
+	var rowErr error
+	signOnFree := true
+	cv.during = func() {
+		tx, err := f.owner.Begin()
+		if err != nil {
+			rowErr = err
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		_, rowErr = tx.Exec("SELECT 1 FROM provider.provider_platforms WHERE id=1 FOR UPDATE NOWAIT")
+		if err := tx.QueryRow("SELECT pg_try_advisory_lock(hashtextextended('lms-sign-on/1',0))").Scan(&signOnFree); err != nil {
+			t.Error(err)
+		}
+		if signOnFree {
+			_, _ = tx.Exec("SELECT pg_advisory_unlock(hashtextextended('lms-sign-on/1',0))")
+		}
+	}
+	f.ok(central, "POST", "/api/platform-provider/oidc/clients", register)
+	if rowErr != nil {
+		t.Fatal("platform row locked during the Canvas call:", rowErr)
+	}
+	if signOnFree {
+		t.Fatal("sign-on lock not held during the Canvas call")
 	}
 }
 
@@ -781,4 +821,20 @@ func TestFailedLaunchShowsAPage(t *testing.T) {
 		t.Fatalf("%d %s %s", w.Code, w.Header().Get("Content-Type"), body)
 	}
 	f.refused(residentOne, "GET", path, nil, "Apply resident restrictions for this facility on Platform Setup before enrolling residents or opening courses")
+}
+
+// TestDatabaseFailureIsNotAUserMessage checks a launch whose launch settings
+// can't be read answers 500, not the 400 for settings that aren't saved.
+func TestDatabaseFailureIsNotAUserMessage(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	path := "/api/platform-provider/providers/1/courses/5/launch"
+	f.refused(residentOne, "GET", path, nil, "Staff must finish configuring platform launch")
+	coreExec(t, f.owner, "ALTER TABLE provider.lms_launch_configs RENAME TO lms_launch_configs_gone")
+	code, msg, _ := f.call(residentOne, "GET", path, nil)
+	if code != http.StatusInternalServerError || msg == "Staff must finish configuring platform launch" {
+		t.Fatalf("got %d %q, want a 500", code, msg)
+	}
 }

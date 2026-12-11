@@ -21,6 +21,19 @@ func NewDB(db *gorm.DB) *DB {
 // once (create their account twice). It holds no transaction, so fn can call
 // the platform, and it doesn't block other residents at the facility.
 func (db *DB) WithResidentLock(ctx context.Context, provider, user uint, fn func() error) error {
+	return db.withSessionLock(ctx, fmt.Sprintf("lms-resident/%d/%d", provider, user), fn)
+}
+
+// WithSignOnLock runs fn holding a lock on the platform's sign-on
+// registration, so two requests can't both add an authentication provider
+// to the platform. Like WithResidentLock, it holds no transaction.
+func (db *DB) WithSignOnLock(ctx context.Context, provider uint, fn func() error) error {
+	return db.withSessionLock(ctx, fmt.Sprintf("lms-sign-on/%d", provider), fn)
+}
+
+// withSessionLock holds a session-level advisory lock on key, on a
+// connection of its own, while fn runs.
+func (db *DB) withSessionLock(ctx context.Context, key string, fn func() error) error {
 	sqlDB, err := db.DB.DB()
 	if err != nil {
 		return err
@@ -30,7 +43,6 @@ func (db *DB) WithResidentLock(ctx context.Context, provider, user uint, fn func
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	key := fmt.Sprintf("lms-resident/%d/%d", provider, user)
 	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock(hashtextextended($1,0))", key); err != nil {
 		return err
 	}

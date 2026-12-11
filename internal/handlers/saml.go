@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/crewjam/saml"
-	"gorm.io/gorm"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
@@ -100,13 +100,13 @@ func (s *server) identityProvider() (*saml.IdentityProvider, error) {
 		MetadataURL:             metadata,
 		SSOURL:                  sso,
 		NameIDFormats:           []saml.NameIDFormat{saml.EmailAddressNameIDFormat},
-		ServiceProviderProvider: spDirectory{db: s.DB},
+		ServiceProviderProvider: spDirectory{store: s.store},
 		// SAML's bindings limit relay state to 80 bytes; a longer one is
 		// refused here rather than truncated by a platform.
 		LimitRelayStateLength: true,
 		// A signed sign-in request is answered once: a copy sent again
 		// before it expires is refused.
-		ReplayCache: samlReplayCache{db: s.DB},
+		ReplayCache: samlReplayCache{store: s.store},
 		// crewjam's default reports through Logger, which is unset; this
 		// logs here instead. The callers answer with their own message.
 		OnError: func(w http.ResponseWriter, _ *http.Request, status int, err error) {
@@ -118,33 +118,29 @@ func (s *server) identityProvider() (*saml.IdentityProvider, error) {
 
 // samlReplayCache records answered sign-in requests in
 // lms_saml_request_replays, so every serve instance refuses a repeat.
-type samlReplayCache struct{ db *gorm.DB }
+type samlReplayCache struct{ store *database.DB }
 
+// Consume has no request context: crewjam's ReplayCache doesn't pass one.
 func (c samlReplayCache) Consume(key string, expiresAt time.Time) error {
-	db := c.db.Exec("DELETE FROM lms_saml_request_replays WHERE expires_at < now()")
-	if db.Error != nil {
-		return db.Error
+	consumed, err := c.store.ConsumeSAMLRequest(context.Background(), key, expiresAt)
+	if err != nil {
+		return err
 	}
-	res := c.db.Exec("INSERT INTO lms_saml_request_replays(key, expires_at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING", key, expiresAt)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
+	if !consumed {
 		return saml.ErrAssertionReplayed
 	}
 	return nil
 }
 
-type spDirectory struct{ db *gorm.DB }
+type spDirectory struct{ store *database.DB }
 
 func (d spDirectory) GetServiceProvider(r *http.Request, entityID string) (*saml.EntityDescriptor, error) {
-	var sp models.SAMLServiceProvider
-	err := d.db.WithContext(r.Context()).Where("entity_id=?", entityID).First(&sp).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, os.ErrNotExist
-	}
+	sp, found, err := d.store.GetSAMLServiceProviderByEntityID(r.Context(), entityID)
 	if err != nil {
 		return nil, err
+	}
+	if !found {
+		return nil, os.ErrNotExist
 	}
 	yes := true
 	// A platform whose signing certificate is known must sign its requests.
@@ -211,14 +207,13 @@ func (s *server) handleSAMLServiceProvider(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return fail("Invalid provider")
 	}
-	var sp models.SAMLServiceProvider
-	err := s.DB.WithContext(r.Context()).Where("provider_id=?", id).First(&sp).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		writeData(w, http.StatusOK, map[string]any{"configured": false})
-		return nil
-	}
+	sp, found, err := s.store.GetSAMLServiceProvider(r.Context(), id)
 	if err != nil {
 		return err
+	}
+	if !found {
+		writeData(w, http.StatusOK, map[string]any{"configured": false})
+		return nil
 	}
 	writeData(w, http.StatusOK, spView(sp))
 	return nil
@@ -285,7 +280,7 @@ func (s *server) handleSAMLServiceProviderSave(w http.ResponseWriter, r *http.Re
 		sp.SigningCertificates = strings.Join(certs, "\n")
 	default:
 		// Saved again without either: a certificate pasted before is kept.
-		if old, found, err := s.samlServiceProviderFor(r.Context(), id); err != nil {
+		if old, found, err := s.store.GetSAMLServiceProvider(r.Context(), id); err != nil {
 			return err
 		} else if found && old.MetadataURL == "" {
 			sp.SigningCertificates = old.SigningCertificates
@@ -298,23 +293,11 @@ func (s *server) handleSAMLServiceProviderSave(w http.ResponseWriter, r *http.Re
 			return fail("Choose " + p.Name + "'s signing certificate file")
 		}
 	}
-	if err := s.DB.WithContext(r.Context()).Save(&sp).Error; err != nil {
-		if strings.Contains(err.Error(), "lms_saml_service_providers_entity_id_key") {
-			return fail("Another platform already uses that SAML entity ID")
-		}
+	if err := s.store.SaveSAMLServiceProvider(r.Context(), &sp); err != nil {
 		return err
 	}
 	writeData(w, http.StatusOK, spView(sp))
 	return nil
-}
-
-func (s *server) samlServiceProviderFor(ctx context.Context, provider uint) (models.SAMLServiceProvider, bool, error) {
-	var sp models.SAMLServiceProvider
-	err := s.DB.WithContext(ctx).Where("provider_id=?", provider).First(&sp).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return sp, false, nil
-	}
-	return sp, err == nil, err
 }
 
 // samlLaunch posts a signed assertion to p's assertion consumer service; the
@@ -378,9 +361,9 @@ func (s *server) samlSession(r *http.Request, p models.Platform, course string, 
 		return nil, "", fail("This platform's connector doesn't support SAML sign-in")
 	}
 	c := callerClaims(r)
-	var res models.Resident
-	if err := s.DB.WithContext(ctx).Where("id=? AND facility_id=?", c.UserID, c.FacilityID).First(&res).Error; err != nil {
-		return nil, "", fail("Your UnlockEd account could not be read")
+	res, err := s.store.GetResidentAtFacility(ctx, c.UserID, c.FacilityID)
+	if err != nil {
+		return nil, "", err
 	}
 	if res.KratosID == nil || *res.KratosID == "" {
 		return nil, "", fail("Your UnlockEd account has no sign-in identity yet")

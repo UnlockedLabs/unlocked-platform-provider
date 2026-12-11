@@ -185,7 +185,7 @@ func platformConfig(ctx context.Context, token, dsn string, origins []string, re
 	if os.Getenv("SAML_IDP_KEY_FILE") != "" || os.Getenv("SAML_IDP_CERT_FILE") != "" {
 		slog.Warn("SAML_IDP_KEY_FILE and SAML_IDP_CERT_FILE are ignored; the SAML signing key is generated and stored in the database")
 	}
-	samlKeys, err := handlers.LoadOrCreateSAMLKey(ctx, gdb, appKey)
+	samlKeys, err := handlers.LoadOrCreateSAMLKey(ctx, database.NewDB(gdb), appKey)
 	if err != nil {
 		slog.Warn("SAML sign-in is disabled", "error", err)
 	}

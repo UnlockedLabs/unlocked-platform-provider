@@ -17,8 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/crewjam/saml"
+
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 )
 
 const metadataRefresh = 6 * time.Hour
@@ -129,8 +130,8 @@ func spSigningCertificates(doc []byte, entityID, acsURL string) ([]string, error
 // signing certificate the platform replaces is followed without anyone
 // re-entering it. A failed read keeps the stored certificates.
 func (s *server) refreshSPMetadata(ctx context.Context) {
-	var due []models.SAMLServiceProvider
-	if err := s.DB.WithContext(ctx).Where("metadata_url <> '' AND (metadata_tried_at IS NULL OR metadata_tried_at < ?)", time.Now().Add(-metadataRefresh)).Find(&due).Error; err != nil {
+	due, err := s.store.GetSAMLServiceProvidersDue(ctx, time.Now().Add(-metadataRefresh))
+	if err != nil {
 		slog.Warn("SAML metadata refresh: list platforms", "error", err)
 		return
 	}
@@ -144,7 +145,7 @@ func (s *server) refreshSPMetadata(ctx context.Context) {
 			updates["signing_certificates"] = strings.Join(certs, "\n")
 			updates["metadata_read_at"] = now
 		}
-		if err := s.DB.WithContext(ctx).Model(&models.SAMLServiceProvider{}).Where("provider_id=? AND metadata_url=?", sp.ProviderID, sp.MetadataURL).Updates(updates).Error; err != nil {
+		if err := s.store.UpdateSAMLServiceProviderMetadata(ctx, sp, updates); err != nil {
 			slog.Warn("SAML metadata refresh: save", "provider_id", sp.ProviderID, "error", err)
 		}
 	}

@@ -14,16 +14,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
-
-// lockScope serializes workflow changes for one platform at one institution.
-// Every course-access change takes it, and every LMS change is recorded as a
-// durable operation before it is attempted.
-func lockScope(tx *gorm.DB, provider, facility uint) error {
-	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("lms-access/%d/%d", provider, facility)).Error
-}
 
 // lockSubscriptions serializes subscription and allocation quantity changes.
 func lockSubscriptions(tx *gorm.DB) error {
@@ -73,7 +67,7 @@ func decide(ctx context.Context, db *gorm.DB, provider, facility, actor uint, co
 		return fail("invalid decision")
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, provider, facility); e != nil {
+		if e := database.LockScope(tx, provider, facility); e != nil {
 			return e
 		}
 		var p models.CoursePolicy
@@ -109,7 +103,7 @@ func enqueue(tx *gorm.DB, p models.CoursePolicy, actor uint, action string, user
 // resume queues reactivation of a resident's confirmed-suspended enrollment.
 func resume(ctx context.Context, db *gorm.DB, provider, facility, actor, user uint, course string) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, provider, facility); e != nil {
+		if e := database.LockScope(tx, provider, facility); e != nil {
 			return e
 		}
 		if _, e := residentPolicyRole(tx, provider, facility); e != nil {
@@ -193,7 +187,7 @@ type review struct {
 // (facilityOptions).
 func buildReview(ctx context.Context, db *gorm.DB, p models.Platform, c providers.Connector, facility uint, courses []providers.Course, options providers.ProviderOptions) (review, error) {
 	out := review{Courses: []courseReview{}, Enrollments: map[string][]providers.Enrollment{}}
-	mapping, e := mappings(db, p.ID)
+	mapping, e := database.ResidentMappings(db, p.ID)
 	if e != nil {
 		return out, e
 	}
@@ -246,7 +240,7 @@ func enable(ctx context.Context, db *gorm.DB, p models.Platform, facility, actor
 		return fail("resolve unmapped or ambiguous LMS enrollments before enabling enforcement")
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, p.ID, facility); e != nil {
+		if e := database.LockScope(tx, p.ID, facility); e != nil {
 			return e
 		}
 		var settingBefore models.CourseSetting
@@ -274,7 +268,7 @@ func enable(ctx context.Context, db *gorm.DB, p models.Platform, facility, actor
 				}
 			}
 		}
-		mapping, e := mappings(tx, p.ID)
+		mapping, e := database.ResidentMappings(tx, p.ID)
 		if e != nil {
 			return e
 		}

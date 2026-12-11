@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
@@ -40,7 +41,7 @@ func (s *server) linkSignedIn(ctx context.Context, p models.Platform, sp provide
 // lookup, so ending access can find a resident who was deleted or moved.
 func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp providers.SignInProvisioning, f, user uint, lookup func(*gorm.DB) *gorm.DB) (models.UserMapping, bool, error) {
 	db := s.DB.WithContext(ctx)
-	if m, found, e := accountFor(db, p.ID, user); e != nil || found {
+	if m, found, e := database.AccountFor(db, p.ID, user); e != nil || found {
 		if found {
 			e = db.Transaction(func(tx *gorm.DB) error { return rekeyAwaiting(tx, p.ID, sp, user, m.ExternalUserID) })
 		}
@@ -59,10 +60,10 @@ func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp
 	}
 	var m models.UserMapping
 	e = db.Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, p.ID, f); e != nil {
+		if e := database.LockScope(tx, p.ID, f); e != nil {
 			return e
 		}
-		current, linked, e := accountFor(tx, p.ID, user)
+		current, linked, e := database.AccountFor(tx, p.ID, user)
 		if e != nil {
 			return e
 		}
@@ -71,7 +72,7 @@ func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp
 		} else {
 			login := acct.Username
 			m = models.UserMapping{ProviderPlatformID: p.ID, UserID: user, ExternalUserID: acct.ID, ExternalUsername: res.Username, ExternalLoginID: &login}
-			if e := linkAccount(tx, &m); e != nil {
+			if e := database.LinkAccount(tx, &m); e != nil {
 				return e
 			}
 		}
@@ -160,7 +161,7 @@ func (s *server) confirmSignIn(ctx context.Context, p models.Platform, sp provid
 			continue
 		}
 		e := db.Transaction(func(tx *gorm.DB) error {
-			if e := lockScope(tx, p.ID, f); e != nil {
+			if e := database.LockScope(tx, p.ID, f); e != nil {
 				return e
 			}
 			r := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND user_id=? AND enrollment_id=? AND observed=?", p.ID, f, user, enrollment.ID, observedAwaitingSignIn).Updates(map[string]any{"observed": enrollment.State, "updated_at": time.Now()})
@@ -199,7 +200,7 @@ func (s *server) sweepSignIns(ctx context.Context) {
 // provisioning platform a resident without an account is recorded as awaiting
 // sign-in, and one with an account gets the course via ChangeEnrollmentState.
 func enrollAtPlatform(ctx context.Context, tx *gorm.DB, p models.Platform, conn providers.Connector, f, user uint, course string) (providers.Enrollment, error) {
-	account, found, e := accountFor(tx, p.ID, user)
+	account, found, e := database.AccountFor(tx, p.ID, user)
 	if e != nil {
 		return providers.Enrollment{}, e
 	}
@@ -256,7 +257,7 @@ func (s *server) enrollmentConnector(ctx context.Context, p models.Platform) (pr
 	if e := require(conn, providers.OpChangeEnrollmentState); e != nil {
 		return nil, e
 	}
-	if _, found, e := s.samlServiceProviderFor(ctx, p.ID); e != nil {
+	if _, found, e := s.store.GetSAMLServiceProvider(ctx, p.ID); e != nil {
 		return nil, e
 	} else if !found {
 		return nil, fail("Set up student sign-in for this platform in Platform Setup before enrolling residents")

@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -11,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
@@ -79,7 +79,7 @@ func (s *server) handleResidentPolicyApply(w http.ResponseWriter, r *http.Reques
 	actor := callerClaims(r).UserID
 	p := models.ResidentPolicy{AllocationID: a.ID, Discussions: input.Discussions, Messaging: input.Messaging, Roster: input.Roster, Collaborations: input.Collaborations, Conferences: input.Conferences, ActorID: actor, UpdatedAt: time.Now(), Status: "applying", Message: "Applying resident restrictions. Enrollment and launch are blocked until verification completes."}
 	e = db.Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, a.ProviderID, a.FacilityID); e != nil {
+		if e := database.LockScope(tx, a.ProviderID, a.FacilityID); e != nil {
 			return e
 		}
 		var old models.ResidentPolicy
@@ -92,7 +92,7 @@ func (s *server) handleResidentPolicyApply(w http.ResponseWriter, r *http.Reques
 		if e := tx.Save(&p).Error; e != nil {
 			return e
 		}
-		return recordPolicyEvent(tx, p)
+		return database.RecordPolicyEvent(tx, p)
 	})
 	if e != nil {
 		return e
@@ -100,7 +100,7 @@ func (s *server) handleResidentPolicyApply(w http.ResponseWriter, r *http.Reques
 	// Apply under the scope lock, as the original did, so overlapping
 	// revisions reach the LMS in order and only the current one is saved.
 	e = db.Transaction(func(tx *gorm.DB) error {
-		if e := lockScope(tx, a.ProviderID, a.FacilityID); e != nil {
+		if e := database.LockScope(tx, a.ProviderID, a.FacilityID); e != nil {
 			return e
 		}
 		var current models.ResidentPolicy
@@ -171,19 +171,11 @@ func (s *server) handleResidentPolicyApply(w http.ResponseWriter, r *http.Reques
 		if e := tx.Save(&p).Error; e != nil {
 			return e
 		}
-		return recordPolicyEvent(tx, p)
+		return database.RecordPolicyEvent(tx, p)
 	})
 	if e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, p)
 	return nil
-}
-
-func recordPolicyEvent(tx *gorm.DB, p models.ResidentPolicy) error {
-	raw, e := json.Marshal(p)
-	if e != nil {
-		return e
-	}
-	return tx.Exec("INSERT INTO lms_resident_policy_events(allocation_id,revision,actor_id,policy,status,message,created_at) VALUES(?,?,?,?,?,?,?)", p.AllocationID, p.Revision, p.ActorID, string(raw), p.Status, p.Message, time.Now()).Error
 }

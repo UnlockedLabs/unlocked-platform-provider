@@ -37,3 +37,25 @@ func NewDBError(err error, msg string) DBError {
 	}
 	return dbErr
 }
+
+// refuse is a business rule's refusal from inside a store method, answered
+// with msg as a 400 like a handler's own refusals.
+func refuse(msg string) DBError {
+	return DBError{Status: http.StatusBadRequest, Message: msg, InternalErr: errors.New(msg)}
+}
+
+func newGetRecordsDBError(err error, table string) DBError {
+	return NewDBError(err, fmt.Sprintf("error getting %s", table))
+}
+
+func newCreateDBError(err error, table string) DBError {
+	return NewDBError(err, fmt.Sprintf("error creating %s", table))
+}
+
+func newUpdateDBError(err error, table string) DBError {
+	return NewDBError(err, fmt.Sprintf("error updating %s", table))
+}
+
+func newDeleteDBError(err error, table string) DBError {
+	return NewDBError(err, fmt.Sprintf("error deleting %s", table))
+}

@@ -16,9 +16,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -36,8 +35,8 @@ const (
 // and storing it on first start as Hydra does its keys, so each deployment has
 // its own and nobody handles key files. appKey seals the private key. On
 // failure the config has no key and says why, without database details.
-func LoadOrCreateSAMLKey(ctx context.Context, db *gorm.DB, appKey string) (SAMLConfig, error) {
-	cfg, err := loadOrCreateSAMLKey(ctx, db, appKey)
+func LoadOrCreateSAMLKey(ctx context.Context, store *database.DB, appKey string) (SAMLConfig, error) {
+	cfg, err := loadOrCreateSAMLKey(ctx, store, appKey)
 	if err != nil {
 		problem := "UnlockEd's SAML signing key couldn't be loaded. The provider's log has the details."
 		if errors.Is(err, errSAMLKeyUnreadable) {
@@ -52,11 +51,11 @@ func LoadOrCreateSAMLKey(ctx context.Context, db *gorm.DB, appKey string) (SAMLC
 // key changed, or the row was altered.
 var errSAMLKeyUnreadable = errors.New("the stored SAML signing key can't be read with this deployment's APP_KEY")
 
-func loadOrCreateSAMLKey(ctx context.Context, db *gorm.DB, appKey string) (SAMLConfig, error) {
+func loadOrCreateSAMLKey(ctx context.Context, store *database.DB, appKey string) (SAMLConfig, error) {
 	if appKey == "" {
 		return SAMLConfig{}, errors.New("APP_KEY is required to protect the SAML signing key")
 	}
-	if cfg, found, err := loadSAMLKey(ctx, db, appKey); err != nil || found {
+	if cfg, found, err := loadSAMLKey(ctx, store, appKey); err != nil || found {
 		return cfg, err
 	}
 	row, err := newSAMLKey(appKey, time.Now())
@@ -65,30 +64,25 @@ func loadOrCreateSAMLKey(ctx context.Context, db *gorm.DB, appKey string) (SAMLC
 	}
 	// Another instance may have stored one first; its key is then the one
 	// used, and this one is discarded.
-	err = db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:     []clause.Column{{Name: "active"}},
-		TargetWhere: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "active"}}},
-		DoNothing:   true,
-	}).Omit("ID", "CreatedAt").Create(&row).Error
-	if err != nil {
+	if err := store.CreateSAMLSigningKey(ctx, &row); err != nil {
 		return SAMLConfig{}, fmt.Errorf("store SAML signing key: %w", err)
 	}
-	cfg, found, err := loadSAMLKey(ctx, db, appKey)
+	cfg, found, err := loadSAMLKey(ctx, store, appKey)
 	if err == nil && !found {
 		err = errors.New("SAML signing key was not stored")
 	}
 	return cfg, err
 }
 
-func loadSAMLKey(ctx context.Context, db *gorm.DB, appKey string) (SAMLConfig, bool, error) {
-	var rows []models.SAMLSigningKey
-	if err := db.WithContext(ctx).Where("active").Limit(1).Find(&rows).Error; err != nil {
+func loadSAMLKey(ctx context.Context, store *database.DB, appKey string) (SAMLConfig, bool, error) {
+	row, found, err := store.GetActiveSAMLSigningKey(ctx)
+	if err != nil {
 		return SAMLConfig{}, false, fmt.Errorf("read SAML signing key: %w", err)
 	}
-	if len(rows) == 0 {
+	if !found {
 		return SAMLConfig{}, false, nil
 	}
-	cfg, err := openSAMLKey(appKey, rows[0])
+	cfg, err := openSAMLKey(appKey, row)
 	return cfg, err == nil, err
 }
 

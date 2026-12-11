@@ -8,7 +8,7 @@ import (
 )
 
 // Platform is a row of provider_platforms, with Provider Platforms' columns.
-// AccessKey holds the decrypted key once loaded through loadPlatforms; it is
+// AccessKey holds the decrypted key once the handlers have opened it; it is
 // never logged or returned to a caller, and a loaded platform is never saved
 // back whole, so the decrypted key can't reach the table.
 type Platform struct {

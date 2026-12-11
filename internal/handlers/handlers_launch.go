@@ -29,8 +29,8 @@ func validBrowserOrigin(raw string) bool {
 }
 
 func (s *server) handleLaunchConfigs(w http.ResponseWriter, r *http.Request) error {
-	rows := []models.LaunchConfig{}
-	if e := s.DB.WithContext(r.Context()).Find(&rows).Error; e != nil {
+	rows, e := s.store.GetLaunchConfigs(r.Context())
+	if e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, rows)
@@ -50,7 +50,7 @@ func (s *server) handleLaunchConfigSave(w http.ResponseWriter, r *http.Request) 
 	}
 	in.ActorID = callerClaims(r).UserID
 	in.UpdatedAt = time.Now()
-	if e := s.DB.WithContext(r.Context()).Save(&in).Error; e != nil {
+	if e := s.store.SaveLaunchConfig(r.Context(), &in); e != nil {
 		return e
 	}
 	if e := s.syncRedirectURIs(r.Context(), p); e != nil {
@@ -65,12 +65,7 @@ func (s *server) handleLaunchConfigSave(w http.ResponseWriter, r *http.Request) 
 // seated access to the course: the same rule My Learning lists by.
 func (s *server) residentHasCourse(r *http.Request, provider uint, course string) (bool, error) {
 	c := callerClaims(r)
-	var count int64
-	e := s.DB.WithContext(r.Context()).Table("lms_course_assignments a").Joins(currentAccessJoins).
-		Joins("JOIN users u ON u.id=a.user_id AND u.deleted_at IS NULL AND u.deactivated_at IS NULL").
-		Where("a.provider_id=? AND a.facility_id=? AND a.user_id=? AND a.course_id=? AND "+currentAccessWhere, provider, c.FacilityID, c.UserID, course).
-		Count(&count).Error
-	return count > 0, e
+	return s.store.ResidentHasCourse(r.Context(), provider, c.FacilityID, c.UserID, course)
 }
 
 // handleLaunch redirects the resident to the course in the LMS. Only the
@@ -87,8 +82,7 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 	}
 	course := r.PathValue("course")
 	ctx := r.Context()
-	db := s.DB.WithContext(ctx)
-	if _, e := residentPolicyRole(db, id, c.FacilityID); e != nil {
+	if _, e := residentPolicyRole(s.DB.WithContext(ctx), id, c.FacilityID); e != nil {
 		return e
 	}
 	allowed, e := s.residentHasCourse(r, id, course)
@@ -100,7 +94,7 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 	}
 	// Platforms whose students sign in with SAML are sent a signed
 	// assertion instead of a redirect.
-	if sp, found, e := s.samlServiceProviderFor(ctx, id); e != nil {
+	if sp, found, e := s.store.GetSAMLServiceProvider(ctx, id); e != nil {
 		return e
 	} else if found {
 		p, e := s.enabledPlatform(ctx, id)
@@ -109,15 +103,15 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 		}
 		return s.samlLaunch(w, r, p, sp, course)
 	}
-	var config models.LaunchConfig
-	if db.Where("provider_id=?", id).First(&config).Error != nil {
-		return fail("Staff must finish configuring platform launch")
+	config, e := s.store.GetLaunchConfig(ctx, id)
+	if e != nil {
+		return e
 	}
 	p, e := s.enabledPlatform(ctx, id)
 	if e != nil {
 		return fail("Platform sign-in is not configured")
 	}
-	account, found, e := accountFor(db, id, c.UserID)
+	account, found, e := s.store.GetResidentAccount(ctx, id, c.UserID)
 	if e != nil {
 		return e
 	}
@@ -178,7 +172,7 @@ func (s *server) handleCourseProgress(w http.ResponseWriter, r *http.Request) er
 		return fail("Platform unavailable")
 	}
 	unavailable := courseProgress{}
-	account, found, e := accountFor(s.DB.WithContext(ctx), id, c.UserID)
+	account, found, e := s.store.GetResidentAccount(ctx, id, c.UserID)
 	if e != nil || !found {
 		writeData(w, http.StatusOK, unavailable)
 		return nil

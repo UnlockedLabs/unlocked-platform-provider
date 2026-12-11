@@ -22,6 +22,7 @@ import (
 	"github.com/crewjam/saml"
 	dsig "github.com/russellhaering/goxmldsig"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
@@ -98,7 +99,7 @@ func TestPlatformStartedLaunch(t *testing.T) {
 
 	f.cfg.Registry = registry
 	f.cfg.Transport = metadataSite.Client().Transport
-	keys, err := LoadOrCreateSAMLKey(context.Background(), f.db, testAppKey)
+	keys, err := LoadOrCreateSAMLKey(context.Background(), database.NewDB(f.db), testAppKey)
 	if err != nil {
 		t.Fatal(err)
 	}
