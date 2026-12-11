@@ -122,6 +122,9 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 	if e != nil {
 		return e
 	}
+	if e := s.adoptOldAccountLocked(ctx, conn, id, c.UserID); e != nil {
+		return e
+	}
 	options := platformOptions(p)
 	options[canvas.OptionBrowserOrigin] = config.PublicOrigin
 	target, e := conn.LaunchStudent(ctx, providers.LaunchRequest{StudentID: account.ExternalUserID, CourseID: course, Options: options})

@@ -178,6 +178,9 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if pw, ok := body["password"].(string); ok {
 					u.Password = pw
 				}
+				if n, ok := body["id_number"].(string); ok {
+					u.IDNumber = n
+				}
 				write(200, f.listUser(u))
 				return
 			}
@@ -706,5 +709,105 @@ func TestAdapterUnconfigured(t *testing.T) {
 	}
 	if _, err := a.CreateStudent(context.Background(), student); !errors.Is(err, providers.ErrNotImplemented) {
 		t.Fatal(err)
+	}
+}
+
+// dashed is id as Provider Platforms saved it.
+func dashed(id string) string {
+	return id[:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:]
+}
+
+var oldStudent = providers.StudentRequest{ExternalID: identity, UserNumber: "42", Username: "lilly.gislason"}
+
+func TestAdoptStudent(t *testing.T) {
+	ctx := context.Background()
+	f, c := setup(t)
+	old := f.add(&fakeUser{Username: "lilly.gislason", IDNumber: "42", Password: "NOT_SPECIFIED"})
+	// Before it is taken over, the connector refuses the account.
+	if _, err := c.Enroll(ctx, class1, old.ID); err == nil {
+		t.Fatal("enrolled an account UnlockEd hasn't taken over")
+	}
+	got, err := c.AdoptStudent(ctx, dashed(old.ID), oldStudent)
+	if err != nil || got.ID != old.ID {
+		t.Fatal(got, err)
+	}
+	if old.IDNumber != "unlocked:"+identity || old.Username != "lilly.gislason" {
+		t.Fatalf("adopted %+v", old)
+	}
+	if again, err := c.AdoptStudent(ctx, old.ID, oldStudent); err != nil || again.ID != old.ID {
+		t.Fatal("adopting again:", again, err)
+	}
+	if _, err := c.Enroll(ctx, class1, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	launch, err := NewAdapter(c).LaunchStudent(ctx, providers.LaunchRequest{StudentID: old.ID, Options: providers.ProviderOptions{OptionBrowserOrigin: "https://kolibri.example"}})
+	if err != nil || launch.SignIn.Fields["username"] != "lilly.gislason" || launch.SignIn.Fields["password"] != old.Password {
+		t.Fatal(launch, err)
+	}
+	// Creating the resident's account finds the adopted one.
+	if created, err := c.CreateStudent(ctx, providers.StudentRequest{ExternalID: identity, UserNumber: "42", FirstName: "Lilly"}); err != nil || created.ID != old.ID {
+		t.Fatal(created, err)
+	}
+	if f.csrfMissing != 0 {
+		t.Fatalf("%d writes without CSRF token", f.csrfMissing)
+	}
+}
+
+func TestAdoptStudentRefusesAnotherResidentsAccount(t *testing.T) {
+	for name, u := range map[string]*fakeUser{
+		"other user number": {Username: "lilly.gislason", IDNumber: "43"},
+		"other username":    {Username: "someone.else", IDNumber: "42"},
+		"no identifier":     {Username: "lilly.gislason"},
+		"other marker":      {Username: "lilly.gislason", IDNumber: "unlocked:1b9d3c1e-6a0f-4c1a-9a55-2f5f8f9b7e21"},
+		"other facility":    {Username: "lilly.gislason", IDNumber: "42", Facility: other},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c := setup(t)
+			idNumber := u.IDNumber
+			f.add(u)
+			_, err := c.AdoptStudent(context.Background(), dashed(u.ID), oldStudent)
+			if !errors.Is(err, providers.ErrAccountNotResidents) {
+				t.Fatal(err)
+			}
+			if u.IDNumber != idNumber {
+				t.Fatal("changed the account", u.IDNumber)
+			}
+		})
+	}
+	// An account that already carries the resident's marker is another
+	// account of theirs.
+	f, c := setup(t)
+	old := f.add(&fakeUser{Username: "lilly.gislason", IDNumber: "42"})
+	f.add(&fakeUser{Username: "ue42", IDNumber: "unlocked:" + identity})
+	if _, err := c.AdoptStudent(context.Background(), dashed(old.ID), oldStudent); err == nil || old.IDNumber != "42" {
+		t.Fatal("adopted a second account", err)
+	}
+}
+
+func TestAdoptStudentRefusesNonLearners(t *testing.T) {
+	for name, u := range map[string]*fakeUser{
+		"coach":     {Username: "lilly.gislason", IDNumber: "42", Roles: []string{"coach"}},
+		"admin":     {Username: "lilly.gislason", IDNumber: "42", Roles: []string{"admin"}},
+		"superuser": {Username: "lilly.gislason", IDNumber: "42", Superuser: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c := setup(t)
+			f.add(u)
+			if _, err := c.AdoptStudent(context.Background(), dashed(u.ID), oldStudent); !errors.Is(err, providers.ErrAccountNotLearner) || u.IDNumber != "42" {
+				t.Fatal(err, u.IDNumber)
+			}
+		})
+	}
+	f, c := setup(t)
+	svc := f.users[0]
+	r := oldStudent
+	r.Username = "svc"
+	if _, err := c.AdoptStudent(context.Background(), dashed(svc.ID), r); !errors.Is(err, providers.ErrAccountNotLearner) {
+		t.Fatal("the service's own account:", err)
+	}
+	for name, bad := range map[string]string{"short": "abc", "not hex": dashed(strings.Repeat("z", 32))} {
+		if _, err := c.AdoptStudent(context.Background(), bad, oldStudent); err == nil {
+			t.Error(name, "accepted")
+		}
 	}
 }

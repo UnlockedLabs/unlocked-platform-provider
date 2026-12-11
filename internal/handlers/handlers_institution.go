@@ -85,8 +85,10 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 // created with no transaction open, and its link is committed right after:
 // an account created at the LMS is never forgotten when a later step fails.
 func (s *server) ensureAccount(ctx context.Context, p models.Platform, c providers.Connector, f, user, actor uint) error {
-	if _, found, e := s.store.GetResidentAccount(ctx, p.ID, user); e != nil || found {
+	if _, found, e := s.store.GetResidentAccount(ctx, p.ID, user); e != nil {
 		return e
+	} else if found {
+		return s.adoptOldAccount(ctx, c, p.ID, user)
 	}
 	res, e := s.store.GetActiveResident(ctx, user, f)
 	if e != nil {
@@ -120,6 +122,51 @@ func (s *server) ensureAccount(ctx context.Context, p models.Platform, c provide
 		}
 	}
 	return s.store.LinkCreatedAccount(context.WithoutCancel(ctx), f, &m)
+}
+
+// adoptOldAccount has the connector take over the resident's account that
+// Provider Platforms linked, before the service first uses it, and then
+// stores the link the way the connector reports the account, so a refused
+// account is checked again next time. Only Kolibri's need it. The caller
+// holds the resident's lock, so the platform call runs with no transaction
+// open.
+func (s *server) adoptOldAccount(ctx context.Context, c providers.Connector, provider, user uint) error {
+	a, ok := c.(providers.AccountAdopter)
+	if !ok {
+		return nil
+	}
+	stored, found, e := s.store.GetOldKolibriLink(ctx, provider, user)
+	if e != nil || !found {
+		return e
+	}
+	res, e := s.store.GetResident(ctx, user)
+	if e != nil {
+		return e
+	}
+	if res.KratosID == nil || *res.KratosID == "" {
+		return fail("Resident has no UnlockEd login identity")
+	}
+	adopted, e := a.AdoptStudent(ctx, stored, providers.StudentRequest{
+		ExternalID: *res.KratosID, UserNumber: strconv.FormatUint(uint64(res.ID), 10), Username: res.Username,
+	})
+	if e != nil {
+		return providerFailed(providers.OpCreateStudent, e, "The resident's LMS account could not be taken over")
+	}
+	return s.store.ConvertKolibriLink(context.WithoutCancel(ctx), provider, user, adopted.ID)
+}
+
+// adoptOldAccountLocked is adoptOldAccount for a caller without the
+// resident's lock. It takes the lock only for a link that still needs it.
+func (s *server) adoptOldAccountLocked(ctx context.Context, c providers.Connector, provider, user uint) error {
+	if _, ok := c.(providers.AccountAdopter); !ok {
+		return nil
+	}
+	if _, found, e := s.store.GetOldKolibriLink(ctx, provider, user); e != nil || !found {
+		return e
+	}
+	return s.store.WithResidentLock(ctx, provider, user, func() error {
+		return s.adoptOldAccount(ctx, c, provider, user)
+	})
 }
 
 func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) error {
@@ -388,6 +435,9 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 				continue
 			}
 			if row.State != "inactive" {
+				if e := s.adoptOldAccount(ctx, conn, p.ID, user); e != nil {
+					return "", e
+				}
 				verified, e := conn.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: row.StudentID, CourseID: row.CourseID, EnrollmentID: row.ID, State: "inactive"})
 				if e != nil || verified.State != "inactive" {
 					if e != nil {

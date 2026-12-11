@@ -301,6 +301,9 @@ func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, 
 					request.Options = providers.ProviderOptions{RestrictionReferenceOption: role}
 				}
 			}
+			if e := w.s.adoptOldAccount(ctx, c, o.ProviderID, res.UserID); e != nil {
+				return e
+			}
 			result, e := c.ChangeEnrollmentState(ctx, request)
 			if errors.Is(e, providers.ErrPlatformRefusedWithdrawal) {
 				result, e = w.deactivateInstead(ctx, o, c, res.UserID, enrollment.StudentID)

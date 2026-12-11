@@ -119,7 +119,16 @@ Settings, all from the environment:
   serves a page that posts it to Kolibri's sign-in. The password works until
   the resident's next launch sets another; changing it sooner would sign them
   out, since Kolibri ends a user's sessions when their password changes.
-  UnlockEd stores no Kolibri passwords.
+  UnlockEd stores no Kolibri passwords. A resident's account is created as
+  `ue<user ID>`, with Identifier `unlocked:<login identity>`, and the
+  service changes only learner accounts carrying that Identifier. An
+  account Provider Platforms created (Identifier the UnlockEd user ID,
+  username the UnlockEd username, link saved with dashes) is taken over the
+  first time the service enrolls, launches or withdraws the resident: if
+  it's a learner carrying both, it gets the Identifier and keeps its
+  username, and the link is saved as Kolibri lists the account. Any other
+  account is refused for review. Until then the sweep already matches the
+  resident's class memberships to them.
 - **Deleted and moved residents:** when core deletes a resident or moves
   them to another facility, the worker ends their access at the old facility
   as End access would. A deleted resident's account links are removed once

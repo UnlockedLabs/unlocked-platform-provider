@@ -19,6 +19,13 @@ workflow checks for:
 - `SuspendRemoves` (`connector.go`): the platform has no suspended enrollment
   (Kolibri: suspending removes the class membership), so a resume recreates
   the enrollment instead of looking for it.
+- `AccountAdopter` (`connector.go`): Provider Platforms created and linked
+  the platform's accounts its own way (Kolibri). Before first using such a
+  link, the workflow calls `AdoptStudent` with the stored ID and the
+  resident's details. It takes the account over only when it's a learner
+  carrying those details, and returns its ID as the connector uses it, which
+  the workflow saves in place of the old one. Otherwise it returns
+  `ErrAccountNotResidents` or `ErrAccountNotLearner` and changes nothing.
 
 `registry.go` holds provider `Registration`s and the immutable `Registry`.
 `Supports` checks an adapter's runtime `SupportedOperations`.

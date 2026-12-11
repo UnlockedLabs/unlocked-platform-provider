@@ -117,6 +117,67 @@ func existing(marked []account, facility string) (providers.ProvisionedUser, err
 	return providers.ProvisionedUser{ID: marked[0].ID}, nil
 }
 
+// AdoptStudent takes over an account Provider Platforms created: it saved
+// the ID with dashes, and set the Identifier to the resident's UnlockEd user
+// number and the username to their UnlockEd username. Only a plain learner
+// carrying both of r's is given r's marker; its username stays, since a
+// launch signs in with whatever username the account has.
+func (c *Client) AdoptStudent(ctx context.Context, stored string, r providers.StudentRequest) (providers.ProvisionedUser, error) {
+	id := strings.ToLower(strings.ReplaceAll(stored, "-", ""))
+	if !kolibriID.MatchString(id) || !residentIdentity.MatchString(r.ExternalID) || !userNumber.MatchString(r.UserNumber) || r.Username == "" {
+		return providers.ProvisionedUser{}, errors.New("Invalid Kolibri account link")
+	}
+	marker := markerPrefix + r.ExternalID
+	a, err := c.account(ctx, id)
+	if err != nil {
+		return providers.ProvisionedUser{}, err
+	}
+	if len(a.Roles) > 0 || a.IsSuperuser || strings.EqualFold(a.Username, c.username) {
+		return providers.ProvisionedUser{}, providers.ErrAccountNotLearner
+	}
+	if a.IDNumber == marker {
+		return providers.ProvisionedUser{ID: id}, nil
+	}
+	if a.IDNumber != r.UserNumber || a.Username != r.Username {
+		return providers.ProvisionedUser{}, providers.ErrAccountNotResidents
+	}
+	marked, _, err := c.scan(ctx, marker, "")
+	if err != nil {
+		return providers.ProvisionedUser{}, err
+	}
+	if len(marked) > 0 {
+		return providers.ProvisionedUser{}, errSeveral
+	}
+	status, _, err := c.call(ctx, http.MethodPatch, "/api/auth/facilityuser/"+id+"/", map[string]string{"id_number": marker})
+	if err == nil && status == http.StatusForbidden {
+		return providers.ProvisionedUser{}, errForbidden
+	}
+	if err == nil && !settledByReading(status) {
+		return providers.ProvisionedUser{}, errors.New("Kolibri didn't take the resident's account over")
+	}
+	if a, err = c.account(ctx, id); err != nil {
+		return providers.ProvisionedUser{}, err
+	}
+	if a.IDNumber != marker || !a.resident(c.facility) {
+		return providers.ProvisionedUser{}, errors.New("Kolibri didn't confirm taking the resident's account over")
+	}
+	return providers.ProvisionedUser{ID: id}, nil
+}
+
+// account reads the facility's account id; one elsewhere, or none, isn't the
+// resident's.
+func (c *Client) account(ctx context.Context, id string) (account, error) {
+	var a account
+	found, err := c.getJSON(ctx, "/api/auth/facilityuser/"+id+"/", &a)
+	if err != nil {
+		return account{}, err
+	}
+	if !found || a.ID != id || a.Facility != c.facility {
+		return account{}, providers.ErrAccountNotResidents
+	}
+	return a, nil
+}
+
 func (c *Client) residentAccount(ctx context.Context, id string) error {
 	var a account
 	found, err := c.getJSON(ctx, "/api/auth/facilityuser/"+id+"/", &a)

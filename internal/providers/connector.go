@@ -19,6 +19,14 @@ var ErrEnrollmentNotFound = errors.New("enrollment not found")
 // student enrollment isn't converted to the resident role (see CONNECTORS.md).
 var ErrStaffEnrollment = errors.New("student also has a staff enrollment in the course")
 
+// ErrAccountNotResidents is AdoptStudent's answer when the linked account
+// doesn't carry the resident's details, and ErrAccountNotLearner when it
+// administers or teaches on the platform or is the service's own account.
+var (
+	ErrAccountNotResidents = errors.New("the linked account doesn't carry the resident's details")
+	ErrAccountNotLearner   = errors.New("the linked account isn't a learner account")
+)
+
 // Operation names a Connector method.
 type Operation string
 
@@ -90,6 +98,15 @@ type LaunchConnector interface {
 
 type ProgressConnector interface {
 	ReadProgress(context.Context, LearningRecordQuery) (LearningProgress, error)
+}
+
+// AccountAdopter is implemented by connectors whose platform has accounts
+// Provider Platforms created and linked in its own way. Before the service
+// first uses such a link, AdoptStudent checks that the account stored is r's
+// and takes it over, so the connector's other calls accept it, and returns
+// its ID in the form the connector uses.
+type AccountAdopter interface {
+	AdoptStudent(ctx context.Context, stored string, r StudentRequest) (ProvisionedUser, error)
 }
 
 // PasswordSignIn is implemented by connectors whose launches sign the

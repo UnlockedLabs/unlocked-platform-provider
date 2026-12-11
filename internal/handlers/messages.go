@@ -68,9 +68,12 @@ var ruleMessages = map[error]string{
 }
 
 // providerMessages word what a platform refuses for a reason that retrying
-// won't change. Only Essential Education refuses a withdrawal this way.
+// won't change: Essential Education refusing a withdrawal, and Kolibri
+// accounts Provider Platforms linked that UnlockEd won't take over.
 var providerMessages = map[error]string{
 	providers.ErrPlatformRefusedWithdrawal: "Essential Education won't remove this course while the resident has a course only a sign-in can add. End the resident's access, or ask Essential Education to remove the course.",
+	providers.ErrAccountNotResidents:       "The Kolibri account linked to this resident by Provider Platforms isn't theirs: its Identifier isn't their UnlockEd user ID, or its username isn't their UnlockEd username. UnlockEd won't use it. Review the account in Kolibri and the resident's account link.",
+	providers.ErrAccountNotLearner:         "The Kolibri account linked to this resident by Provider Platforms is an admin, a coach or the service's own account. UnlockEd won't use it. Review the account in Kolibri and the resident's account link.",
 }
 
 // accessEndedNote is left on a resident's suspensions and resumes that

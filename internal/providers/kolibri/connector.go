@@ -111,6 +111,13 @@ func (a *Adapter) CreateStudent(ctx context.Context, r providers.StudentRequest)
 	return a.client.CreateStudent(ctx, r)
 }
 
+func (a *Adapter) AdoptStudent(ctx context.Context, stored string, r providers.StudentRequest) (providers.ProvisionedUser, error) {
+	if a.client == nil {
+		return providers.ProvisionedUser{}, a.UnimplementedError(providers.OpCreateStudent)
+	}
+	return a.client.AdoptStudent(ctx, stored, r)
+}
+
 func (a *Adapter) ListCourses(ctx context.Context, _ providers.CourseQuery) ([]providers.Course, error) {
 	if a.client == nil {
 		return nil, a.UnimplementedError(providers.OpListCourses)
@@ -183,6 +190,7 @@ var (
 	_ providers.Connector      = (*Adapter)(nil)
 	_ providers.SuspendRemoves = (*Adapter)(nil)
 	_ providers.PasswordSignIn = (*Adapter)(nil)
+	_ providers.AccountAdopter = (*Adapter)(nil)
 
 	_ providers.RestrictionsDrift = (*Adapter)(nil)
 )
