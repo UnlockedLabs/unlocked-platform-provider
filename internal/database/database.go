@@ -20,7 +20,7 @@ import (
 const Schema = "provider"
 
 // versionTable is the goose ledger Provider Platforms used. It's qualified
-// because migrations 00003 and 00004 narrow search_path to provider.
+// because migration 00002 narrows search_path to provider.
 const versionTable = "public.goose_db_version_providerplatforms"
 
 //go:embed migrations/*.sql
@@ -63,7 +63,7 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 // development database only: Provider Platforms shares the ledger and knows
 // only its own migrations, so core's `make migrate-fresh` runs this before
 // Provider Platforms' reset. It sets platform_provider.drop_workflow, which
-// 00003's rollback otherwise refuses, on db's one connection.
+// 00002's rollback otherwise refuses, on db's one connection.
 func Reset(ctx context.Context, db *sql.DB) error {
 	db.SetMaxOpenConns(1)
 	if _, err := db.ExecContext(ctx, "SET platform_provider.drop_workflow = 'on'"); err != nil {

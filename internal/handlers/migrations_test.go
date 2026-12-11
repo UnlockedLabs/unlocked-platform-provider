@@ -30,12 +30,12 @@ func TestMigrationsResetAndRunAgain(t *testing.T) {
 	}
 }
 
-// TestWorkflowRollbackIsRefusedOutsideAReset checks 00003 still refuses to
+// TestWorkflowRollbackIsRefusedOutsideAReset checks 00002 still refuses to
 // roll back on an ordinary connection, so its records can't be dropped by
 // accident.
 func TestWorkflowRollbackIsRefusedOutsideAReset(t *testing.T) {
 	_, _, raw := testDB(t)
-	err := database.RollbackTo(context.Background(), raw, 2)
+	err := database.RollbackTo(context.Background(), raw, 1)
 	if err == nil || !strings.Contains(err.Error(), "Export and explicitly migrate LMS workflow state") {
 		t.Fatal(err)
 	}

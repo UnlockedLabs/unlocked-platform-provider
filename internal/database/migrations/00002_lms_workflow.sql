@@ -1,15 +1,24 @@
 -- +goose Up
--- Goose runs each migration in one transaction; unqualified names resolve to
--- the provider schema.
-SET LOCAL search_path = provider;
--- The LMS workflow tables from UnlockEd core's uncommitted migrations
--- 00079-00084, in their final state (00082 and 00083 widened check
--- constraints that are written here already widened). Platforms are
--- provider.provider_platforms; residents and facilities are core's. Foreign
--- keys cross schemas the way UnlockEd's own services' do.
+-- The Learning Platforms tables. Platforms are provider.provider_platforms;
+-- residents and facilities are core's, which the provider role reads. Goose
+-- runs this in one transaction, so a failure leaves the database as it was.
+--
+-- Each foreign key onto users and facilities briefly locks that table. If a
+-- long query holds one first, this gives up instead of queueing every later
+-- query behind it; the transaction rolls back and the migration can run
+-- again.
+SET LOCAL lock_timeout = '5s';
 
--- 00079: course approvals, enforcement settings, resident assignments,
--- suspend/resume operations and their history.
+-- Subscriptions, seats and approvals are scoped to facilities.
+GRANT SELECT ON public.facilities TO provider;
+
+-- Unqualified names resolve to the provider schema.
+SET LOCAL search_path = provider;
+
+-- Course approvals, enforcement settings, resident assignments,
+-- suspend/resume operations and their history. A recheck operation is a
+-- withdrawn course's suspension queued again by the sweep, to find
+-- enrollments made at the platform since; it waits behind new work.
 CREATE TABLE lms_course_policies (
  id bigserial PRIMARY KEY, provider_id bigint NOT NULL REFERENCES provider.provider_platforms(id),
  facility_id bigint NOT NULL REFERENCES public.facilities(id), course_id text NOT NULL,
@@ -39,7 +48,8 @@ CREATE TABLE lms_course_operations (
  revision integer NOT NULL, actor_id bigint NOT NULL REFERENCES public.users(id),
  status text NOT NULL DEFAULT 'pending', attempts integer NOT NULL DEFAULT 0, message text NOT NULL DEFAULT '',
  unresolved integer NOT NULL DEFAULT 0, next_at timestamptz NOT NULL DEFAULT now(),
- updated_at timestamptz NOT NULL DEFAULT now(), created_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(), created_at timestamptz NOT NULL DEFAULT now(),
+ recheck boolean NOT NULL DEFAULT false
 );
 CREATE INDEX lms_course_operations_pending ON lms_course_operations(status,next_at);
 CREATE TABLE lms_course_events (
@@ -49,7 +59,7 @@ CREATE TABLE lms_course_events (
  action text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- 00083: subscriptions (the purchased agreement) and the institutions each covers.
+-- Subscriptions (the purchased agreement) and the institutions each covers.
 CREATE TABLE lms_subscriptions (
  id bigserial PRIMARY KEY, provider_id bigint NOT NULL REFERENCES provider.provider_platforms(id),
  customer_reference text NOT NULL DEFAULT '', contract_reference text NOT NULL DEFAULT '',
@@ -68,7 +78,7 @@ CREATE TABLE lms_subscription_facilities (
  PRIMARY KEY(subscription_id,facility_id)
 );
 
--- 00080 + 00083: institution seat allocations funded by a subscription.
+-- Institution seat allocations funded by a subscription, and resident seats.
 CREATE TABLE lms_allocations (
  id bigserial PRIMARY KEY, provider_id bigint NOT NULL REFERENCES provider.provider_platforms(id),
  facility_id bigint NOT NULL REFERENCES public.facilities(id), quantity integer NOT NULL CHECK(quantity >= 0),
@@ -78,7 +88,6 @@ CREATE TABLE lms_allocations (
  subscription_id bigint REFERENCES lms_subscriptions(id),
  UNIQUE(provider_id,facility_id)
 );
--- 00080 + 00082: resident seats, including the 'ending' closure state.
 CREATE TABLE lms_seat_assignments (
  id bigserial PRIMARY KEY, allocation_id bigint NOT NULL REFERENCES lms_allocations(id),
  user_id bigint NOT NULL REFERENCES public.users(id),
@@ -96,14 +105,14 @@ CREATE TABLE lms_enrollment_requests (
  UNIQUE(provider_id,facility_id,user_id,course_id)
 );
 
--- 00081: the resident-facing browser origin a launch must redirect to.
+-- The resident-facing browser origin a launch must redirect to.
 CREATE TABLE lms_launch_configs (
  provider_id bigint PRIMARY KEY REFERENCES provider.provider_platforms(id), public_origin text NOT NULL,
  actor_id bigint NOT NULL REFERENCES public.users(id), updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- 00084: resident feature restrictions per allocation and their history.
--- role_id holds the provider's reference for the applied restrictions.
+-- Resident feature restrictions per allocation and their history. role_id
+-- holds the provider's reference for the applied restrictions.
 CREATE TABLE lms_resident_policies (
  allocation_id bigint PRIMARY KEY REFERENCES lms_allocations(id),
  discussions text NOT NULL CHECK(discussions IN ('off','read_only','participate')),
@@ -121,12 +130,84 @@ CREATE TABLE lms_resident_policy_events (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- The organizational unit in the provider that a facility's residents belong
+-- to: an Essential Education school ID, a Brightspace org unit, and so on.
+-- Accounts the connector creates for the facility's residents are placed
+-- there. One per platform and facility.
+CREATE TABLE lms_facility_org_units (
+ provider_id bigint NOT NULL REFERENCES provider.provider_platforms(id),
+ facility_id bigint NOT NULL REFERENCES public.facilities(id),
+ org_unit_id text NOT NULL,
+ actor_id bigint NOT NULL REFERENCES public.users(id),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (provider_id, facility_id)
+);
+
+-- A platform whose students sign in through UnlockEd as a SAML identity
+-- provider: the platform's service provider entity ID and the assertion
+-- consumer service URL UnlockEd posts signed assertions to. Both come from
+-- the platform (for Essential Education, from its support team). A platform
+-- that signs its sign-in requests (Essential Education) is checked against
+-- the signing certificates read from its metadata; the service re-reads the
+-- metadata every few hours so a replaced certificate is picked up, and keeps
+-- the last good certificates when a read fails.
+CREATE TABLE lms_saml_service_providers (
+ provider_id bigint PRIMARY KEY REFERENCES provider.provider_platforms(id),
+ entity_id text NOT NULL UNIQUE CHECK(length(entity_id) BETWEEN 1 AND 512),
+ acs_url text NOT NULL CHECK(length(acs_url) BETWEEN 1 AND 2048),
+ actor_id bigint NOT NULL REFERENCES public.users(id),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ metadata_url text NOT NULL DEFAULT '' CHECK(length(metadata_url) <= 2048),
+ signing_certificates text NOT NULL DEFAULT '',
+ metadata_read_at timestamptz,
+ metadata_tried_at timestamptz
+);
+
+-- UnlockEd's SAML identity provider signing key, generated by the service the
+-- first time it starts against this database, as Hydra generates its own
+-- signing keys. Each deployment (each state) has its own; nothing is supplied
+-- in configuration. The private key is sealed with AES-256-GCM under a key
+-- derived from APP_KEY, with the certificate as associated data, so it is
+-- never stored readable and can't be paired with another certificate. The
+-- certificate is public: it's what platforms receive in UnlockEd's metadata.
+-- One key is active; the partial unique index keeps two instances starting at
+-- once from each creating one.
+CREATE TABLE lms_saml_signing_keys (
+ id bigserial PRIMARY KEY,
+ certificate bytea NOT NULL,
+ sealed_private_key bytea NOT NULL,
+ not_after timestamptz NOT NULL,
+ active boolean NOT NULL DEFAULT true,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX lms_saml_signing_keys_one_active ON lms_saml_signing_keys(active) WHERE active;
+
+-- The course a resident last chose in UnlockEd on a platform that starts its
+-- own SAML sign-ins (Essential Education). Launching sends the resident to
+-- the platform, which then asks UnlockEd who they are; the sign-in names
+-- this course first so the platform opens it. One row per resident and
+-- platform, used once and only while fresh.
+CREATE TABLE lms_saml_launches (
+ provider_id bigint NOT NULL REFERENCES provider.provider_platforms(id),
+ user_id bigint NOT NULL REFERENCES public.users(id),
+ course_id text NOT NULL CHECK(length(course_id) BETWEEN 1 AND 255),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (provider_id, user_id)
+);
+
+-- The signed SAML sign-in requests UnlockEd has answered, kept until they'd
+-- expire anyway, so a captured request can't be answered twice. Shared by
+-- every serve instance.
+CREATE TABLE lms_saml_request_replays (
+ key text PRIMARY KEY CHECK(length(key) BETWEEN 1 AND 2048),
+ expires_at timestamptz NOT NULL
+);
+
 -- +goose Down
--- Deliberately refuse automatic rollback, as the original migrations did:
--- approvals, seats, subscription evidence, restriction policy and their
--- history must not be silently discarded. Only a development reset (app
--- migrate-reset, which runs only with APP_ENV=dev) sets
--- platform_provider.drop_workflow and drops them.
+-- Rollback is refused: approvals, seats, subscription evidence, restriction
+-- policy and their history must not be silently discarded. Only a
+-- development reset (app migrate-reset, which runs only with APP_ENV=dev)
+-- sets platform_provider.drop_workflow and drops them.
 -- +goose StatementBegin
 DO $$ BEGIN
  IF current_setting('platform_provider.drop_workflow', true) IS DISTINCT FROM 'on' THEN
@@ -134,9 +215,13 @@ DO $$ BEGIN
  END IF;
 END $$;
 -- +goose StatementEnd
+SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = provider;
-DROP TABLE lms_resident_policy_events, lms_resident_policies, lms_launch_configs,
+DROP TABLE lms_saml_request_replays, lms_saml_launches, lms_saml_signing_keys,
+ lms_saml_service_providers, lms_facility_org_units,
+ lms_resident_policy_events, lms_resident_policies, lms_launch_configs,
  lms_enrollment_requests, lms_seat_assignments, lms_allocations,
  lms_subscription_facilities, lms_subscriptions, lms_course_events,
  lms_course_operations, lms_course_assignments, lms_course_settings,
  lms_course_policies;
+REVOKE SELECT ON public.facilities FROM provider;
