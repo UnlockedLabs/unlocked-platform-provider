@@ -160,3 +160,102 @@ func TestEnrollmentDatabaseFailureIsNotAUserMessage(t *testing.T) {
 		t.Fatalf("end access: got %d %q, want a 500", code, msg)
 	}
 }
+
+// TestWorkerCallsThePlatformWithNoFacilityLock checks the worker's suspend
+// and resume make their platform calls holding the resident's lock but not
+// the facility's scope lock.
+func TestWorkerCallsThePlatformWithNoFacilityLock(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
+		t.Fatal(code, msg)
+	}
+	calls := map[providers.Operation]int{}
+	var underFacilityLock, withoutResidentLock []providers.Operation
+	f.lms.duringCall = func(op providers.Operation) {
+		calls[op]++
+		if lockHeld(t, f.owner, "lms-access/1/1") {
+			underFacilityLock = append(underFacilityLock, op)
+		}
+		if op == providers.OpChangeEnrollmentState && !lockHeld(t, f.owner, "lms-resident/1/101") {
+			withoutResidentLock = append(withoutResidentLock, op)
+		}
+	}
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	w := f.worker()
+	w.ProcessOne(context.Background())
+	f.approve("5")
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
+	w.ProcessOne(context.Background())
+	if n := f.count("lms_course_operations", "status='confirmed'"); n != 2 {
+		t.Fatalf("%d operations confirmed, want 2", n)
+	}
+	if calls[providers.OpChangeEnrollmentState] != 2 || calls[providers.OpListEnrollments] != 2 {
+		t.Fatalf("calls: %v", calls)
+	}
+	if len(underFacilityLock) > 0 || len(withoutResidentLock) > 0 {
+		t.Fatalf("called with the facility lock held: %v; without the resident's lock: %v", underFacilityLock, withoutResidentLock)
+	}
+}
+
+// TestResumeWithdrawnDuringThePlatformCallIsRecorded checks a resume the
+// platform made while the course was withdrawn is recorded, not lost, and
+// cancelled; the withdrawal's suspension then closes it.
+func TestResumeWithdrawnDuringThePlatformCallIsRecorded(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
+		t.Fatal(code, msg)
+	}
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	w := f.worker()
+	w.ProcessOne(context.Background())
+	f.approve("5")
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
+	f.lms.duringCall = func(op providers.Operation) {
+		if op == providers.OpChangeEnrollmentState {
+			f.lms.duringCall = nil
+			f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+		}
+	}
+	w.ProcessOne(context.Background())
+	var op models.CourseOperation
+	f.db.Where("action='resume'").Take(&op)
+	if op.Status != "cancelled" {
+		t.Fatalf("resume: %+v", op)
+	}
+	var a models.CourseAssignment
+	f.db.Where("user_id=101 AND course_id='5'").Take(&a)
+	if a.Desired != "inactive" || a.Observed != "active" || f.lms.state(a.EnrollmentID) != "active" {
+		t.Fatalf("platform's resume not recorded: %+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	}
+	w.ProcessOne(context.Background())
+	f.db.Where("id=?", a.ID).Take(&a)
+	if a.Observed != "inactive" || f.lms.state(a.EnrollmentID) != "inactive" {
+		t.Fatalf("withdrawal didn't suspend the resumed enrollment: %+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	}
+}
+
+// TestWorkerDatabaseFailureIsNotAUserMessage checks a table the worker can't
+// read is stored as the generic retry message, not the message for a course
+// decision that isn't there.
+func TestWorkerDatabaseFailureIsNotAUserMessage(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
+		t.Fatal(code, msg)
+	}
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	coreExec(t, f.owner, "ALTER TABLE provider.lms_course_policies RENAME TO lms_course_policies_gone")
+	if !f.worker().ProcessOne(context.Background()) {
+		t.Fatal("no operation processed")
+	}
+	var op models.CourseOperation
+	f.db.Where("action='suspend'").Take(&op)
+	if op.Status != "failed" || op.Message != "The operation could not be completed; retry required" {
+		t.Fatalf("%+v", op)
+	}
+}
