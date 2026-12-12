@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -424,5 +425,45 @@ func TestResumeSupersededDuringThePlatformCallIsClosed(t *testing.T) {
 	w.ProcessOne(context.Background())
 	if a = f.lmsAssignment(101, "5"); a.Observed != "inactive" || f.lms.state(a.EnrollmentID) != "inactive" {
 		t.Fatalf("not closed: %+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	}
+}
+
+// TestPasswordLaunchWaitsForEndingAccess checks a launch that sets a
+// one-time password (Kolibri) waits for the resident's lock and checks the
+// course again: access that ended meanwhile, which replaced the password to
+// sign the resident out, isn't followed by a new working password.
+func TestPasswordLaunchWaitsForEndingAccess(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
+		t.Fatal(code, msg)
+	}
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": lmsOrigin})
+	f.lms.signIn = &providers.SignInForm{Action: lmsOrigin + "/api/auth/session/", Fields: map[string]string{"username": "ue101", "password": "pw"}}
+
+	held, err := f.owner.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	if _, err := held.ExecContext(t.Context(), `SELECT pg_advisory_lock(hashtextextended('lms-resident/1/101',0))`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- f.raw(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch") }()
+	time.Sleep(500 * time.Millisecond)
+	f.lms.mu.Lock()
+	early := f.lms.lastLaunch.StudentID
+	f.lms.mu.Unlock()
+	if early != "" {
+		t.Fatal("the password was set while another held the resident's lock")
+	}
+	// Access ends while the launch waits.
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	_, _ = held.ExecContext(t.Context(), `SELECT pg_advisory_unlock(hashtextextended('lms-resident/1/101',0))`)
+	w := <-done
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "This course has not been approved and assigned to you") || f.lms.lastLaunch.StudentID != "" {
+		t.Fatalf("%d %s launched=%q", w.Code, w.Body, f.lms.lastLaunch.StudentID)
 	}
 }

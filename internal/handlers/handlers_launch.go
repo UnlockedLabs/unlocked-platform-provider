@@ -141,25 +141,49 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 			return fail("Staff must finish setting up resident sign-in for this platform")
 		}
 	}
-	account, found, e := s.store.GetResidentAccount(ctx, id, c.UserID)
-	if e != nil {
-		return e
-	}
-	if !found {
-		return fail("Your LMS account link is not ready")
-	}
 	conn, e := s.connector(p, providers.OpLaunchStudent)
 	if e != nil {
 		return e
 	}
-	if e := s.adoptOldAccountLocked(ctx, conn, id, c.UserID); e != nil {
-		return e
+	var account models.UserMapping
+	var target providers.LaunchResult
+	prepare := func(adopt func() error) error {
+		if e := adopt(); e != nil {
+			return e
+		}
+		var found bool
+		var e error
+		if account, found, e = s.store.GetResidentAccount(ctx, id, c.UserID); e != nil {
+			return e
+		}
+		if !found {
+			return fail("Your LMS account link is not ready")
+		}
+		options := platformOptions(p)
+		options[canvas.OptionBrowserOrigin] = config.PublicOrigin
+		if target, e = conn.LaunchStudent(ctx, providers.LaunchRequest{StudentID: account.ExternalUserID, CourseID: course, Options: options}); e != nil {
+			return providerFailed(providers.OpLaunchStudent, e, "Platform launch could not be prepared")
+		}
+		return nil
 	}
-	options := platformOptions(p)
-	options[canvas.OptionBrowserOrigin] = config.PublicOrigin
-	target, e := conn.LaunchStudent(ctx, providers.LaunchRequest{StudentID: account.ExternalUserID, CourseID: course, Options: options})
+	if _, password := conn.(providers.PasswordSignIn); password {
+		// Ending access replaces the password to sign the resident out, so
+		// the new one is set holding the resident's lock, once the course is
+		// checked again: access can't end between the check and the password.
+		e = s.store.WithResidentLock(ctx, id, c.UserID, func() error {
+			if allowed, e := s.residentHasCourse(r, id, course); e != nil || !allowed {
+				if e != nil {
+					return e
+				}
+				return fail("This course has not been approved and assigned to you")
+			}
+			return prepare(func() error { return s.adoptOldAccount(ctx, conn, id, c.UserID) })
+		})
+	} else {
+		e = prepare(func() error { return s.adoptOldAccountLocked(ctx, conn, id, c.UserID) })
+	}
 	if e != nil {
-		return providerFailed(providers.OpLaunchStudent, e, "Platform launch could not be prepared")
+		return e
 	}
 	expected, _ := url.Parse(config.PublicOrigin)
 	actual, e := url.Parse(target.URL)
