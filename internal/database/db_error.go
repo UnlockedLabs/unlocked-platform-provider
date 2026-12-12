@@ -81,6 +81,7 @@ var (
 	ErrAccountLinkedElsewhere    = errors.New("account linked to another resident")
 	ErrAccountLinkChanged        = errors.New("account link changed while ending access")
 	ErrAccountLinkUnreconciled   = errors.New("confirmed enrollment has no account link")
+	ErrCheckRunning              = errors.New("platform check already running")
 	ErrAgreementRequired         = errors.New("allocation has no agreement")
 	ErrAgreementOtherPlatform    = errors.New("agreement is not for this platform")
 	ErrAgreementMoved            = errors.New("agreement moved to another platform")

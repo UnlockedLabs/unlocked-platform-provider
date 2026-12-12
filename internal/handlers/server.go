@@ -169,6 +169,8 @@ func (s *server) routes(mux *http.ServeMux) {
 	s.handle(mux, "DELETE /api/platform-provider/platforms/{id}", systemAdmin, s.handlePlatformDelete)
 	s.handle(mux, "GET /api/platform-provider/subscriptions", systemAdmin, s.handleSubscriptions)
 	s.handle(mux, "POST /api/platform-provider/subscriptions/test", systemAdmin, s.handleSetupCheck)
+	s.handle(mux, "GET /api/platform-provider/providers/{id}/checks", systemAdmin, s.handlePlatformCheck)
+	s.handle(mux, "POST /api/platform-provider/providers/{id}/checks", systemAdmin, s.handlePlatformCheckRun)
 	s.handle(mux, "PUT /api/platform-provider/subscriptions", systemAdmin, s.handleSubscriptionSave)
 	s.handle(mux, "GET /api/platform-provider/allocations", systemAdmin, s.handleAllocations)
 	s.handle(mux, "PUT /api/platform-provider/allocations", systemAdmin, s.handleAllocationSave)

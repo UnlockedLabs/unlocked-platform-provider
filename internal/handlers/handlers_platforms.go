@@ -329,6 +329,7 @@ func (s *server) handlePlatformCreate(w http.ResponseWriter, r *http.Request) er
 	if err := s.store.CreatePlatform(r.Context(), &p); err != nil {
 		return err
 	}
+	s.requestPlatformCheck(r.Context(), p.ID)
 	created, _, err := s.anyPlatform(r.Context(), p.ID)
 	if err != nil {
 		return err
@@ -379,6 +380,7 @@ func (s *server) handlePlatformUpdate(w http.ResponseWriter, r *http.Request) er
 	if err := s.store.UpdatePlatform(r.Context(), existing, in.BaseURL, changes); err != nil {
 		return err
 	}
+	s.requestPlatformCheck(r.Context(), existing.ID)
 	updated, _, err := s.anyPlatform(r.Context(), existing.ID)
 	if err != nil {
 		return err

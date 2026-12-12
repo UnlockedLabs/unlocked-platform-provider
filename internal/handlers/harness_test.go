@@ -150,6 +150,8 @@ type fakeLMS struct {
 	lastStudent providers.StudentRequest
 	lastLaunch  providers.LaunchRequest
 	signIn      *providers.SignInForm
+	// duringCheck, when set, runs while a connection test is in progress.
+	duringCheck func(context.Context)
 }
 
 func newFakeLMS() *fakeLMS {
@@ -175,7 +177,13 @@ func (f *fakeLMS) during(op providers.Operation) {
 
 func (f *fakeLMS) SupportedOperations() []providers.Operation { return f.ops }
 
-func (f *fakeLMS) CheckConfiguration(_ context.Context, r providers.SetupRequest) ([]providers.SetupCheck, error) {
+func (f *fakeLMS) CheckConfiguration(ctx context.Context, r providers.SetupRequest) ([]providers.SetupCheck, error) {
+	f.mu.Lock()
+	during := f.duringCheck
+	f.mu.Unlock()
+	if during != nil {
+		during(ctx)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastSetup = r

@@ -192,33 +192,59 @@ func (c *Client) Users(ctx context.Context) ([]providers.User, error) {
 	return result, nil
 }
 
-// CheckSetup reads schools, their products and students. It changes nothing
-// in Essential Education.
-func (c *Client) CheckSetup(ctx context.Context) []providers.SetupCheck {
+// maxCheckedSchools bounds the schools a connection test reads.
+const maxCheckedSchools = 25
+
+// CheckSetup checks the token can read students (one page) and each mapped
+// school's seat usage and products. It reads no more than that, so it can run
+// after every save and daily, and changes nothing in Essential Education.
+func (c *Client) CheckSetup(ctx context.Context, schools []string) []providers.SetupCheck {
 	checks := []providers.SetupCheck{}
-	schools, err := c.Schools(ctx)
 	switch {
-	case err != nil:
-		checks = append(checks,
-			providers.SetupCheck{ID: "schools", Label: "Essential Education schools", Status: "fail", Message: "Schools could not be read from the district's users and classes. Check the API base URL, API token, TLS trust and token access."},
-			providers.SetupCheck{ID: "courses", Label: "Essential Education products", Status: "not_tested", Message: "Products are read per school; no school could be read."})
 	case len(schools) == 0:
 		checks = append(checks,
-			providers.SetupCheck{ID: "schools", Label: "Essential Education schools", Status: "pass", Message: "The API answered, but no school has users or classes yet. Enter a school ID from Essential Education for each facility."},
-			providers.SetupCheck{ID: "courses", Label: "Essential Education products", Status: "not_tested", Message: "Products are read per school; enter a school ID for a facility first."})
+			providers.SetupCheck{ID: "schools", Label: "Essential Education schools", Status: "pass", Message: "No facility has an Essential Education school yet. Choose each facility's school before enrolling residents."},
+			providers.SetupCheck{ID: "courses", Label: "Essential Education products", Status: "not_tested", Message: "Products are read per school; choose a school for a facility first."})
 	default:
-		checks = append(checks, providers.SetupCheck{ID: "schools", Label: "Essential Education schools", Status: "pass", Message: "Found " + strconv.Itoa(len(schools)) + " school(s) in the district's users and classes."})
-		if _, err := c.SchoolProducts(ctx, schools[0].ID); err != nil {
-			checks = append(checks, providers.SetupCheck{ID: "courses", Label: "Essential Education products", Status: "fail", Message: "The products licensed to school " + schools[0].ID + " could not be read. Check token access."})
+		if len(schools) > maxCheckedSchools {
+			schools = schools[:maxCheckedSchools]
+		}
+		failed := []string{}
+		for _, school := range schools {
+			if _, err := c.SchoolProducts(ctx, school); err != nil {
+				failed = append(failed, school)
+			}
+		}
+		if len(failed) > 0 {
+			checks = append(checks,
+				providers.SetupCheck{ID: "schools", Label: "Essential Education schools", Status: "fail", Message: "School " + strings.Join(failed, ", ") + " could not be read. Check that the school still exists and the API token can see it."},
+				providers.SetupCheck{ID: "courses", Label: "Essential Education products", Status: "fail", Message: "The products licensed to school " + strings.Join(failed, ", ") + " could not be read."})
 		} else {
-			checks = append(checks, providers.SetupCheck{ID: "courses", Label: "Essential Education products", Status: "pass", Message: "The products licensed to school " + schools[0].ID + " were read. An empty list is allowed."})
+			checks = append(checks,
+				providers.SetupCheck{ID: "schools", Label: "Essential Education schools", Status: "pass", Message: "Read the seat usage of the " + strconv.Itoa(len(schools)) + " school(s) facilities use."},
+				providers.SetupCheck{ID: "courses", Label: "Essential Education products", Status: "pass", Message: "Read the products licensed to those schools. An empty list is allowed."})
 		}
 	}
-	if _, err := c.Users(ctx); err != nil {
-		checks = append(checks, providers.SetupCheck{ID: "users", Label: "Essential Education student access", Status: "fail", Message: "Student retrieval failed. Check token scope and API configuration."})
+	if err := c.studentPage(ctx); err != nil {
+		checks = append(checks, providers.SetupCheck{ID: "users", Label: "Essential Education student access", Status: "fail", Message: "Students could not be read. Check the API base URL, API token, TLS trust and token access."})
 	} else {
-		checks = append(checks, providers.SetupCheck{ID: "users", Label: "Essential Education student access", Status: "pass", Message: "The API returned a complete student collection. No identity links were changed."})
+		checks = append(checks, providers.SetupCheck{ID: "users", Label: "Essential Education student access", Status: "pass", Message: "The API answered a request for students. No identity links were changed."})
 	}
 	return append(checks,
 		providers.SetupCheck{ID: "write_operations", Label: "Student creation and enrollment", Status: "not_tested", Message: "A student's account is created, and the product they open added, the first time they sign in from UnlockEd. Removing and restoring products changes their Essential Education account. This check changed nothing."})
+}
+
+// studentPage reads the first page of students.
+func (c *Client) studentPage(ctx context.Context) error {
+	status, raw, err := c.get(ctx, "/users", url.Values{"roles[]": {"STUDENT"}, "limit": {"1"}, "start": {"0"}})
+	if err != nil {
+		return err
+	}
+	var envelope struct {
+		Records []json.RawMessage `json:"records"`
+	}
+	if status != http.StatusOK || json.Unmarshal(raw, &envelope) != nil || envelope.Records == nil {
+		return errors.New("Essential Education student response failed")
+	}
+	return nil
 }

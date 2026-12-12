@@ -282,9 +282,22 @@ func TestUsersRejectAmbiguousIdentityAndPartialResults(t *testing.T) {
 	}
 }
 
-func TestSetupReadsSchoolsProductsAndStudents(t *testing.T) {
-	c := client(t, district(t, func(string) (int, string) { return 200, licensed }))
-	checks := c.CheckSetup(context.Background())
+// TestSetupReadsMappedSchoolsAndOnePageOfStudents checks the connection
+// test reads only the schools facilities use and one page of students, not
+// the whole district.
+func TestSetupReadsMappedSchoolsAndOnePageOfStudents(t *testing.T) {
+	var paths []string
+	read := district(t, func(school string) (int, string) {
+		if school == "6593" {
+			return 404, `{}`
+		}
+		return 200, licensed
+	})
+	c := client(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path+"?"+r.URL.RawQuery)
+		read(w, r)
+	})
+	checks := c.CheckSetup(context.Background(), []string{"6592"})
 	want := []struct{ id, status string }{{"schools", "pass"}, {"courses", "pass"}, {"users", "pass"}, {"write_operations", "not_tested"}}
 	if len(checks) != len(want) {
 		t.Fatal(checks)
@@ -294,13 +307,20 @@ func TestSetupReadsSchoolsProductsAndStudents(t *testing.T) {
 			t.Fatal(checks)
 		}
 	}
+	if len(paths) != 2 || paths[0] != "/v20181129/schools/6592/seat-usage?" || !strings.Contains(paths[1], "limit=1") {
+		t.Fatal("read more than the mapped school and one page:", paths)
+	}
+	checks = c.CheckSetup(context.Background(), []string{"6592", "6593"})
+	if checks[0].Status != "fail" || !strings.Contains(checks[0].Message, "6593") || strings.Contains(checks[0].Message, "6592") || checks[1].Status != "fail" {
+		t.Fatal(checks)
+	}
 }
 
 func TestSetupWithNoSchoolsYet(t *testing.T) {
 	c := client(t, func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"records": []any{}, "at_end": true})
 	})
-	checks := c.CheckSetup(context.Background())
+	checks := c.CheckSetup(context.Background(), nil)
 	if checks[0].ID != "schools" || checks[0].Status != "pass" || checks[1].Status != "not_tested" || checks[2].Status != "pass" {
 		t.Fatal(checks)
 	}
@@ -308,8 +328,8 @@ func TestSetupWithNoSchoolsYet(t *testing.T) {
 
 func TestSetupReportsFailedReads(t *testing.T) {
 	c := client(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
-	checks := c.CheckSetup(context.Background())
-	if checks[0].Status != "fail" || checks[1].Status != "not_tested" || checks[2].Status != "fail" {
+	checks := c.CheckSetup(context.Background(), []string{"6592"})
+	if checks[0].Status != "fail" || checks[1].Status != "fail" || checks[2].Status != "fail" {
 		t.Fatal(checks)
 	}
 }

@@ -37,7 +37,7 @@ func (db *DB) WithResidentLock(ctx context.Context, provider, user uint, fn func
 // platform. It refuses with ErrSignOnBusy while another holds the lock, and
 // like WithResidentLock it holds no transaction.
 func (db *DB) TryWithSignOnLock(ctx context.Context, provider uint, fn func() error) error {
-	return db.trySessionLock(ctx, fmt.Sprintf("lms-sign-on/%d", provider), fn)
+	return db.trySessionLock(ctx, fmt.Sprintf("lms-sign-on/%d", provider), ErrSignOnBusy, fn)
 }
 
 // withSessionLock holds a session-level advisory lock on key, on a
@@ -68,9 +68,9 @@ func (db *DB) withSessionLock(ctx context.Context, key string, fn func() error) 
 	return fn()
 }
 
-// trySessionLock is withSessionLock without waiting: it refuses with
-// ErrSignOnBusy when the lock is held.
-func (db *DB) trySessionLock(ctx context.Context, key string, fn func() error) error {
+// trySessionLock is withSessionLock without waiting: it refuses with busy
+// when the lock is held.
+func (db *DB) trySessionLock(ctx context.Context, key string, busy error, fn func() error) error {
 	if db.locks == nil {
 		return errors.New("session locks need the lock pool")
 	}
@@ -86,7 +86,7 @@ func (db *DB) trySessionLock(ctx context.Context, key string, fn func() error) e
 		return err
 	}
 	if !locked {
-		return newBadRequestDBError(ErrSignOnBusy, ErrSignOnBusy.Error())
+		return newBadRequestDBError(busy, busy.Error())
 	}
 	defer func() {
 		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock(hashtextextended($1,0))", key); err != nil {

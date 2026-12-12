@@ -92,6 +92,7 @@ func (s *server) registerSAML(ctx context.Context, p models.Platform, actor uint
 			return err
 		}
 		p.ExternalAuthProviderID = id
+		s.requestPlatformCheck(ctx, p.ID)
 		logins = s.moveSAMLLogins(ctx, p)
 		return nil
 	})

@@ -48,10 +48,14 @@ func (c *Client) CheckSetup(ctx context.Context, authProvider string) []SetupChe
 		return checks
 	}
 	add("account", "Canvas connection and account", "pass", "Canvas accepted the credential and returned the configured active account.")
-	if _, e := c.PublishedCourses(ctx); e != nil {
-		add("courses", "Course access", "fail", "Could not retrieve the account's published courses. Check account permissions and API token scopes.")
+	// One page is enough to show the key can read the account's courses,
+	// and keeps this check light: it runs after every save and daily.
+	raw, code, e = c.requestJSON(ctx, "GET", "/api/v1/accounts/"+c.account+"/courses?per_page=1", nil)
+	var firstPage []json.RawMessage
+	if e != nil || code != 200 || json.Unmarshal(raw, &firstPage) != nil || firstPage == nil {
+		add("courses", "Course access", "fail", "Could not read the account's courses. Check account permissions and API token scopes.")
 	} else {
-		add("courses", "Course access", "pass", "Published-course retrieval succeeded; an empty course list is allowed.")
+		add("courses", "Course access", "pass", "Canvas returned the account's courses; an empty course list is allowed.")
 	}
 	q := url.Values{"permissions[]": {"manage_user_logins", "manage_sis"}}
 	raw, code, e = c.requestJSON(ctx, "GET", "/api/v1/accounts/"+c.account+"/permissions?"+q.Encode(), nil)

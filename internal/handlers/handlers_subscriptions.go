@@ -283,15 +283,6 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 		if !found {
 			add("platform", "Saved platform connection", "fail", "The selected platform could not be found.")
 		} else {
-			active, err := s.activePlatforms(ctx)
-			if err != nil {
-				return err
-			}
-			if _, ok := active[p.ID]; !ok {
-				add("enabled", "Platform availability", "fail", "The platform is disabled or archived. Enable it in the platform connection settings when ready.")
-			} else {
-				add("enabled", "Platform availability", "pass", "The platform is enabled.")
-			}
 			if len(in.CoveredFacilityIDs) > 0 {
 				count, err := s.store.CountFacilities(ctx, in.CoveredFacilityIDs)
 				if err != nil {
@@ -342,60 +333,13 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 			} else {
 				add("allocations", "Facility allocations", "not_tested", "This is an unsaved agreement. Save it before adding facility allocations.")
 			}
-			launch, found, err := s.store.FindLaunchConfig(ctx, p.ID)
+			platform, err := s.platformChecks(ctx, p)
 			if err != nil {
 				return err
 			}
-			if found {
-				if validBrowserOrigin(launch.PublicOrigin) {
-					add("browser_origin", "Resident browser address", "pass", "A valid browser address is saved. Browser reachability and resident sign-in still need a live resident test.")
-				} else {
-					add("browser_origin", "Resident browser address", "fail", "Save a valid resident-facing LMS browser address in the platform details.")
-				}
-			}
-			options := platformOptions(p)
-			c, err := s.connector(p, providers.OpCheckConfiguration)
-			if _, saml := signInProvisioning(c); err == nil && saml {
-				sp, found, err := s.store.GetSAMLServiceProvider(ctx, p.ID)
-				if err != nil {
-					return err
-				}
-				_, started := c.(providers.SAMLPlatformStarted)
-				if !found {
-					add("sso_registration", signInCheckLabel, "fail", "Save "+p.Name+"'s SAML settings under Resident sign-in on this platform's Platform Setup page.")
-				} else if started && sp.SigningCertificates == "" {
-					add("sso_registration", signInCheckLabel, "fail", "Choose "+p.Name+"'s signing certificate file under Resident sign-in on this platform's Platform Setup page, so UnlockEd can check the sign-in requests it signs.")
-				} else {
-					add("sso_registration", signInCheckLabel, "pass", "The platform's SAML settings are saved. The platform must also be set up with UnlockEd's metadata; this check doesn't sign anyone in.")
-				}
-			}
-			if _, registrar := c.(providers.SAMLRegistrar); err == nil && registrar {
-				_, found, err := s.store.GetSAMLServiceProvider(ctx, p.ID)
-				if err != nil {
-					return err
-				}
-				if !found || p.ExternalAuthProviderID == "" {
-					add("sso_registration", signInCheckLabel, "fail", "Set up resident sign-in under Resident sign-in on this platform's Platform Setup page.")
-				} else {
-					add("sso_registration", signInCheckLabel, "pass", "UnlockEd's sign-in is set up in "+p.Name+" and "+p.Name+"'s SAML settings are saved. This check doesn't sign anyone in.")
-				}
-			}
-			if err != nil {
-				add("connector", "Connector and LMS checks", "fail", err.Error())
-			} else if result, err := c.CheckConfiguration(ctx, providers.SetupRequest{Options: options}); err != nil {
-				add("connector", "Connector and LMS checks", "fail", providerFailed(providers.OpCheckConfiguration, err, "The connector could not complete the setup test. Check the platform's address, credentials and permissions.").Error())
-			} else {
-				checks = append(checks, result...)
-			}
+			checks = append(checks, platform...)
 		}
 	}
-	status := "checks_passed"
-	for _, check := range checks {
-		if check.Status == "fail" {
-			status = "needs_attention"
-			break
-		}
-	}
-	writeData(w, http.StatusOK, map[string]any{"status": status, "checked_at": time.Now().UTC(), "field_errors": fields, "checks": checks, "saved": false})
+	writeData(w, http.StatusOK, map[string]any{"status": checksStatus(checks), "checked_at": time.Now().UTC(), "field_errors": fields, "checks": checks, "saved": false})
 	return nil
 }

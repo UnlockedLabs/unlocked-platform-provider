@@ -286,6 +286,7 @@ func (s *server) handleSAMLServiceProviderSave(w http.ResponseWriter, r *http.Re
 	if err := s.store.SaveSAMLServiceProvider(r.Context(), &sp); err != nil {
 		return err
 	}
+	s.requestPlatformCheck(r.Context(), sp.ProviderID)
 	writeData(w, http.StatusOK, spView(sp))
 	return nil
 }

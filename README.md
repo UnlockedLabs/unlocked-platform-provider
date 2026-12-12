@@ -19,7 +19,7 @@ One binary, one image:
 | Command | What it does |
 |---|---|
 | `app serve` | The API core forwards to, on `PLATFORM_PROVIDER_LISTEN`. Waits until the database is migrated. |
-| `app worker` | Applies queued course withdrawals and resumes and retries them, sweeps enforced platforms, ends access for residents deleted in UnlockEd or moved to another facility, links accounts created at a first sign-in, and re-checks Kolibri's sign-in settings. Run one replica. Waits until the database is migrated. |
+| `app worker` | Applies queued course withdrawals and resumes and retries them, sweeps enforced platforms, ends access for residents deleted in UnlockEd or moved to another facility, links accounts created at a first sign-in, re-checks Kolibri's sign-in settings, and runs each platform's connection test after its settings are saved and once a day. Run one replica. Waits until the database is migrated. |
 | `app migrate` | Runs the migrations. Run it after core's: the first moves tables core created into the `provider` schema. |
 | `app migrate-reset` | Rolls every migration back, dropping the Learning Platforms records, for core's `make migrate-fresh`. It runs only with `APP_ENV=dev`. |
 
@@ -146,6 +146,19 @@ Settings, all from the environment:
   Kolibri's sign-in settings without changing them. If someone changed one
   in Kolibri, the facility's restrictions need applying again, and
   enrollment and launch pause until they are.
+- **Connection tests:** within seconds of a platform's settings being saved,
+  and once a day for each enabled platform, the worker runs the platform's
+  connection test (the read-only checks Platform Setup's button runs) and
+  saves the result for Platform Setup to show. It also warns 60 days before
+  a platform's saved SAML signing certificate expires, and the result then
+  shows as passed with a warning. Essential
+  Education's test reads only the schools facilities use and one page of
+  students, and Canvas's one page of courses. Tests run on their own loop,
+  so a platform slow to answer doesn't hold up the worker's other jobs; a
+  test is dated when it starts, so settings saved during it are tested
+  next, and one cut short by the worker stopping isn't saved. One test of a
+  platform runs at a time: the page's button says when one is already
+  running.
 
 ## Database
 

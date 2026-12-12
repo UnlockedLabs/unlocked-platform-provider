@@ -9,6 +9,11 @@ import (
 // facility's residents belong to, set from the facility's mapping.
 const OrgUnitOption = "org_unit_id"
 
+// MappedOrgUnitsOption is the SetupRequest option listing, comma-separated,
+// the org units the platform's facilities are mapped to, so a connection
+// test can check those instead of reading the whole directory.
+const MappedOrgUnitsOption = "mapped_org_unit_ids"
+
 // ErrOrgUnitRequired is returned by a connector that can't act for a facility
 // until the facility is mapped to one of its organizational units.
 var ErrOrgUnitRequired = errors.New("facility has no organizational unit in this provider")

@@ -10,10 +10,23 @@ import (
 type fakeJobs struct {
 	mu                   sync.Mutex
 	sweeps, ticks, calls int
-	queued               int
+	checks, queued       int
+	hang                 bool
 }
 
 func (f *fakeJobs) Sweep(context.Context) { f.mu.Lock(); f.sweeps++; f.mu.Unlock() }
+
+// CheckPlatforms blocks while hang is set, like a platform that doesn't
+// answer, until ctx ends.
+func (f *fakeJobs) CheckPlatforms(ctx context.Context) {
+	f.mu.Lock()
+	f.checks++
+	hang := f.hang
+	f.mu.Unlock()
+	if hang {
+		<-ctx.Done()
+	}
+}
 
 func (f *fakeJobs) ProcessOne(context.Context) bool {
 	f.mu.Lock()
@@ -28,8 +41,8 @@ func (f *fakeJobs) ProcessOne(context.Context) bool {
 }
 
 // TestWorkSchedule checks the first tick sweeps once and applies at most
-// perTick operations, and that the next ticks don't sweep
-// again within sweepInterval.
+// perTick operations, that the next ticks don't sweep again within
+// sweepInterval, and that due platform checks run each tick.
 func TestWorkSchedule(t *testing.T) {
 	tick, sweepInterval = 10*time.Millisecond, time.Hour
 	jobs := &fakeJobs{queued: perTick + 5}
@@ -39,9 +52,9 @@ func TestWorkSchedule(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		jobs.mu.Lock()
-		ticks := jobs.ticks
+		ticks, checks := jobs.ticks, jobs.checks
 		jobs.mu.Unlock()
-		if ticks >= 3 || time.Now().After(deadline) {
+		if ticks >= 3 && checks >= 3 || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -50,6 +63,9 @@ func TestWorkSchedule(t *testing.T) {
 	<-done
 	if jobs.sweeps != 1 {
 		t.Fatalf("sweeps = %d, want 1 within the sweep interval", jobs.sweeps)
+	}
+	if jobs.checks < 3 {
+		t.Fatalf("checks = %d, want one each tick", jobs.checks)
 	}
 	if jobs.queued != 0 {
 		t.Fatalf("%d operations left, want all applied over the ticks", jobs.queued)
@@ -67,6 +83,36 @@ func TestWorkStopsOnCancel(t *testing.T) {
 	cancel()
 	done := make(chan struct{})
 	go func() { Work(ctx, &fakeJobs{}); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Work kept running after cancel")
+	}
+}
+
+// TestHungCheckDoesNotStallWork checks a connection test that doesn't
+// return leaves queued operations running, and Work
+// still stops on cancel.
+func TestHungCheckDoesNotStallWork(t *testing.T) {
+	tick, sweepInterval = 10*time.Millisecond, time.Hour
+	jobs := &fakeJobs{hang: true}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { Work(ctx, jobs); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		jobs.mu.Lock()
+		ticks, checks := jobs.ticks, jobs.checks
+		jobs.mu.Unlock()
+		if ticks >= 3 && checks == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ticks, checks = %d, %d: a hung check stalled the worker", ticks, checks)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):

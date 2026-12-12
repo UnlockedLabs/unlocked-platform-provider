@@ -858,3 +858,23 @@ func TestSuspendingTheLastClassSignsTheResidentOut(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type failingTransport struct{}
+
+func (failingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("dial tcp 10.0.0.7:8448 for %s: connection refused", r.URL)
+}
+
+// TestCheckSetupHidesNetworkErrors checks the connection test saves its own
+// message when Kolibri can't be reached, not the network error, which names
+// Kolibri's internal address.
+func TestCheckSetupHidesNetworkErrors(t *testing.T) {
+	c, err := NewClient("https://kolibri.internal:8448", "svc", "pw", facility, failingTransport{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := c.CheckSetup(context.Background())
+	if len(checks) != 1 || checks[0].Status != "fail" || checks[0].Message != "Kolibri connection failed" {
+		t.Fatalf("%+v", checks)
+	}
+}

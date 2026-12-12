@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
@@ -55,11 +56,17 @@ func (a *Adapter) SupportedOperations() []providers.Operation {
 	return append([]providers.Operation{}, operations...)
 }
 
-func (a *Adapter) CheckConfiguration(ctx context.Context, _ providers.SetupRequest) ([]providers.SetupCheck, error) {
+func (a *Adapter) CheckConfiguration(ctx context.Context, r providers.SetupRequest) ([]providers.SetupCheck, error) {
 	if a.client == nil {
 		return nil, a.UnimplementedError(providers.OpCheckConfiguration)
 	}
-	return a.client.CheckSetup(ctx), nil
+	schools := []string{}
+	for _, id := range strings.Split(r.Options[providers.MappedOrgUnitsOption], ",") {
+		if positiveID.MatchString(id) {
+			schools = append(schools, id)
+		}
+	}
+	return a.client.CheckSetup(ctx, schools), nil
 }
 
 func (a *Adapter) ListCourses(ctx context.Context, r providers.CourseQuery) ([]providers.Course, error) {

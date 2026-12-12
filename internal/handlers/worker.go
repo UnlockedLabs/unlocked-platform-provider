@@ -23,6 +23,12 @@ type Worker struct {
 // NewWorker returns the worker for cfg. cfg.DB must be set.
 func NewWorker(cfg Config) *Worker { return &Worker{s: newServer(cfg)} }
 
+// CheckPlatforms runs the connection tests that are due: a platform's soon
+// after its settings are saved, and each enabled platform's daily.
+func (w *Worker) CheckPlatforms(ctx context.Context) {
+	w.s.runDueChecks(ctx, platformChecksPerTick)
+}
+
 // Sweep recovers interrupted operations, withdraws courses that appeared on an
 // enforced platform without a decision, and re-checks withdrawn courses for
 // new LMS-side enrollments.

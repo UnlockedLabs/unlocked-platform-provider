@@ -116,6 +116,10 @@ an adapter used there must behave accordingly:
   course, it changes nothing and returns `ErrStaffEnrollment`, which staff
   resolve on the platform. `ChangeEnrollmentState` returns
   `ErrEnrollmentNotFound` for an enrollment the platform no longer has.
+- **Setup checks.** `CheckConfiguration` runs after every settings save
+  and daily, so it must only read and stay light. A connector with an
+  `OrgDirectory` gets the mapped org units in the `mapped_org_unit_ids`
+  option and should check those instead of the whole directory.
 - **Launch.** `LaunchStudent` must return a URL on the platform's saved
   resident-facing origin; any other destination is refused. A platform
   that signs residents in with SAML is launched by the service instead.

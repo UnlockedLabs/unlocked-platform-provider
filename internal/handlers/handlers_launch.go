@@ -54,6 +54,7 @@ func (s *server) handleLaunchConfigSave(w http.ResponseWriter, r *http.Request) 
 	if e := s.store.SaveLaunchConfig(r.Context(), &in); e != nil {
 		return e
 	}
+	s.requestPlatformCheck(r.Context(), p.ID)
 	// Canvas receives sign-ins at its browser address, so a platform whose
 	// sign-in is already set up is registered again with the new one. The
 	// answer then says how many residents' logins were left to move.

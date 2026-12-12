@@ -126,6 +126,7 @@ func (s *server) handleFacilityOrgUnitSave(w http.ResponseWriter, r *http.Reques
 	if err := s.store.SaveFacilityOrgUnit(r.Context(), unit); err != nil {
 		return err
 	}
+	s.requestPlatformCheck(r.Context(), p.ID)
 	writeData(w, http.StatusOK, map[string]string{"status": "saved", "org_unit_id": in.OrgUnitID})
 	return nil
 }
