@@ -10,6 +10,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
 	"github.com/UnlockedLabs/unlocked-contracts/users"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
@@ -1187,26 +1188,49 @@ func TestFailedOperationCanBeDismissed(t *testing.T) {
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	f.enroll(101, "5")
-	f.lms.mu.Lock()
-	f.lms.failChange = true
-	f.lms.mu.Unlock()
+	fail := func(on bool) {
+		f.lms.mu.Lock()
+		f.lms.failChange = on
+		f.lms.mu.Unlock()
+	}
+	ops := "/api/platform-provider/providers/1/operations/"
+	fail(true)
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	w := f.worker()
 	w.ProcessOne(context.Background())
+	var suspend models.CourseOperation
+	f.db.Where("action='suspend'").Take(&suspend)
+	if suspend.Status != "failed" || suspend.UserID != 0 {
+		t.Fatalf("%+v", suspend)
+	}
+	// The withdrawn course is re-checked only through its own suspension.
+	f.refused(warden, "POST", ops+itoa(suspend.ID)+"/dismiss", nil, ruleMessages[database.ErrDismissCourseWide])
+	fail(false)
+	f.ok(warden, "POST", ops+itoa(suspend.ID)+"/retry", nil)
+	w.ProcessOne(context.Background())
+	f.approve("5")
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
+	fail(true)
+	w.ProcessOne(context.Background())
 	var op models.CourseOperation
-	f.db.Where("action='suspend'").Take(&op)
+	f.db.Where("action='resume'").Take(&op)
 	if op.Status != "failed" {
 		t.Fatalf("%+v", op)
 	}
-	dismiss := "/api/platform-provider/providers/1/operations/" + itoa(op.ID) + "/dismiss"
-	f.refused(central, "POST", "/api/platform-provider/providers/1/operations/"+itoa(op.ID)+"/dismiss?facility_id=2", nil, "Failed operation not found in this facility")
+	dismiss := ops + itoa(op.ID) + "/dismiss"
+	f.refused(central, "POST", dismiss+"?facility_id=2", nil, "Failed operation not found in this facility")
 	f.ok(warden, "POST", dismiss, nil)
 	f.db.Where("id=?", op.ID).Take(&op)
 	if op.Status != "cancelled" || op.Message != msgOperationDismissed || f.count("lms_course_events", "action='operation_dismissed'") != 1 {
 		t.Fatalf("%+v", op)
 	}
+	// The course is suspended again here, as it is on the platform, so it
+	// can be resumed again.
+	if f.count("lms_course_assignments", "user_id=101 AND desired='inactive' AND observed='inactive'") != 1 {
+		t.Fatal("a dismissed resume left the course wanted active")
+	}
+	fail(false)
 	f.lms.mu.Lock()
-	f.lms.failChange = false
 	before := f.lms.changes
 	f.lms.mu.Unlock()
 	f.db.Exec("UPDATE lms_course_operations SET next_at=now()-interval '1 hour'")
@@ -1215,5 +1239,32 @@ func TestFailedOperationCanBeDismissed(t *testing.T) {
 		t.Fatal("the worker tried a dismissed operation again")
 	}
 	f.refused(warden, "POST", dismiss, nil, "Failed operation not found in this facility")
-	f.refused(warden, "POST", "/api/platform-provider/providers/1/operations/"+itoa(op.ID)+"/retry", nil, "Failed operation not found in this facility")
+	f.refused(warden, "POST", ops+itoa(op.ID)+"/retry", nil, "Failed operation not found in this facility")
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
+	w.ProcessOne(context.Background())
+	if f.count("lms_course_assignments", "user_id=101 AND desired='active' AND observed='active'") != 1 {
+		t.Fatal("the course couldn't be resumed after a dismissed resume")
+	}
+}
+
+// TestDismissKeepsAnotherQueuedResume checks dismissing an older failed
+// resume doesn't undo a newer one still queued.
+func TestDismissKeepsAnotherQueuedResume(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	w := f.worker()
+	w.ProcessOne(context.Background())
+	f.approve("5")
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
+	var first models.CourseOperation
+	f.db.Where("action='resume'").Order("id").Take(&first)
+	f.db.Exec("UPDATE lms_course_operations SET status='failed' WHERE id=?", first.ID)
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/operations/"+itoa(first.ID)+"/dismiss", nil)
+	if f.count("lms_course_assignments", "user_id=101 AND desired='active'") != 1 {
+		t.Fatal("dismissing an older resume undid the one still queued")
+	}
 }

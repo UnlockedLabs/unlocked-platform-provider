@@ -37,6 +37,7 @@ var ruleMessages = map[error]string{
 	database.ErrCourseNotApproved:         "The course must be approved for this facility",
 	database.ErrCoveredFacilityGone:       "A covered facility no longer exists",
 	database.ErrCoveredFacilityAllocated:  "Retain facilities that already have allocations under this agreement",
+	database.ErrDismissCourseWide:         "A course-wide suspension keeps a withdrawn course checked for new enrollments, so it can't be dismissed. Fix what it reports on the platform, then retry it.",
 	database.ErrDuplicatePlatform:         "A platform for this address and account already exists",
 	database.ErrEarlierAccessClosing:      "The resident's earlier access to this course is still closing. Try again once it has ended.",
 	database.ErrEndingResidentMoved:       "Resident changed facility; seat closure requires review",

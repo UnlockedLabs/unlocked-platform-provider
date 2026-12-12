@@ -98,6 +98,7 @@ var (
 	ErrCourseNotApproved         = errors.New("course not approved for facility")
 	ErrCoveredFacilityGone       = errors.New("covered facility no longer exists")
 	ErrCoveredFacilityAllocated  = errors.New("uncovered facility has allocations")
+	ErrDismissCourseWide         = errors.New("course-wide operation can't be dismissed")
 	ErrDuplicatePlatform         = errors.New("platform address and account taken")
 	ErrEarlierAccessClosing      = errors.New("earlier course access still closing")
 	ErrEndingResidentMoved       = errors.New("resident moved while ending access")

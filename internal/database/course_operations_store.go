@@ -153,24 +153,47 @@ func (db *DB) RetryCourseOperation(ctx context.Context, provider, facility, acto
 	})
 }
 
-// DismissCourseOperation stops a failed operation staff have given up on.
-// note says why on its row; the platform is left as it is.
+// DismissCourseOperation stops a failed operation for one resident that
+// staff have given up on. note says why on its row; the platform is left as
+// it is. A dismissed resume returns the resident's course to suspended, so
+// it can be resumed again, unless another resume of it is queued. A
+// course-wide suspension can't be dismissed: the sweep re-checks a withdrawn
+// course only through it.
 func (db *DB) DismissCourseOperation(ctx context.Context, provider, facility, actor, id uint, note string) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockScope(tx, provider, facility); err != nil {
+			return err
+		}
 		var o models.CourseOperation
 		if err := tx.Where("id=? AND provider_id=? AND facility_id=? AND status='failed'", id, provider, facility).First(&o).Error; err != nil {
 			return newNotFoundDBError(err, "failed operation")
+		}
+		if o.UserID == 0 {
+			return newBadRequestDBError(ErrDismissCourseWide, ErrDismissCourseWide.Error())
 		}
 		if err := tx.Create(&models.CourseEvent{ProviderID: provider, FacilityID: facility, CourseID: o.CourseID, UserID: o.UserID, ActorID: actor, Action: "operation_dismissed"}).Error; err != nil {
 			return newCreateDBError(err, "course event")
 		}
 		// Only while still failed: the worker may have claimed it since.
-		r := tx.Model(&models.CourseOperation{}).Where("id=? AND status='failed'", o.ID).Updates(map[string]any{"status": "cancelled", "message": note, "actor_id": actor, "updated_at": time.Now()})
+		r := tx.Model(&models.CourseOperation{}).Where("id=? AND status='failed'", o.ID).Updates(map[string]any{"status": "cancelled", "message": note, "actor_id": actor})
 		if r.Error != nil {
 			return newUpdateDBError(r.Error, "course operation")
 		}
 		if r.RowsAffected == 0 {
 			return newBadRequestDBError(ErrOperationRetrying, ErrOperationRetrying.Error())
+		}
+		if o.Action != "resume" {
+			return nil
+		}
+		var queued int64
+		if err := tx.Model(&models.CourseOperation{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND action='resume' AND status IN ? AND id<>?", provider, facility, o.CourseID, o.UserID, []string{"pending", "running", "failed"}, o.ID).Count(&queued).Error; err != nil {
+			return newGetRecordsDBError(err, "course operations")
+		}
+		if queued > 0 {
+			return nil
+		}
+		if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND desired='active' AND observed='inactive'", provider, facility, o.CourseID, o.UserID).Update("desired", "inactive").Error; err != nil {
+			return newUpdateDBError(err, "course assignments")
 		}
 		return nil
 	})
