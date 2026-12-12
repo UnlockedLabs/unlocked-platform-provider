@@ -108,12 +108,18 @@ func (db *DB) UpdatePlatform(ctx context.Context, p models.Platform, baseURL str
 }
 
 // DeletePlatform soft-deletes the platform (deleted_at), as Provider
-// Platforms did, so the rows that refer to it keep their history.
+// Platforms did, so the rows that refer to it keep their history. Its SAML
+// settings go with it, so the same platform can be added and set up again.
 func (db *DB) DeletePlatform(ctx context.Context, id uint) error {
-	if err := db.WithContext(ctx).Delete(&models.Platform{}, id).Error; err != nil {
-		return newDeleteDBError(err, "platform")
-	}
-	return nil
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("provider_id = ?", id).Delete(&models.SAMLServiceProvider{}).Error; err != nil {
+			return newDeleteDBError(err, "SAML settings")
+		}
+		if err := tx.Delete(&models.Platform{}, id).Error; err != nil {
+			return newDeleteDBError(err, "platform")
+		}
+		return nil
+	})
 }
 
 // SetPlatformAuthProvider records the platform's sign-on provider in the LMS

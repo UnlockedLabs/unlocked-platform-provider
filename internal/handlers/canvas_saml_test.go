@@ -397,3 +397,25 @@ func TestCanvasSignInSetupMovesResidentsLogins(t *testing.T) {
 		t.Fatalf("%+v", got.Logins)
 	}
 }
+
+// TestDeletedPlatformReleasesItsSignIn checks a deleted platform's SAML
+// settings go with it: sign-ins for it stop, and the same Canvas, added
+// again, can be set up without "another platform" holding its entity ID.
+func TestDeletedPlatformReleasesItsSignIn(t *testing.T) {
+	f, _ := canvasSAMLFixture(t)
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://canvas.state.example"})
+	f.ok(central, "POST", "/api/platform-provider/providers/1/saml/register", nil)
+	if rec := f.raw(central, "DELETE", "/api/platform-provider/platforms/1"); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
+	}
+	var left int
+	_ = f.owner.QueryRow(`SELECT count(*) FROM provider.lms_saml_service_providers WHERE provider_id=1`).Scan(&left)
+	if left != 0 {
+		t.Fatal("deleted platform keeps its SAML settings")
+	}
+
+	coreExec(t, f.owner, `INSERT INTO provider.provider_platforms(id,type,name,account_id,access_key,base_url,state,created_at,updated_at)
+		SELECT 50,type,name,account_id,access_key,base_url,'enabled',now(),now() FROM provider.provider_platforms WHERE id=1`)
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 50, "public_origin": "https://canvas.state.example"})
+	f.ok(central, "POST", "/api/platform-provider/providers/50/saml/register", nil)
+}
