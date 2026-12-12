@@ -213,7 +213,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/auth/membership/" && r.Method == http.MethodGet:
 		list := []map[string]string{}
 		for id, m := range f.members {
-			if m[1] == q.Get("collection") && (q.Get("user") == "" || q.Get("user") == m[0]) {
+			if (q.Get("collection") == "" || m[1] == q.Get("collection")) && (q.Get("user") == "" || q.Get("user") == m[0]) {
 				list = append(list, map[string]string{"id": id, "user": m[0], "collection": m[1]})
 			}
 		}
@@ -809,5 +809,52 @@ func TestAdoptStudentRefusesNonLearners(t *testing.T) {
 		if _, err := c.AdoptStudent(context.Background(), bad, oldStudent); err == nil {
 			t.Error(name, "accepted")
 		}
+	}
+}
+
+// TestSuspendingTheLastClassSignsTheResidentOut checks that removing a
+// resident from their last class replaces the launch's password, which
+// signs them out of Kolibri, while removing one of several leaves it.
+func TestSuspendingTheLastClassSignsTheResidentOut(t *testing.T) {
+	f, c := setup(t)
+	ctx := context.Background()
+	const class3 = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+	f.classes[class3] = facility
+	u, err := c.CreateStudent(ctx, student)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, class := range []string{class1, class3} {
+		if _, err := c.Enroll(ctx, class, u.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A learner group isn't a class.
+	f.members[f.id()] = [2]string{u.ID, "g1g1g1g1g1g1g1g1g1g1g1g1g1g1g1g1"}
+	launch, err := NewAdapter(c).LaunchStudent(ctx, providers.LaunchRequest{StudentID: u.ID, CourseID: class1, Options: providers.ProviderOptions{OptionBrowserOrigin: "https://kolibri.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	password := func() string {
+		for _, x := range f.users {
+			if x.ID == u.ID {
+				return x.Password
+			}
+		}
+		t.Fatal("no account")
+		return ""
+	}
+	if password() != launch.SignIn.Fields["password"] {
+		t.Fatal("launch password not set")
+	}
+	if _, err := c.Unenroll(ctx, class1, u.ID); err != nil || password() != launch.SignIn.Fields["password"] {
+		t.Fatal("signed out while still in a class", err)
+	}
+	if _, err := c.Unenroll(ctx, class3, u.ID); err != nil || password() == launch.SignIn.Fields["password"] {
+		t.Fatal("launch password still works with no class left", err)
+	}
+	// A retry finds no membership and still leaves them signed out.
+	if _, err := c.Unenroll(ctx, class3, u.ID); err != nil {
+		t.Fatal(err)
 	}
 }

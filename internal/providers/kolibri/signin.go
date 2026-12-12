@@ -19,8 +19,9 @@ var SupportedVersions = []string{"0.19.5"}
 
 // SignInLaunch sets a one-time password on student's account and returns the
 // sign-in form the browser posts before opening the class. Kolibri has no
-// single sign-on. UnlockEd never stores the password; the next launch replaces
-// it, which also ends the session this one started.
+// single sign-on. UnlockEd never stores the password; the next launch, or
+// removal from their last class, replaces it, which also ends the session
+// this one started.
 func (c *Client) SignInLaunch(ctx context.Context, origin, student, class string) (providers.LaunchResult, error) {
 	base, err := browserBase(origin)
 	if err != nil {

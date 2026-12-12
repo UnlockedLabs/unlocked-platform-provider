@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
@@ -157,7 +158,36 @@ func (c *Client) Unenroll(ctx context.Context, class, user string) (providers.En
 	if len(list) != 0 {
 		return providers.Enrollment{}, errors.New("Kolibri class removal was not confirmed")
 	}
+	if err := c.signOutWithoutClasses(ctx, user); err != nil {
+		return providers.Enrollment{}, err
+	}
 	return enrollment(class, user, "inactive"), nil
+}
+
+// signOutWithoutClasses replaces the password of a resident left in no
+// class, which signs them out of Kolibri. A launch's password otherwise
+// works until their next launch, and Kolibri's content API answers any
+// signed-in learner.
+func (c *Client) signOutWithoutClasses(ctx context.Context, user string) error {
+	var list []membership
+	found, err := c.getJSON(ctx, "/api/auth/membership/?user="+user, &list)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return errors.New("Kolibri membership list not found")
+	}
+	classes, err := c.Classes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, m := range list {
+		if m.User == user && slices.ContainsFunc(classes, func(k providers.Course) bool { return k.ID == m.Collection }) {
+			return nil
+		}
+	}
+	_, err = c.setPassword(ctx, user)
+	return err
 }
 
 // SetEnrollmentState suspends by removing the membership and resumes by

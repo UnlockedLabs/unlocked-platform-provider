@@ -31,9 +31,10 @@ var signInPage = template.Must(template.New("signin").Parse(`<!doctype html>
 // writeSignInLaunch serves a platform with no single sign-on (Kolibri) a page
 // that posts the one-time password the connector set; the My Learning page
 // that opened the window then sends it to the course. The password works until
-// the resident's next launch sets another: changing it sooner would end the
-// session the form started, since Kolibri signs a user out when their
-// password changes. The form and the course must both be on origin.
+// the resident's next launch sets another, or their last class is removed:
+// changing it sooner would end the session the form started, since Kolibri
+// signs a user out when their password changes. The form and the course must
+// both be on origin.
 func (s *server) writeSignInLaunch(w http.ResponseWriter, r *http.Request, p models.Platform, student, origin string, target providers.LaunchResult) error {
 	expected, err := url.Parse(origin)
 	if err != nil {
