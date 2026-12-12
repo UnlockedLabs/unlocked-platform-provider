@@ -1178,3 +1178,42 @@ func TestRestrictionsNeedingMigrationStayFlagged(t *testing.T) {
 		}
 	}
 }
+
+// TestFailedOperationCanBeDismissed checks staff can stop a failed
+// operation they've given up on: it's cancelled with a note, the worker
+// doesn't try it again, and it can't be dismissed twice or retried after.
+func TestFailedOperationCanBeDismissed(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	f.lms.mu.Lock()
+	f.lms.failChange = true
+	f.lms.mu.Unlock()
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	w := f.worker()
+	w.ProcessOne(context.Background())
+	var op models.CourseOperation
+	f.db.Where("action='suspend'").Take(&op)
+	if op.Status != "failed" {
+		t.Fatalf("%+v", op)
+	}
+	dismiss := "/api/platform-provider/providers/1/operations/" + itoa(op.ID) + "/dismiss"
+	f.refused(central, "POST", "/api/platform-provider/providers/1/operations/"+itoa(op.ID)+"/dismiss?facility_id=2", nil, "Failed operation not found in this facility")
+	f.ok(warden, "POST", dismiss, nil)
+	f.db.Where("id=?", op.ID).Take(&op)
+	if op.Status != "cancelled" || op.Message != msgOperationDismissed || f.count("lms_course_events", "action='operation_dismissed'") != 1 {
+		t.Fatalf("%+v", op)
+	}
+	f.lms.mu.Lock()
+	f.lms.failChange = false
+	before := f.lms.changes
+	f.lms.mu.Unlock()
+	f.db.Exec("UPDATE lms_course_operations SET next_at=now()-interval '1 hour'")
+	w.ProcessOne(context.Background())
+	if f.lms.changes != before {
+		t.Fatal("the worker tried a dismissed operation again")
+	}
+	f.refused(warden, "POST", dismiss, nil, "Failed operation not found in this facility")
+	f.refused(warden, "POST", "/api/platform-provider/providers/1/operations/"+itoa(op.ID)+"/retry", nil, "Failed operation not found in this facility")
+}

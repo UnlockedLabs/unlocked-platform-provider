@@ -237,6 +237,22 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+func (s *server) handleDismiss(w http.ResponseWriter, r *http.Request) error {
+	p, f, claims, e := s.accessScope(r)
+	if e != nil {
+		return e
+	}
+	id, ok := pathID(r, "operation")
+	if !ok {
+		return fail("Invalid operation")
+	}
+	if e = s.store.DismissCourseOperation(r.Context(), p.ID, f, claims.UserID, id, msgOperationDismissed); e != nil {
+		return e
+	}
+	writeData(w, http.StatusOK, map[string]string{"status": "cancelled"})
+	return nil
+}
+
 func (s *server) handleRetry(w http.ResponseWriter, r *http.Request) error {
 	p, f, claims, e := s.accessScope(r)
 	if e != nil {

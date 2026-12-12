@@ -153,6 +153,29 @@ func (db *DB) RetryCourseOperation(ctx context.Context, provider, facility, acto
 	})
 }
 
+// DismissCourseOperation stops a failed operation staff have given up on.
+// note says why on its row; the platform is left as it is.
+func (db *DB) DismissCourseOperation(ctx context.Context, provider, facility, actor, id uint, note string) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var o models.CourseOperation
+		if err := tx.Where("id=? AND provider_id=? AND facility_id=? AND status='failed'", id, provider, facility).First(&o).Error; err != nil {
+			return newNotFoundDBError(err, "failed operation")
+		}
+		if err := tx.Create(&models.CourseEvent{ProviderID: provider, FacilityID: facility, CourseID: o.CourseID, UserID: o.UserID, ActorID: actor, Action: "operation_dismissed"}).Error; err != nil {
+			return newCreateDBError(err, "course event")
+		}
+		// Only while still failed: the worker may have claimed it since.
+		r := tx.Model(&models.CourseOperation{}).Where("id=? AND status='failed'", o.ID).Updates(map[string]any{"status": "cancelled", "message": note, "actor_id": actor, "updated_at": time.Now()})
+		if r.Error != nil {
+			return newUpdateDBError(r.Error, "course operation")
+		}
+		if r.RowsAffected == 0 {
+			return newBadRequestDBError(ErrOperationRetrying, ErrOperationRetrying.Error())
+		}
+		return nil
+	})
+}
+
 // ReviewedCourse is a course as an enforcement review saw it: its decision
 // and revision, and the platform's enrollments in it.
 type ReviewedCourse struct {

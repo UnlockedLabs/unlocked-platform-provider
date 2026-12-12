@@ -80,6 +80,9 @@ var providerMessages = map[error]string{
 // ending their access cancels.
 const accessEndedNote = "Cancelled because the resident's platform access ended"
 
+// msgOperationDismissed is left on a failed operation staff dismissed.
+const msgOperationDismissed = "Dismissed by staff. The platform was left as it is; check it there if this resident or course still needs changing."
+
 // recordMessages word a store failure on a given thing by its generic
 // message: mostly a row that isn't there.
 var recordMessages = map[string]string{

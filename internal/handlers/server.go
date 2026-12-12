@@ -193,6 +193,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	s.handle(mux, "POST /api/platform-provider/providers/{id}/access/enable", admin, s.handleEnable)
 	s.handle(mux, "POST /api/platform-provider/providers/{id}/courses/{course}/resume/{user}", admin, s.handleResume)
 	s.handle(mux, "POST /api/platform-provider/providers/{id}/operations/{operation}/retry", admin, s.handleRetry)
+	s.handle(mux, "POST /api/platform-provider/providers/{id}/operations/{operation}/dismiss", admin, s.handleDismiss)
 	s.handle(mux, "GET /api/platform-provider/institution", admin, s.handleInstitution)
 	s.handle(mux, "POST /api/platform-provider/providers/{id}/enroll", admin, s.handleResidentEnroll)
 	s.handle(mux, "POST /api/platform-provider/providers/{id}/residents/{user}/end-access", admin, s.handleEndAccess)
