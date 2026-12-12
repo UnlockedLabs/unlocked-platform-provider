@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
@@ -39,19 +40,9 @@ func (s *server) accessScope(r *http.Request) (models.Platform, uint, *identity.
 	if !ok {
 		return models.Platform{}, 0, claims, fail("Invalid provider")
 	}
-	f := claims.FacilityID
-	if raw := r.URL.Query().Get("facility_id"); raw != "" {
-		n, e := strconv.ParseUint(raw, 10, 32)
-		if e != nil || n == 0 {
-			return models.Platform{}, 0, claims, fail("Select a facility")
-		}
-		if !claims.CanSwitchFacility() && uint(n) != claims.FacilityID {
-			return models.Platform{}, 0, claims, fail("Facility is outside your scope")
-		}
-		f = uint(n)
-	}
-	if f == 0 {
-		return models.Platform{}, 0, claims, fail("Select a facility before changing course access")
+	f, e := workflowFacility(r)
+	if e != nil {
+		return models.Platform{}, 0, claims, e
 	}
 	if _, e := s.store.GetFacilityByID(r.Context(), f); e != nil {
 		return models.Platform{}, 0, claims, e
@@ -63,18 +54,11 @@ func (s *server) accessScope(r *http.Request) (models.Platform, uint, *identity.
 // handleProviderCourses with facility_id lists what that facility can approve
 // (for Essential Education, its school's products).
 func (s *server) handleProviderCourses(w http.ResponseWriter, r *http.Request) error {
-	id, ok := pathID(r, "id")
-	if !ok {
-		return fail("Invalid provider ID")
-	}
-	p, found, err := s.anyPlatform(r.Context(), id)
+	p, err := s.platformByPath(r)
 	if err != nil {
 		return err
 	}
-	if !found {
-		return fail("Provider not found")
-	}
-	if _, err := s.enabledPlatform(r.Context(), id); err != nil {
+	if p.State != stateEnabled {
 		return fail("Enable the learning platform before querying courses")
 	}
 	c, err := s.connector(p, providers.OpListCourses)
@@ -143,13 +127,7 @@ func (s *server) handleDecision(w http.ResponseWriter, r *http.Request) error {
 		if e != nil {
 			return providerFailed(providers.OpListCourses, e, "Course availability could not be verified")
 		}
-		found := false
-		for _, c := range courses {
-			if c.ID == course {
-				found = true
-			}
-		}
-		if !found {
+		if !slices.ContainsFunc(courses, func(c providers.Course) bool { return c.ID == course }) {
 			return fail("Published course not found")
 		}
 	}

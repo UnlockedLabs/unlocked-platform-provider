@@ -241,7 +241,7 @@ func (s *server) enroll(ctx context.Context, p models.Platform, conn providers.C
 	}()
 	// On a sign-in provisioning platform the account is the one the
 	// resident's first sign-in created, if they've signed in.
-	if sp, signIn := signInProvisioning(conn); signIn {
+	if sp, signIn := conn.(providers.SignInProvisioning); signIn {
 		_, _, e = s.linkSignedIn(ctx, p, sp, f, user)
 	} else {
 		e = s.ensureAccount(ctx, p, conn, f, user, actor)
@@ -291,7 +291,7 @@ func (s *server) giveBackSeat(ctx context.Context, provider, f, user uint, prior
 func reenrollAtPlatform(ctx context.Context, conn providers.Connector, plan database.EnrollmentPlan, user uint) (providers.Enrollment, error) {
 	existing := plan.Existing
 	_, removes := conn.(providers.SuspendRemoves)
-	_, signIn := signInProvisioning(conn)
+	_, signIn := conn.(providers.SignInProvisioning)
 	if removes || signIn || existing.EnrollmentID == "" {
 		return enrollAtPlatform(ctx, conn, plan, user, existing.CourseID)
 	}
@@ -378,7 +378,7 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 	}
 	// On a sign-in provisioning platform the resident may have signed in
 	// since the last check; link the account their sign-in created first.
-	sp, signIn := signInProvisioning(conn)
+	sp, signIn := conn.(providers.SignInProvisioning)
 	if signIn {
 		if _, _, e := s.linkSignedInResident(ctx, p, sp, f, user, why); e != nil {
 			return "", e

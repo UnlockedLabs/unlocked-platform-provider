@@ -46,15 +46,9 @@ func (s *server) idpMetadata() (*saml.IdentityProvider, string, error) {
 // registers UnlockEd itself (Canvas): it saves UnlockEd's identity provider
 // in the platform and the platform's SAML settings here.
 func (s *server) handleSAMLRegister(w http.ResponseWriter, r *http.Request) error {
-	id, ok := pathID(r, "id")
-	if !ok {
-		return fail("Invalid provider")
-	}
-	p, found, err := s.anyPlatform(r.Context(), id)
+	p, err := s.platformByPath(r)
 	if err != nil {
 		return err
-	} else if !found {
-		return fail("Provider not found")
 	}
 	sp, logins, err := s.registerSAML(r.Context(), p, callerClaims(r).UserID)
 	if err != nil {

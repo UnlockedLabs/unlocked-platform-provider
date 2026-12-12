@@ -212,15 +212,9 @@ func validACS(raw string) bool {
 }
 
 func (s *server) handleSAMLServiceProviderSave(w http.ResponseWriter, r *http.Request) error {
-	id, ok := pathID(r, "id")
-	if !ok {
-		return fail("Invalid provider")
-	}
-	p, found, err := s.anyPlatform(r.Context(), id)
+	p, err := s.platformByPath(r)
 	if err != nil {
 		return err
-	} else if !found {
-		return fail("Provider not found")
 	}
 	// A platform UnlockEd registers itself with (Canvas) gets its settings
 	// from that registration: entered by hand, they'd say sign-in is set up
@@ -253,7 +247,7 @@ func (s *server) handleSAMLServiceProviderSave(w http.ResponseWriter, r *http.Re
 		return fail("Enter " + p.Name + "'s SAML metadata URL or paste its signing certificate, not both")
 	}
 	now := time.Now()
-	sp := models.SAMLServiceProvider{ProviderID: id, EntityID: in.EntityID, ACSURL: in.ACSURL, MetadataURL: in.MetadataURL, ActorID: callerClaims(r).UserID, UpdatedAt: now}
+	sp := models.SAMLServiceProvider{ProviderID: p.ID, EntityID: in.EntityID, ACSURL: in.ACSURL, MetadataURL: in.MetadataURL, ActorID: callerClaims(r).UserID, UpdatedAt: now}
 	switch {
 	case in.MetadataURL != "":
 		certs, err := s.readSPSigningCertificates(r.Context(), in.MetadataURL, in.EntityID, in.ACSURL)
@@ -270,7 +264,7 @@ func (s *server) handleSAMLServiceProviderSave(w http.ResponseWriter, r *http.Re
 		sp.SigningCertificates = strings.Join(certs, "\n")
 	default:
 		// Saved again without either: a certificate pasted before is kept.
-		if old, found, err := s.store.GetSAMLServiceProvider(r.Context(), id); err != nil {
+		if old, found, err := s.store.GetSAMLServiceProvider(r.Context(), p.ID); err != nil {
 			return err
 		} else if found && old.MetadataURL == "" {
 			sp.SigningCertificates = old.SigningCertificates

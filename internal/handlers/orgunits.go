@@ -76,15 +76,11 @@ func (s *server) handleOrgUnits(w http.ResponseWriter, r *http.Request) error {
 // handleFacilityOrgUnits lists the platform's facility mappings: every
 // facility's for a caller who may switch facilities, otherwise their own.
 func (s *server) handleFacilityOrgUnits(w http.ResponseWriter, r *http.Request) error {
-	id, ok := pathID(r, "id")
-	if !ok {
-		return fail("Invalid provider")
-	}
-	if _, found, err := s.anyPlatform(r.Context(), id); err != nil {
+	p, err := s.platformByPath(r)
+	if err != nil {
 		return err
-	} else if !found {
-		return fail("Provider not found")
 	}
+	id := p.ID
 	claims := callerClaims(r)
 	var only *uint
 	if !claims.CanSwitchFacility() {

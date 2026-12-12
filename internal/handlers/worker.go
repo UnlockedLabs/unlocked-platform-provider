@@ -154,7 +154,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 	}
 	// On a sign-in provisioning platform, residents who have signed in since
 	// the last check are linked first, so their enrollments are found below.
-	sp, signIn := signInProvisioning(c)
+	sp, signIn := c.(providers.SignInProvisioning)
 	// Residents whose first sign-in couldn't be checked: they may have
 	// signed in and have access, so they're left as awaiting and the
 	// operation is retried.
@@ -350,7 +350,7 @@ func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, 
 // facility and nothing else is wanted for them there. Otherwise the refusal
 // stands, since retrying won't change it.
 func (w *Worker) deactivateInstead(ctx context.Context, o models.CourseOperation, c providers.Connector, user uint, student string) (providers.Enrollment, error) {
-	sp, signIn := signInProvisioning(c)
+	sp, signIn := c.(providers.SignInProvisioning)
 	if !signIn || !providers.Supports(c, providers.OpDeactivateStudent) {
 		return providers.Enrollment{}, providers.ErrPlatformRefusedWithdrawal
 	}

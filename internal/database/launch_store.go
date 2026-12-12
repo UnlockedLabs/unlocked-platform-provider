@@ -52,14 +52,8 @@ func (db *DB) FindLaunchConfig(ctx context.Context, provider uint) (models.Launc
 // GetBrowserOrigin is the platform's saved browser address, empty when none
 // is saved.
 func (db *DB) GetBrowserOrigin(ctx context.Context, provider uint) (string, error) {
-	var rows []models.LaunchConfig
-	if err := db.WithContext(ctx).Where("provider_id = ?", provider).Limit(1).Find(&rows).Error; err != nil {
-		return "", newGetRecordsDBError(err, "browser address")
-	}
-	if len(rows) == 0 {
-		return "", nil
-	}
-	return rows[0].PublicOrigin, nil
+	config, _, err := db.FindLaunchConfig(ctx, provider)
+	return config.PublicOrigin, err
 }
 
 func (db *DB) SaveLaunchConfig(ctx context.Context, config *models.LaunchConfig) error {

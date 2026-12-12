@@ -41,11 +41,7 @@ func (s *server) platformChecks(ctx context.Context, p models.Platform) ([]provi
 	add := func(id, label, status, message string) {
 		checks = append(checks, providers.SetupCheck{ID: id, Label: label, Status: status, Message: message})
 	}
-	active, err := s.activePlatforms(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if _, ok := active[p.ID]; !ok {
+	if p.State != stateEnabled {
 		add("enabled", "Platform availability", "fail", "The platform is disabled or archived. Enable it in the platform connection settings when ready.")
 	} else {
 		add("enabled", "Platform availability", "pass", "The platform is enabled.")
@@ -67,7 +63,7 @@ func (s *server) platformChecks(ctx context.Context, p models.Platform) ([]provi
 	if spErr != nil {
 		return nil, spErr
 	}
-	if _, saml := signInProvisioning(c); err == nil && saml {
+	if _, saml := c.(providers.SignInProvisioning); err == nil && saml {
 		_, started := c.(providers.SAMLPlatformStarted)
 		if !saved {
 			add("sso_registration", signInCheckLabel, "fail", "Save "+p.Name+"'s SAML settings under Resident sign-in on this platform's Platform Setup page.")
@@ -324,15 +320,9 @@ func (s *server) handlePlatformCheck(w http.ResponseWriter, r *http.Request) err
 
 // handlePlatformCheckRun runs the platform's connection test now and saves it.
 func (s *server) handlePlatformCheckRun(w http.ResponseWriter, r *http.Request) error {
-	id, ok := pathID(r, "id")
-	if !ok {
-		return fail("Invalid provider")
-	}
-	p, found, err := s.anyPlatform(r.Context(), id)
+	p, err := s.platformByPath(r)
 	if err != nil {
 		return err
-	} else if !found {
-		return fail("Provider not found")
 	}
 	c, err := s.runPlatformCheck(r.Context(), p, "manual", platformCheckRunTime)
 	if errors.Is(err, database.ErrCheckRunning) {

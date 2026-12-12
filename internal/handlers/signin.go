@@ -10,11 +10,6 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-func signInProvisioning(c providers.Connector) (providers.SignInProvisioning, bool) {
-	sp, ok := c.(providers.SignInProvisioning)
-	return sp, ok
-}
-
 // linkSignedIn returns the resident's account at p, first linking the one
 // their sign-in created when none is linked yet. found is false when the
 // resident hasn't signed in.
@@ -61,7 +56,7 @@ func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp
 // logged and doesn't hold up the others; those residents are returned, since
 // whether they've signed in is unknown until a retry succeeds.
 func (s *server) confirmSignIns(ctx context.Context, p models.Platform, c providers.Connector, f uint) ([]uint, error) {
-	sp, ok := signInProvisioning(c)
+	sp, ok := c.(providers.SignInProvisioning)
 	if !ok {
 		return nil, nil
 	}
@@ -129,7 +124,7 @@ func (s *server) sweepSignIns(ctx context.Context) {
 // an account gets the course via ChangeEnrollmentState.
 func enrollAtPlatform(ctx context.Context, conn providers.Connector, plan database.EnrollmentPlan, user uint, course string) (providers.Enrollment, error) {
 	account := plan.Account
-	if sp, ok := signInProvisioning(conn); ok {
+	if sp, ok := conn.(providers.SignInProvisioning); ok {
 		if !plan.Linked {
 			return providers.Enrollment{ID: database.AwaitingEnrollmentID(course, user), CourseID: course, State: database.ObservedAwaitingSignIn}, nil
 		}
@@ -172,7 +167,7 @@ func (s *server) enrollmentConnector(ctx context.Context, p models.Platform) (pr
 	if e != nil {
 		return nil, e
 	}
-	if _, ok := signInProvisioning(conn); !ok {
+	if _, ok := conn.(providers.SignInProvisioning); !ok {
 		return conn, require(conn, providers.OpCreateEnrollment)
 	}
 	if e := require(conn, providers.OpChangeEnrollmentState); e != nil {

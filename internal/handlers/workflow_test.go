@@ -39,7 +39,7 @@ func TestFacilityAdminCannotActOnAnotherFacility(t *testing.T) {
 	f.refused(warden, "GET", "/api/platform-provider/institution?facility_id=2", nil, "Facility is outside your scope")
 	f.ok(central, "GET", "/api/platform-provider/providers/1/access?facility_id=2", nil)
 	noFacility := &identity.Claims{UserID: 9, Role: users.SystemAdmin}
-	f.refused(noFacility, "GET", "/api/platform-provider/providers/1/access", nil, "Select a facility before changing course access")
+	f.refused(noFacility, "GET", "/api/platform-provider/providers/1/access", nil, "Select a facility")
 }
 
 func TestSubscriptionSharesPurchasedLimitAcrossInstitutions(t *testing.T) {
