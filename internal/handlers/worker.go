@@ -177,6 +177,17 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 	if e != nil {
 		return 0, providerFailed(providers.OpListEnrollments, e, "LMS enrollment lookup failed; access remains unverified")
 	}
+	// An unmapped enrollment in a course another facility approves may be
+	// that facility's, so a whole-course operation here doesn't count it, as
+	// enabling enforcement doesn't (see unresolvedHere).
+	elsewhere := false
+	if o.UserID == 0 {
+		approved, e := w.s.store.GetCoursesApprovedElsewhere(ctx, o.ProviderID, o.FacilityID)
+		if e != nil {
+			return 0, e
+		}
+		elsewhere = approved[o.CourseID]
+	}
 	unresolved, matched := 0, 0
 	var failed error
 	for _, enrollment := range list {
@@ -189,7 +200,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 			// it could belong to: one for the whole course, unless every
 			// resident it may be is at another facility, or one for a
 			// resident among its candidates.
-			mine := len(m) == 0 || slices.ContainsFunc(m, func(r models.ResidentMapping) bool { return r.FacilityID == o.FacilityID })
+			mine := (len(m) == 0 && !elsewhere) || slices.ContainsFunc(m, func(r models.ResidentMapping) bool { return r.FacilityID == o.FacilityID })
 			if o.UserID != 0 {
 				mine = slices.ContainsFunc(m, func(r models.ResidentMapping) bool { return r.UserID == o.UserID })
 			}

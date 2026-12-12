@@ -338,6 +338,31 @@ func TestUnmappedEnrollmentBlocksOnlyItsOwnOperations(t *testing.T) {
 	}
 }
 
+// TestUnmappedEnrollmentApprovedElsewhereDoesntBlockAWithdrawal checks the
+// worker treats an unmapped enrollment as the review does: when another
+// facility approves the course it may be that facility's, so it doesn't
+// fail this facility's withdrawal, as it doesn't block enabling here.
+func TestUnmappedEnrollmentApprovedElsewhereDoesntBlockAWithdrawal(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	f.ok(central, "PATCH", "/api/platform-provider/providers/1/courses/5/approval?facility_id=2", map[string]string{"decision": "approved"})
+	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("999x", "999", "5", "active"))
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	f.worker().ProcessOne(context.Background())
+	var op models.CourseOperation
+	f.db.Where("action='suspend'").Take(&op)
+	if op.Status != "confirmed" || op.Unresolved != 0 {
+		t.Fatalf("an enrollment that may be another facility's failed the withdrawal: %+v", op)
+	}
+	var a models.CourseAssignment
+	f.db.Where("user_id=101").Take(&a)
+	if a.Observed != "inactive" || f.lms.state("999x") != "active" {
+		t.Fatalf("%+v unmapped=%q", a, f.lms.state("999x"))
+	}
+}
+
 // TestAmbiguousEnrollmentAtAnotherFacility checks an LMS enrollment linked
 // to more than one resident doesn't fail a facility's withdrawal when every
 // one of them is at another facility, and does when one is at this one.
