@@ -1,0 +1,165 @@
+package handlers
+
+import (
+	"context"
+	"crypto"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"errors"
+	"fmt"
+	"math/big"
+	"time"
+
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
+)
+
+const (
+	// samlKeyBits matches the RSA size platforms commonly require.
+	samlKeyBits = 3072
+	// samlCertLifetime is how long a generated certificate is valid. The
+	// metadata sent to platforms is valid for as long (see identityProvider).
+	samlCertLifetime = 10 * 365 * 24 * time.Hour
+	// samlKeyInfo separates this key's encryption from any other use of
+	// APP_KEY.
+	samlKeyInfo = "unlocked-platform-provider SAML signing key v1"
+)
+
+// LoadOrCreateSAMLKey returns the deployment's SAML signing key, generating
+// and storing it on first start as Hydra does its keys, so each deployment has
+// its own and nobody handles key files. appKey seals the private key. On
+// failure the config has no key and says why, without database details.
+func LoadOrCreateSAMLKey(ctx context.Context, store *database.DB, appKey string) (SAMLConfig, error) {
+	cfg, err := loadOrCreateSAMLKey(ctx, store, appKey)
+	if err != nil {
+		problem := "UnlockEd's SAML signing key couldn't be loaded. The provider's log has the details."
+		if errors.Is(err, errSAMLKeyUnreadable) {
+			problem = "UnlockEd's stored SAML signing key can't be read with this deployment's APP_KEY."
+		}
+		return SAMLConfig{Problem: problem}, err
+	}
+	return cfg, nil
+}
+
+// errSAMLKeyUnreadable is a stored key that doesn't open with APP_KEY: the
+// key changed, or the row was altered.
+var errSAMLKeyUnreadable = errors.New("the stored SAML signing key can't be read with this deployment's APP_KEY")
+
+func loadOrCreateSAMLKey(ctx context.Context, store *database.DB, appKey string) (SAMLConfig, error) {
+	if appKey == "" {
+		return SAMLConfig{}, errors.New("APP_KEY is required to protect the SAML signing key")
+	}
+	if cfg, found, err := loadSAMLKey(ctx, store, appKey); err != nil || found {
+		return cfg, err
+	}
+	row, err := newSAMLKey(appKey, time.Now())
+	if err != nil {
+		return SAMLConfig{}, err
+	}
+	// Another instance may have stored one first; its key is then the one
+	// used, and this one is discarded.
+	if err := store.CreateSAMLSigningKey(ctx, &row); err != nil {
+		return SAMLConfig{}, fmt.Errorf("store SAML signing key: %w", err)
+	}
+	cfg, found, err := loadSAMLKey(ctx, store, appKey)
+	if err == nil && !found {
+		err = errors.New("SAML signing key was not stored")
+	}
+	return cfg, err
+}
+
+func loadSAMLKey(ctx context.Context, store *database.DB, appKey string) (SAMLConfig, bool, error) {
+	row, found, err := store.GetActiveSAMLSigningKey(ctx)
+	if err != nil {
+		return SAMLConfig{}, false, fmt.Errorf("read SAML signing key: %w", err)
+	}
+	if !found {
+		return SAMLConfig{}, false, nil
+	}
+	cfg, err := openSAMLKey(appKey, row)
+	return cfg, err == nil, err
+}
+
+func newSAMLKey(appKey string, now time.Time) (models.SAMLSigningKey, error) {
+	key, err := rsa.GenerateKey(rand.Reader, samlKeyBits)
+	if err != nil {
+		return models.SAMLSigningKey{}, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	if err != nil {
+		return models.SAMLSigningKey{}, err
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{Organization: []string{"Unlocked Labs"}, CommonName: "UnlockEd SAML IdP"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(samlCertLifetime),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return models.SAMLSigningKey{}, err
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return models.SAMLSigningKey{}, err
+	}
+	aead, err := samlKeyCipher(appKey)
+	if err != nil {
+		return models.SAMLSigningKey{}, err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return models.SAMLSigningKey{}, err
+	}
+	sealed := aead.Seal(nonce, nonce, pkcs8, der)
+	return models.SAMLSigningKey{Certificate: der, SealedPrivateKey: sealed, NotAfter: tmpl.NotAfter, Active: true}, nil
+}
+
+func openSAMLKey(appKey string, row models.SAMLSigningKey) (SAMLConfig, error) {
+	unreadable := errSAMLKeyUnreadable
+	aead, err := samlKeyCipher(appKey)
+	if err != nil {
+		return SAMLConfig{}, err
+	}
+	if len(row.SealedPrivateKey) < aead.NonceSize() {
+		return SAMLConfig{}, unreadable
+	}
+	nonce, sealed := row.SealedPrivateKey[:aead.NonceSize()], row.SealedPrivateKey[aead.NonceSize():]
+	pkcs8, err := aead.Open(nil, nonce, sealed, row.Certificate)
+	if err != nil {
+		return SAMLConfig{}, unreadable
+	}
+	key, err := x509.ParsePKCS8PrivateKey(pkcs8)
+	if err != nil {
+		return SAMLConfig{}, unreadable
+	}
+	signer, ok := key.(crypto.Signer)
+	if !ok {
+		return SAMLConfig{}, unreadable
+	}
+	cert, err := x509.ParseCertificate(row.Certificate)
+	if err != nil || !publicKeysEqual(cert.PublicKey, signer.Public()) {
+		return SAMLConfig{}, errors.New("the stored SAML certificate doesn't match its key")
+	}
+	return SAMLConfig{Key: signer, Certificate: cert}, nil
+}
+
+// samlKeyCipher is AES-256-GCM under a key derived from APP_KEY.
+func samlKeyCipher(appKey string) (cipher.AEAD, error) {
+	k, err := hkdf.Key(sha256.New, []byte(appKey), nil, samlKeyInfo, 32)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(k)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}

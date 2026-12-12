@@ -1,0 +1,97 @@
+package database
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+
+	"gorm.io/gorm"
+)
+
+// DB runs the service's queries, as the provider role. The handlers and the
+// worker call its methods. A method that writes more than one row runs them
+// in one transaction of its own. locks is a pool of its own for the
+// session-level locks, so a lock held across a platform call never takes a
+// connection its queries need.
+type DB struct {
+	*gorm.DB
+	locks *sql.DB
+}
+
+func NewDB(db *gorm.DB, locks *sql.DB) *DB {
+	return &DB{DB: db, locks: locks}
+}
+
+// WithResidentLock runs fn holding a lock on one resident's account at one
+// platform, so two requests can't make the same platform change for them at
+// once (create their account twice). It holds no transaction, so fn can call
+// the platform, and it doesn't block other residents at the facility.
+func (db *DB) WithResidentLock(ctx context.Context, provider, user uint, fn func() error) error {
+	return db.withSessionLock(ctx, fmt.Sprintf("lms-resident/%d/%d", provider, user), fn)
+}
+
+// TryWithSignOnLock runs fn holding a lock on the platform's sign-on
+// setup, so two requests can't both add an authentication provider to the
+// platform. It refuses with ErrSignOnBusy while another holds the lock, and
+// like WithResidentLock it holds no transaction.
+func (db *DB) TryWithSignOnLock(ctx context.Context, provider uint, fn func() error) error {
+	return db.trySessionLock(ctx, fmt.Sprintf("lms-sign-on/%d", provider), ErrSignOnBusy, fn)
+}
+
+// withSessionLock holds a session-level advisory lock on key, on a
+// connection from the lock pool, while fn runs. A holder or a waiter takes
+// a lock connection only, so the queries fn runs always get theirs.
+func (db *DB) withSessionLock(ctx context.Context, key string, fn func() error) error {
+	if db.locks == nil {
+		return errors.New("session locks need the lock pool")
+	}
+	conn, err := db.locks.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	// A connection that may still hold the lock is discarded rather than
+	// returned to the pool.
+	discard := func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock(hashtextextended($1,0))", key); err != nil {
+		discard()
+		return err
+	}
+	// The unlock runs even when ctx was canceled during fn.
+	defer func() {
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock(hashtextextended($1,0))", key); err != nil {
+			discard()
+		}
+	}()
+	return fn()
+}
+
+// trySessionLock is withSessionLock without waiting: it refuses with busy
+// when the lock is held.
+func (db *DB) trySessionLock(ctx context.Context, key string, busy error, fn func() error) error {
+	if db.locks == nil {
+		return errors.New("session locks need the lock pool")
+	}
+	conn, err := db.locks.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	discard := func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }
+	var locked bool
+	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1,0))", key).Scan(&locked); err != nil {
+		discard()
+		return err
+	}
+	if !locked {
+		return newBadRequestDBError(busy, busy.Error())
+	}
+	defer func() {
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock(hashtextextended($1,0))", key); err != nil {
+			discard()
+		}
+	}()
+	return fn()
+}
