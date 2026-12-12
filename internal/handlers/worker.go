@@ -257,9 +257,10 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 			return unresolved, e
 		}
 	}
-	if errors.Is(failed, providers.ErrPlatformRefusedWithdrawal) && o.Action == "suspend" && len(unchecked) > 0 {
-		// A retry won't change the refusal, but the unchecked sign-ins
-		// need one.
+	if errors.Is(failed, providers.ErrPlatformRefusedWithdrawal) && o.Action == "suspend" && (len(unchecked) > 0 || unresolved > 0) {
+		// A retry won't change the refusal, but the unchecked sign-ins and
+		// unlinked enrollments need one; the refusal is reported again
+		// once they're settled.
 		failed = nil
 	}
 	if failed != nil {

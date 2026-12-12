@@ -531,3 +531,21 @@ func TestRefusedWithdrawalFailsOnceWhileTheAccountKeepsApprovedCourses(t *testin
 		t.Fatal("deleted resident's link kept")
 	}
 }
+
+// TestRefusedWithdrawalIsRetriedWhileEnrollmentsAreUnlinked checks that a
+// refused withdrawal that also met an account nobody is linked to is
+// retried, since linking that account lets a retry close it.
+func TestRefusedWithdrawalIsRetriedWhileEnrollmentsAreUnlinked(t *testing.T) {
+	f, lms, _ := refusingAccount(t)
+	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "WORK_ESSENTIALS"})
+	lms.signIn("k-nobody", "GED_ACADEMY")
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "withdrawn"})
+	f.worker().ProcessOne(context.Background())
+	var op models.CourseOperation
+	if err := f.db.Where("provider_id=2 AND course_id='GED_ACADEMY' AND action='suspend'").First(&op).Error; err != nil {
+		t.Fatal(err)
+	}
+	if op.Status != "failed" || op.Attempts >= 5 || op.Unresolved != 1 {
+		t.Fatalf("not left to retry: %+v", op)
+	}
+}
