@@ -1,12 +1,17 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/UnlockedLabs/unlocked-contracts/identity"
+
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
 // TestResidentIsEnrolledAgainAfterAccessEnded covers an LMS that keeps
@@ -94,5 +99,35 @@ func TestFailedReenrollmentIsRecorded(t *testing.T) {
 	}
 	if f.count("lms_enrollment_requests", "user_id=101 AND status='failed'") != 1 {
 		t.Fatal("failure not recorded")
+	}
+}
+
+// TestEnrollmentFailedAfterTheClientLeftIsRecorded checks an enrollment
+// that fails after the browser has gone is still recorded as failed and
+// gives its seat back, rather than staying pending with the seat held.
+func TestEnrollmentFailedAfterTheClientLeftIsRecorded(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("term_reusable", 3)
+	f.approve("5")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.lms.failCreate = true
+	f.lms.duringCall = func(op providers.Operation) {
+		if op == providers.OpCreateStudent {
+			cancel()
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{"user_id": 101, "course_id": "5"})
+	req := httptest.NewRequest("POST", "/api/platform-provider/providers/1/enroll", bytes.NewReader(raw)).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer svc")
+	if err := identity.SetClaimsHeader(req, warden); err != nil {
+		t.Fatal(err)
+	}
+	f.h.ServeHTTP(httptest.NewRecorder(), req)
+	if f.count("lms_enrollment_requests", "user_id=101 AND status='failed'") != 1 {
+		t.Fatal("failure not recorded")
+	}
+	if f.count("lms_seat_assignments", "user_id=101 AND status='reserved'") != 0 {
+		t.Fatal("seat still held")
 	}
 }

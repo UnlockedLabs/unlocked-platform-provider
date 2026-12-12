@@ -202,7 +202,8 @@ func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) er
 		if m, _, ok := pageMessage(e); ok {
 			msg = m
 		}
-		if err := s.store.FailEnrollmentRequest(ctx, req.ID, msg, ended); err != nil {
+		// Recorded even when the client has gone, so it doesn't stay pending.
+		if err := s.store.FailEnrollmentRequest(context.WithoutCancel(ctx), req.ID, msg, ended); err != nil {
 			return err
 		}
 		return e
@@ -240,7 +241,7 @@ func (s *server) enroll(ctx context.Context, p models.Platform, conn providers.C
 	platformTouched := false
 	defer func() {
 		if err != nil && !platformTouched {
-			s.giveBackSeat(ctx, p.ID, f, user, priorSeat)
+			s.giveBackSeat(context.WithoutCancel(ctx), p.ID, f, user, priorSeat)
 		}
 	}()
 	// On a sign-in provisioning platform the account is the one the
