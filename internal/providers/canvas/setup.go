@@ -64,17 +64,17 @@ func (c *Client) CheckSetup(ctx context.Context, authProvider string) []SetupChe
 		add("permissions", "Account provisioning role permissions", "pass", "Canvas reports permission to manage user logins and SIS identifiers. Write scopes are checked separately during an actual operation.")
 	}
 	if !numeric.MatchString(authProvider) {
-		add("oidc_provider", "Canvas sign-in provider", "fail", "Register the Canvas OpenID Connect provider in Platform Setup.")
+		add("sign_in_provider", "Canvas sign-in provider", "fail", "Set up resident sign-in on this platform's Platform Setup page.")
 	} else {
 		raw, code, e = c.requestJSON(ctx, "GET", "/api/v1/accounts/"+c.account+"/authentication_providers/"+authProvider, nil)
 		var provider struct {
 			ID   json.Number `json:"id"`
 			Type string      `json:"auth_type"`
 		}
-		if e != nil || code != 200 || json.Unmarshal(raw, &provider) != nil || provider.ID.String() != authProvider || provider.Type != "openid_connect" {
-			add("oidc_provider", "Canvas sign-in provider", "fail", "The configured OpenID Connect provider could not be verified in this Canvas account. Check its ID and authentication-provider permissions.")
+		if e != nil || code != 200 || json.Unmarshal(raw, &provider) != nil || provider.ID.String() != authProvider || provider.Type != "saml" {
+			add("sign_in_provider", "Canvas sign-in provider", "fail", "UnlockEd's SAML sign-in provider wasn't found in this Canvas account. Set up resident sign-in again on this platform's Platform Setup page.")
 		} else {
-			add("oidc_provider", "Canvas sign-in provider", "pass", "The configured OpenID Connect provider exists in Canvas. Resident sign-in has not been exercised.")
+			add("sign_in_provider", "Canvas sign-in provider", "pass", "UnlockEd's SAML sign-in provider is set up in Canvas. Resident sign-in has not been exercised.")
 		}
 	}
 	c.checkInviteTools(ctx, add)

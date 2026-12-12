@@ -24,6 +24,10 @@ import (
 
 const metadataRefresh = 6 * time.Hour
 
+// outsideCallTimeout bounds each call made to read a platform's metadata, so
+// Platform Setup answers within its 30-second request limit.
+const outsideCallTimeout = 8 * time.Second
+
 const maxMetadataBytes = 1 << 20
 
 var errMetadataNotAllowed = errors.New("That metadata URL isn't on this deployment's list of allowed platform addresses. Whoever runs the deployment adds its address (for example https://app.essentialed.com) to UNLOCKED_PLATFORM_PROVIDER_ALLOWED_ORIGINS and restarts the platform provider service.")

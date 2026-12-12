@@ -114,7 +114,7 @@ func TestResidentLaunchPostsASignedAssertion(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.cfg.SAML = keys
-	f.cfg.OIDC.AppURL = "https://unlocked.example"
+	f.cfg.AppURL = "https://unlocked.example"
 	f.h = Handler(f.cfg)
 
 	var md struct {
@@ -131,6 +131,10 @@ func TestResidentLaunchPostsASignedAssertion(t *testing.T) {
 	var desc saml.EntityDescriptor
 	if err := xmlUnmarshal(md.XML, &desc); err != nil || desc.ValidUntil.Before(keys.Certificate.NotAfter.Add(-time.Minute)) || desc.ValidUntil.After(keys.Certificate.NotAfter.Add(time.Minute)) {
 		t.Fatal("metadata validUntil must match the certificate's expiry", desc.ValidUntil, err)
+	}
+	// It lists every NameID format a connector sends.
+	if f := desc.IDPSSODescriptors[0].NameIDFormats; len(f) != 2 || f[0] != saml.EmailAddressNameIDFormat || f[1] != saml.UnspecifiedNameIDFormat {
+		t.Fatal("metadata NameID formats", f)
 	}
 	f.refused(warden, "GET", "/api/platform-provider/saml/metadata", nil, "System administrator access required")
 
@@ -251,7 +255,7 @@ func TestPlatformStartedSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.cfg.SAML = keys
-	f.cfg.OIDC.AppURL = "https://unlocked.example"
+	f.cfg.AppURL = "https://unlocked.example"
 	f.h = Handler(f.cfg)
 	platform := signingSP(t)
 	f.ok(central, "PUT", "/api/platform-provider/providers/2/saml", map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs", "signing_certificate": string(pemEncode(platform.Certificate.Raw))})

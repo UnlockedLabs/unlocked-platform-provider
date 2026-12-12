@@ -16,6 +16,16 @@ workflow checks for:
 - `SAMLIdentifier` and `SignInProvisioning` (`saml.go`): students sign in with
   SAML, with UnlockEd as the identity provider, and the platform creates their
   account on their first sign-in (Essential Education).
+- `SAMLRegistrar` and `SAMLLoginBinder` (`saml.go`): the connector adds
+  UnlockEd's identity provider to the platform itself and reads back the
+  platform's SAML settings, and points students' logins at it (Canvas). A
+  launch then sends a signed sign-in to the platform instead of calling
+  `LaunchStudent`, naming the student by the login `BindSAMLLogin` returns
+  (`SAMLStudent.LoginName`), not their current UnlockEd username, which can
+  change after the login was made. Registration updates only a provider that
+  already names UnlockEd's identity provider, so a saved ID pointing at
+  another one, such as the institution's staff sign-in, is never
+  overwritten.
 - `SuspendRemoves` (`connector.go`): the platform has no suspended enrollment
   (Kolibri: suspending removes the class membership), so a resume recreates
   the enrollment instead of looking for it.
@@ -107,6 +117,11 @@ an adapter used there must behave accordingly:
   resolve on the platform. `ChangeEnrollmentState` returns
   `ErrEnrollmentNotFound` for an enrollment the platform no longer has.
 - **Launch.** `LaunchStudent` must return a URL on the platform's saved
-  resident-facing origin; any other destination is refused.
+  resident-facing origin; any other destination is refused. A platform
+  that signs residents in with SAML is launched by the service instead.
+- **Reactivation.** `ChangeEnrollmentState` to `active` with a `RoleID`
+  must refuse an enrollment without that role (`ErrEnrollmentRole`), and
+  answer `ErrEnrollmentNotFound` for one the platform no longer has, so the
+  workflow enrolls again.
 - **Progress.** `ReadProgress` must set `Completed` and `Total` for the
   workflow to show progress; otherwise it shows progress as unavailable.

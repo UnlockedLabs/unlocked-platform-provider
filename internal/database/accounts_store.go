@@ -37,6 +37,19 @@ func accountMappings(tx *gorm.DB, provider uint, external string) ([]models.Resi
 	return m[key(external)], err
 }
 
+// GetResidentLinks returns the platform's account links of residents who
+// aren't deleted, oldest first.
+func (db *DB) GetResidentLinks(ctx context.Context, provider uint) ([]models.UserMapping, error) {
+	var rows []models.UserMapping
+	if err := db.WithContext(ctx).Table("provider_user_mappings AS m").Select("m.*").
+		Joins("JOIN users u ON u.id=m.user_id AND u.deleted_at IS NULL").
+		Where("m.provider_platform_id=? AND m.deleted_at IS NULL AND u.role='student'", provider).
+		Order("m.id").Scan(&rows).Error; err != nil {
+		return nil, newGetRecordsDBError(err, "account links")
+	}
+	return rows, nil
+}
+
 func scanResidentMappings(tx *gorm.DB, provider uint, external *string) (map[string][]models.ResidentMapping, error) {
 	key, column, err := linkKey(tx, provider)
 	if err != nil {

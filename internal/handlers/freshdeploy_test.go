@@ -23,8 +23,6 @@ func TestFreshDeploymentReadsReturnEmptyLists(t *testing.T) {
 	}{
 		{central, "/api/platform-provider/status"},
 		{central, "/api/platform-provider/platforms"},
-		{central, "/api/platform-provider/platforms?only=oidc_enabled"},
-		{central, "/api/platform-provider/oidc/clients"},
 		{central, "/api/platform-provider/subscriptions"},
 		{central, "/api/platform-provider/allocations"},
 		{central, "/api/platform-provider/launch-configs"},

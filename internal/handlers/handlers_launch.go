@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -53,11 +54,32 @@ func (s *server) handleLaunchConfigSave(w http.ResponseWriter, r *http.Request) 
 	if e := s.store.SaveLaunchConfig(r.Context(), &in); e != nil {
 		return e
 	}
-	if e := s.syncRedirectURIs(r.Context(), p); e != nil {
-		slog.Warn("sign-on redirect update failed", "platform", p.ID, "error", e)
-		return fail("Browser address saved, but UnlockEd's sign-in server could not be updated with it. Save again, and contact support if it continues.")
+	// Canvas receives sign-ins at its browser address, so a platform whose
+	// sign-in is already set up is registered again with the new one. The
+	// answer then says how many residents' logins were left to move.
+	view := struct {
+		models.LaunchConfig
+		Logins *providers.SAMLLoginsBound `json:"logins,omitempty"`
+	}{LaunchConfig: in}
+	if _, found, e := s.store.GetSAMLServiceProvider(r.Context(), p.ID); e != nil {
+		return e
+	} else if found {
+		if c, e := s.connector(p, providers.OpCheckConfiguration); e == nil {
+			if _, registrar := c.(providers.SAMLRegistrar); registrar {
+				_, logins, e := s.registerSAML(r.Context(), p, in.ActorID)
+				if e != nil {
+					slog.Warn("SAML registration after a browser address change failed", "platform", p.ID, "error", e)
+					var ue userError
+					if errors.As(e, &ue) {
+						return fail("Browser address saved, but resident sign-in couldn't be updated with it: " + string(ue))
+					}
+					return fail("Browser address saved, but resident sign-in couldn't be updated with it. Set up resident sign-in again.")
+				}
+				view.Logins = &logins
+			}
+		}
 	}
-	writeData(w, http.StatusOK, in)
+	writeData(w, http.StatusOK, view)
 	return nil
 }
 
@@ -110,6 +132,13 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 	p, e := s.enabledPlatform(ctx, id)
 	if e != nil {
 		return fail("Platform sign-in is not configured")
+	}
+	// A platform that signs residents in through SAML launches above once
+	// its sign-in is set up.
+	if conn, e := s.connector(p, providers.OpCheckConfiguration); e == nil {
+		if _, registrar := conn.(providers.SAMLRegistrar); registrar {
+			return fail("Staff must finish setting up resident sign-in for this platform")
+		}
 	}
 	account, found, e := s.store.GetResidentAccount(ctx, id, c.UserID)
 	if e != nil {

@@ -269,9 +269,7 @@ func writePage(w http.ResponseWriter, data any, page, perPage int, total int64) 
 
 func (s *server) handlePlatforms(w http.ResponseWriter, r *http.Request) error {
 	page, perPage := pageParams(r)
-	// Platforms residents can get accounts on through sign-on.
-	signOnOnly := r.URL.Query().Get("only") == "oidc_enabled"
-	list, total, err := s.store.GetPlatformsPage(r.Context(), signOnOnly, (page-1)*perPage, perPage)
+	list, total, err := s.store.GetPlatformsPage(r.Context(), (page-1)*perPage, perPage)
 	if err != nil {
 		return err
 	}
@@ -299,11 +297,7 @@ func (s *server) handlePlatform(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	list := []models.Platform{p}
-	if err := s.store.AddPlatformOidcIDs(r.Context(), list); err != nil {
-		return err
-	}
-	writeData(w, http.StatusOK, list[0])
+	writeData(w, http.StatusOK, p)
 	return nil
 }
 

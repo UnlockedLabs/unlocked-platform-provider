@@ -32,11 +32,12 @@ func (db *DB) WithResidentLock(ctx context.Context, provider, user uint, fn func
 	return db.withSessionLock(ctx, fmt.Sprintf("lms-resident/%d/%d", provider, user), fn)
 }
 
-// WithSignOnLock runs fn holding a lock on the platform's sign-on
-// registration, so two requests can't both add an authentication provider
-// to the platform. Like WithResidentLock, it holds no transaction.
-func (db *DB) WithSignOnLock(ctx context.Context, provider uint, fn func() error) error {
-	return db.withSessionLock(ctx, fmt.Sprintf("lms-sign-on/%d", provider), fn)
+// TryWithSignOnLock runs fn holding a lock on the platform's sign-on
+// setup, so two requests can't both add an authentication provider to the
+// platform. It refuses with ErrSignOnBusy while another holds the lock, and
+// like WithResidentLock it holds no transaction.
+func (db *DB) TryWithSignOnLock(ctx context.Context, provider uint, fn func() error) error {
+	return db.trySessionLock(ctx, fmt.Sprintf("lms-sign-on/%d", provider), fn)
 }
 
 // withSessionLock holds a session-level advisory lock on key, on a
@@ -59,6 +60,34 @@ func (db *DB) withSessionLock(ctx context.Context, key string, fn func() error) 
 		return err
 	}
 	// The unlock runs even when ctx was canceled during fn.
+	defer func() {
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock(hashtextextended($1,0))", key); err != nil {
+			discard()
+		}
+	}()
+	return fn()
+}
+
+// trySessionLock is withSessionLock without waiting: it refuses with
+// ErrSignOnBusy when the lock is held.
+func (db *DB) trySessionLock(ctx context.Context, key string, fn func() error) error {
+	if db.locks == nil {
+		return errors.New("session locks need the lock pool")
+	}
+	conn, err := db.locks.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	discard := func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }
+	var locked bool
+	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1,0))", key).Scan(&locked); err != nil {
+		discard()
+		return err
+	}
+	if !locked {
+		return newBadRequestDBError(ErrSignOnBusy, ErrSignOnBusy.Error())
+	}
 	defer func() {
 		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock(hashtextextended($1,0))", key); err != nil {
 			discard()

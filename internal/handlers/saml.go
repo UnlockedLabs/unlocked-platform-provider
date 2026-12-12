@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/xml"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -73,7 +72,7 @@ func (s *server) identityProvider() (*saml.IdentityProvider, error) {
 		}
 		return nil, fail("SAML sign-in isn't configured for this UnlockEd deployment")
 	}
-	base, err := url.Parse(strings.TrimRight(s.OIDC.AppURL, "/"))
+	base, err := url.Parse(strings.TrimRight(s.AppURL, "/"))
 	if err != nil || base.Host == "" {
 		return nil, fail("SAML sign-in needs UnlockEd's public address (APP_URL)")
 	}
@@ -93,13 +92,15 @@ func (s *server) identityProvider() (*saml.IdentityProvider, error) {
 		metadata = *s.SAML.EntityID
 	}
 	return &saml.IdentityProvider{
-		ValidDuration:           &valid,
-		Key:                     s.SAML.Key,
-		Signer:                  s.SAML.Key,
-		Certificate:             s.SAML.Certificate,
-		MetadataURL:             metadata,
-		SSOURL:                  sso,
-		NameIDFormats:           []saml.NameIDFormat{saml.EmailAddressNameIDFormat},
+		ValidDuration: &valid,
+		Key:           s.SAML.Key,
+		Signer:        s.SAML.Key,
+		Certificate:   s.SAML.Certificate,
+		MetadataURL:   metadata,
+		SSOURL:        sso,
+		// Each connector picks its platform's NameID: an email address for
+		// Essential Ed, a login name for Canvas.
+		NameIDFormats:           []saml.NameIDFormat{saml.EmailAddressNameIDFormat, saml.UnspecifiedNameIDFormat},
 		ServiceProviderProvider: spDirectory{store: s.store},
 		// SAML's bindings limit relay state to 80 bytes; a longer one is
 		// refused here rather than truncated by a platform.
@@ -168,33 +169,14 @@ func (f fixedSession) GetSession(http.ResponseWriter, *http.Request, *saml.IdpAu
 }
 
 func (s *server) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) error {
-	idp, err := s.identityProvider()
-	if err != nil {
-		return err
-	}
-	meta := idp.Metadata()
-	// Platforms ask UnlockEd who a resident is by sending the browser here
-	// with a plain link (HTTP-Redirect). A form posted from the platform's
-	// site can't work: the browser leaves the resident's UnlockEd login off
-	// a cross-site POST, and core refuses one without its CSRF token.
-	for i := range meta.IDPSSODescriptors {
-		sso := meta.IDPSSODescriptors[i].SingleSignOnServices[:0]
-		for _, e := range meta.IDPSSODescriptors[i].SingleSignOnServices {
-			if e.Binding == saml.HTTPRedirectBinding {
-				sso = append(sso, e)
-			}
-		}
-		meta.IDPSSODescriptors[i].SingleSignOnServices = sso
-	}
-	md, err := xml.MarshalIndent(meta, "", "  ")
+	idp, md, err := s.idpMetadata()
 	if err != nil {
 		return err
 	}
 	writeData(w, http.StatusOK, map[string]any{
 		"entity_id":     idp.MetadataURL.String(),
 		"sso_url":       idp.SSOURL.String(),
-		"name_id":       "email address",
-		"metadata_xml":  xml.Header + string(md),
+		"metadata_xml":  md,
 		"cert_expires":  idp.Certificate.NotAfter,
 		"cert_subject":  idp.Certificate.Subject.String(),
 		"service_ready": true,
@@ -239,6 +221,14 @@ func (s *server) handleSAMLServiceProviderSave(w http.ResponseWriter, r *http.Re
 		return err
 	} else if !found {
 		return fail("Provider not found")
+	}
+	// A platform UnlockEd registers itself with (Canvas) gets its settings
+	// from that registration: entered by hand, they'd say sign-in is set up
+	// when the platform has no provider for UnlockEd.
+	if c, e := s.connector(p, providers.OpCheckConfiguration); e == nil {
+		if _, registrar := c.(providers.SAMLRegistrar); registrar {
+			return fail("Set up " + p.Name + "'s resident sign-in with Set up resident sign-in, not by entering its SAML settings")
+		}
 	}
 	var in struct {
 		EntityID    string `json:"entity_id"`
@@ -375,7 +365,11 @@ func (s *server) samlSession(r *http.Request, p models.Platform, course string, 
 	if err != nil {
 		return nil, "", err
 	}
-	subject, err := identifier.SAMLSubject(providers.SAMLStudent{ExternalID: *res.KratosID, FirstName: res.NameFirst, LastName: res.NameLast, Course: course, Courses: courses, Options: options})
+	loginName, err := s.bindSAMLLogin(ctx, p, conn, res)
+	if err != nil {
+		return nil, "", err
+	}
+	subject, err := identifier.SAMLSubject(providers.SAMLStudent{ExternalID: *res.KratosID, Username: res.Username, LoginName: loginName, FirstName: res.NameFirst, LastName: res.NameLast, Course: course, Courses: courses, Options: options})
 	if err != nil {
 		if errors.Is(err, providers.ErrOrgUnitRequired) {
 			return nil, "", errNoOrgUnit

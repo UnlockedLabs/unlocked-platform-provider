@@ -45,7 +45,7 @@ func TestSetupCheckIsReadOnlyAndDoesNotClaimWriteOrSSOProof(t *testing.T) {
 						_, _ = fmt.Fprint(w, `[]`)
 					}
 				case "/api/v1/accounts/1/authentication_providers/3":
-					_, _ = fmt.Fprint(w, `{"id":3,"auth_type":"openid_connect","client_secret":"secret-fixture"}`)
+					_, _ = fmt.Fprint(w, `{"id":3,"auth_type":"saml"}`)
 				default:
 					t.Error("unexpected setup request", r.URL.Path)
 					w.WriteHeader(404)

@@ -57,6 +57,7 @@ var ruleMessages = map[error]string{
 	database.ErrRestrictionsNotApplied:    "Apply resident restrictions for this facility on Platform Setup before enrolling residents or opening courses",
 	database.ErrRestrictionsUnverified:    "Central office must resolve resident feature restrictions before enrollment or launch",
 	database.ErrSAMLEntityIDTaken:         "Another platform already uses that SAML entity ID",
+	database.ErrSignOnBusy:                "Resident sign-in is already being set up for this platform. Try again in a minute.",
 	database.ErrSeatEnding:                "This resident's access is still closing. Try again once it has ended.",
 	database.ErrSeatOutsideTerm:           "The resident's seat is outside its license or agreement term, so access can't be resumed.",
 	database.ErrSeatsNone:                 "Assign at least 1 seat to this facility",

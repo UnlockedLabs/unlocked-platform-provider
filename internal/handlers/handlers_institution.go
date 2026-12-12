@@ -115,11 +115,6 @@ func (s *server) ensureAccount(ctx context.Context, p models.Platform, c provide
 	m := models.UserMapping{ProviderPlatformID: p.ID, UserID: res.ID, ExternalUserID: created.ID, ExternalUsername: res.Username, CreateUserID: &actor, UpdateUserID: &actor}
 	if created.LoginID != "" {
 		m.ExternalLoginID = &created.LoginID
-		// The login signs in through the platform's sign-on provider, as
-		// Provider Platforms recorded such logins.
-		if p.ExternalAuthProviderID != "" {
-			m.AuthenticationProviderStatus = models.AuthStatusOpenIDConnect
-		}
 	}
 	return s.store.LinkCreatedAccount(context.WithoutCancel(ctx), f, &m)
 }

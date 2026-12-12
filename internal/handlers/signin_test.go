@@ -123,7 +123,7 @@ func signInFixture(t *testing.T) (*fixture, *signInLMS) {
 		t.Fatal(err)
 	}
 	f.cfg.Registry = registry
-	f.cfg.OIDC.AppURL = "https://unlocked.example"
+	f.cfg.AppURL = "https://unlocked.example"
 	f.h = Handler(f.cfg)
 
 	f.ok(central, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})

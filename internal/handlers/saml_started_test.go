@@ -104,7 +104,7 @@ func TestPlatformStartedLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.cfg.SAML = keys
-	f.cfg.OIDC.AppURL = "https://unlocked.example"
+	f.cfg.AppURL = "https://unlocked.example"
 	f.h = Handler(f.cfg)
 	const spPath = "/api/platform-provider/providers/2/saml"
 	settings := func(metadata string) map[string]string {

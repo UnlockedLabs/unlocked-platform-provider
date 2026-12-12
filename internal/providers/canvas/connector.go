@@ -10,11 +10,12 @@ import (
 const ID = "canvas"
 
 const (
-	// OptionAuthenticationProviderID is the account's OpenID Connect
-	// authentication provider, which residents' logins are bound to.
+	// OptionAuthenticationProviderID is the account's SAML authentication
+	// provider for UnlockEd (RegisterSAML), which residents' logins are bound
+	// to.
 	OptionAuthenticationProviderID = "authentication_provider_id"
 	// OptionBrowserOrigin is the resident-facing Canvas address, which may
-	// differ from the API address.
+	// differ from the API address. Canvas receives sign-ins there.
 	OptionBrowserOrigin = "browser_origin"
 	// OptionRestrictionReference is the resident role, an ApplyRestrictions
 	// Reference, that CreateEnrollment enrolls under and that
@@ -29,7 +30,6 @@ var operations = []providers.Operation{
 	providers.OpListEnrollments,
 	providers.OpCreateEnrollment,
 	providers.OpChangeEnrollmentState,
-	providers.OpLaunchStudent,
 	providers.OpReadProgress,
 	providers.OpApplyRestrictions,
 }
@@ -92,14 +92,6 @@ func (a *Adapter) ChangeEnrollmentState(ctx context.Context, r providers.Enrollm
 	return a.client.SetEnrollmentState(ctx, r.CourseID, r.EnrollmentID, r.StudentID, r.State, r.Options[OptionRestrictionReference])
 }
 
-func (a *Adapter) LaunchStudent(ctx context.Context, r providers.LaunchRequest) (providers.LaunchResult, error) {
-	if a.client == nil {
-		return providers.LaunchResult{}, a.UnimplementedError(providers.OpLaunchStudent)
-	}
-	target, err := LaunchURL(r.Options[OptionBrowserOrigin], r.Options[OptionAuthenticationProviderID], r.CourseID)
-	return providers.LaunchResult{URL: target}, err
-}
-
 func (a *Adapter) ApplyRestrictions(ctx context.Context, r providers.RestrictionRequest) (providers.RestrictionResult, error) {
 	if a.client == nil {
 		return providers.RestrictionResult{}, a.UnimplementedError(providers.OpApplyRestrictions)
@@ -137,4 +129,8 @@ func (a *Adapter) ReadProgress(ctx context.Context, r providers.LearningRecordQu
 	return result, nil
 }
 
-var _ providers.Connector = (*Adapter)(nil)
+var (
+	_ providers.Connector       = (*Adapter)(nil)
+	_ providers.SAMLRegistrar   = (*Adapter)(nil)
+	_ providers.SAMLLoginBinder = (*Adapter)(nil)
+)

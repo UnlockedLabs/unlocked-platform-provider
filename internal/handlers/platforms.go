@@ -110,8 +110,8 @@ func (s *server) allowedOrigin(base string) bool {
 }
 
 // platformOptions are the connector options every operation on p carries:
-// the platform's sign-on provider in the LMS (Canvas's OpenID Connect
-// authentication provider, from sign-on registration), when it has one.
+// the platform's sign-in provider in the LMS (Canvas's SAML authentication
+// provider, from registerSAML), when it has one.
 func platformOptions(p models.Platform) providers.ProviderOptions {
 	options := providers.ProviderOptions{}
 	if p.ExternalAuthProviderID != "" {

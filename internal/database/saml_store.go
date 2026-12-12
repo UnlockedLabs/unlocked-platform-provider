@@ -90,6 +90,25 @@ func (db *DB) SaveSAMLServiceProvider(ctx context.Context, sp *models.SAMLServic
 	return nil
 }
 
+// SaveSAMLRegistration saves the SAML settings a platform answered when
+// UnlockEd registered with it, and the platform's reference to that
+// registration, together.
+func (db *DB) SaveSAMLRegistration(ctx context.Context, sp *models.SAMLServiceProvider, external string) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(sp).Error; err != nil {
+			if strings.Contains(err.Error(), "lms_saml_service_providers_entity_id_key") {
+				return newBadRequestDBError(ErrSAMLEntityIDTaken, ErrSAMLEntityIDTaken.Error())
+			}
+			return newUpdateDBError(err, "SAML settings")
+		}
+		if err := tx.Model(&models.Platform{}).Where("id = ?", sp.ProviderID).
+			Updates(map[string]any{"external_auth_provider_id": external, "updated_at": time.Now()}).Error; err != nil {
+			return newUpdateDBError(err, "platform")
+		}
+		return nil
+	})
+}
+
 func (db *DB) GetSAMLServiceProviders(ctx context.Context) ([]models.SAMLServiceProvider, error) {
 	var rows []models.SAMLServiceProvider
 	if err := db.WithContext(ctx).Find(&rows).Error; err != nil {

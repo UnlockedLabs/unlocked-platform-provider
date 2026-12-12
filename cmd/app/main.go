@@ -107,7 +107,6 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	defer closeDB()
-	go handlers.ReconcileSignOn(ctx, cfg)
 	s := &http.Server{Addr: envOr("PLATFORM_PROVIDER_LISTEN", ":8080"), Handler: apiMux(cfg), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024}
 	return server.Serve(ctx, server.Listener{Name: "/api/platform-provider", Server: s})
 }
@@ -130,8 +129,8 @@ func work(ctx context.Context) error {
 }
 
 // platformConfig waits for the migrations and opens the database. APP_KEY is
-// required; APP_URL, HYDRA_ADMIN_URL, HYDRA_PUBLIC_URL and ORY_TOKEN enable
-// Canvas sign-on registration.
+// required; APP_URL names the SAML identity provider residents sign in
+// through.
 func platformConfig(ctx context.Context, token, dsn string, origins []string, reg *providers.Registry) (handlers.Config, func(), error) {
 	appKey := os.Getenv("APP_KEY")
 	if appKey == "" {
@@ -191,11 +190,7 @@ func platformConfig(ctx context.Context, token, dsn string, origins []string, re
 	}
 	return handlers.Config{
 		Token: token, Store: database.Store{DB: db}, Registry: reg, DB: gdb, Locks: locks, AppKey: appKey,
-		OIDC: handlers.OIDCConfig{
-			AppURL: os.Getenv("APP_URL"), HydraAdminURL: os.Getenv("HYDRA_ADMIN_URL"),
-			HydraPublicURL: os.Getenv("HYDRA_PUBLIC_URL"), OryToken: os.Getenv("ORY_TOKEN"),
-			CanvasDevURL: os.Getenv("CANVAS_DEV_URL"),
-		},
+		AppURL:           os.Getenv("APP_URL"),
 		SAML:             samlKeys,
 		AllowedOrigins:   origins,
 		WithdrawnRecheck: recheck,

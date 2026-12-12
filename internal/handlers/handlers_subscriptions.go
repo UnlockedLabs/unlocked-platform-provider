@@ -342,17 +342,6 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 			} else {
 				add("allocations", "Facility allocations", "not_tested", "This is an unsaved agreement. Save it before adding facility allocations.")
 			}
-			if isCanvas(p.Type) {
-				signOn := []models.Platform{p}
-				if err := s.store.AddPlatformOidcIDs(ctx, signOn); err != nil {
-					return err
-				}
-				if signOn[0].OidcID == 0 || p.ExternalAuthProviderID == "" {
-					add("sso_registration", signInCheckLabel, "fail", "Register resident sign-in under Resident sign-in on this platform's Platform Setup page.")
-				} else {
-					add("sso_registration", signInCheckLabel, "pass", "UnlockEd has a registered sign-in client and Canvas authentication-provider reference.")
-				}
-			}
 			launch, found, err := s.store.FindLaunchConfig(ctx, p.ID)
 			if err != nil {
 				return err
@@ -378,6 +367,17 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 					add("sso_registration", signInCheckLabel, "fail", "Choose "+p.Name+"'s signing certificate file under Resident sign-in on this platform's Platform Setup page, so UnlockEd can check the sign-in requests it signs.")
 				} else {
 					add("sso_registration", signInCheckLabel, "pass", "The platform's SAML settings are saved. The platform must also be set up with UnlockEd's metadata; this check doesn't sign anyone in.")
+				}
+			}
+			if _, registrar := c.(providers.SAMLRegistrar); err == nil && registrar {
+				_, found, err := s.store.GetSAMLServiceProvider(ctx, p.ID)
+				if err != nil {
+					return err
+				}
+				if !found || p.ExternalAuthProviderID == "" {
+					add("sso_registration", signInCheckLabel, "fail", "Set up resident sign-in under Resident sign-in on this platform's Platform Setup page.")
+				} else {
+					add("sso_registration", signInCheckLabel, "pass", "UnlockEd's sign-in is set up in "+p.Name+" and "+p.Name+"'s SAML settings are saved. This check doesn't sign anyone in.")
 				}
 			}
 			if err != nil {

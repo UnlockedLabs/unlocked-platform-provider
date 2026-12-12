@@ -25,8 +25,6 @@ type Platform struct {
 	ExternalAuthProviderID string                         `gorm:"column:external_auth_provider_id" json:"external_auth_provider_id"`
 	CreateUserID           *uint                          `json:"create_user_id"`
 	UpdateUserID           *uint                          `json:"update_user_id"`
-	// OidcID is the platform's sign-on client in oidc_clients, 0 when none.
-	OidcID uint `gorm:"-" json:"oidc_id"`
 }
 
 func (Platform) TableName() string { return "provider_platforms" }

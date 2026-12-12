@@ -46,8 +46,9 @@ type Config struct {
 	// AppKey is Provider Platforms' APP_KEY, so access keys it stored keep
 	// decrypting.
 	AppKey string
-	// OIDC, when incomplete, refuses sign-on registration only.
-	OIDC OIDCConfig
+	// AppURL is UnlockEd's public address (APP_URL), which names the SAML
+	// identity provider and its sign-in address.
+	AppURL string
 	// SAML, when empty, refuses SAML sign-in only.
 	SAML SAMLConfig
 	// AllowedOrigins lists the exact provider base URLs connectors may
@@ -166,9 +167,6 @@ func (s *server) routes(mux *http.ServeMux) {
 	s.handle(mux, "POST /api/platform-provider/platforms/accounts", systemAdmin, s.handlePlatformAccounts)
 	s.handle(mux, "PATCH /api/platform-provider/platforms/{id}", systemAdmin, s.handlePlatformUpdate)
 	s.handle(mux, "DELETE /api/platform-provider/platforms/{id}", systemAdmin, s.handlePlatformDelete)
-	s.handle(mux, "GET /api/platform-provider/oidc/clients", systemAdmin, s.handleClients)
-	s.handle(mux, "POST /api/platform-provider/oidc/clients", systemAdmin, s.handleRegisterClient)
-	s.handle(mux, "GET /api/platform-provider/oidc/clients/{id}", systemAdmin, s.handleClient)
 	s.handle(mux, "GET /api/platform-provider/subscriptions", systemAdmin, s.handleSubscriptions)
 	s.handle(mux, "POST /api/platform-provider/subscriptions/test", systemAdmin, s.handleSetupCheck)
 	s.handle(mux, "PUT /api/platform-provider/subscriptions", systemAdmin, s.handleSubscriptionSave)
@@ -186,6 +184,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	s.handle(mux, "GET /api/platform-provider/saml/sso", anyUser, s.handleSAMLSignIn)
 	s.handle(mux, "GET /api/platform-provider/providers/{id}/saml", systemAdmin, s.handleSAMLServiceProvider)
 	s.handle(mux, "PUT /api/platform-provider/providers/{id}/saml", systemAdmin, s.handleSAMLServiceProviderSave)
+	s.handle(mux, "POST /api/platform-provider/providers/{id}/saml/register", systemAdmin, s.handleSAMLRegister)
 	s.handle(mux, "GET /api/platform-provider/providers/{id}/access", admin, s.handleAccess)
 	s.handle(mux, "PATCH /api/platform-provider/providers/{id}/courses/{course}/approval", admin, s.handleDecision)
 	s.handle(mux, "POST /api/platform-provider/providers/{id}/access/review", admin, s.handleReview)

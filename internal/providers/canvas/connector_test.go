@@ -63,12 +63,17 @@ func TestAdapterOperationsAndOptions(t *testing.T) {
 	if err != nil || !p.Available || *p.Completed != 1 || *p.Total != 4 {
 		t.Fatal(p, err)
 	}
-	launch, err := c.LaunchStudent(ctx, providers.LaunchRequest{StudentID: "21", CourseID: "5", Options: providers.ProviderOptions{OptionBrowserOrigin: "https://canvas.example.org", OptionAuthenticationProviderID: "4"}})
-	if err != nil || launch.URL != "https://canvas.example.org/login/openid_connect/4?target_link_uri=%2Fcourses%2F5" {
-		t.Fatal(launch, err)
+	// Residents sign in through SAML: as their Canvas login, even after
+	// their UnlockEd username changed, landing in the course.
+	subject, err := c.(providers.SAMLIdentifier).SAMLSubject(providers.SAMLStudent{Username: "renamed1", LoginName: "resident1", Course: "5"})
+	if err != nil || subject.NameID != "resident1" || subject.RelayState != "/courses/5" || len(subject.Attributes) != 1 || subject.Attributes[0].Name != "uid" {
+		t.Fatal(subject, err)
 	}
-	if _, err := c.LaunchStudent(ctx, providers.LaunchRequest{StudentID: "21", CourseID: "5"}); err == nil {
-		t.Fatal("launch without sign-in configuration")
+	if _, err := c.(providers.SAMLIdentifier).SAMLSubject(providers.SAMLStudent{Username: "resident1", Course: "5"}); err == nil {
+		t.Fatal("subject without a Canvas login")
+	}
+	if subject, _ := c.(providers.SAMLIdentifier).SAMLSubject(providers.SAMLStudent{LoginName: "resident1", Course: "../admin"}); subject.RelayState != "" {
+		t.Fatal("relay state for an invalid course", subject.RelayState)
 	}
 	if _, err := c.CreateStudent(ctx, providers.StudentRequest{ExternalID: "12345678-1234-1234-1234-123456789abc", DisplayName: "R", Username: "r"}); err == nil {
 		t.Fatal("account created without a sign-in provider")

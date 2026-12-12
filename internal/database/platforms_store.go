@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
 	"gorm.io/gorm"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
@@ -46,16 +45,9 @@ func (db *DB) GetPlatformByID(ctx context.Context, id uint) (models.Platform, bo
 // Provider Platforms' list did.
 const stateOrder = "CASE state WHEN 'enabled' THEN 0 WHEN 'archived' THEN 2 ELSE 1 END"
 
-// GetPlatformsPage returns one page of platforms, with their sign-on client
-// IDs, and the total. signOnOnly keeps the platforms residents can get
-// accounts on through sign-on; Kolibri creates its users itself.
-func (db *DB) GetPlatformsPage(ctx context.Context, signOnOnly bool, offset, limit int) ([]models.Platform, int64, error) {
-	tx := db.WithContext(ctx)
-	q := tx.Model(&models.Platform{})
-	if signOnOnly {
-		q = q.Where("type <> ? AND EXISTS (SELECT 1 FROM oidc_clients c WHERE c.provider_platform_id = provider_platforms.id AND c.deleted_at IS NULL)", providerplatforms.Kolibri)
-	}
-	q = q.Session(&gorm.Session{})
+// GetPlatformsPage returns one page of platforms and the total.
+func (db *DB) GetPlatformsPage(ctx context.Context, offset, limit int) ([]models.Platform, int64, error) {
+	q := db.WithContext(ctx).Model(&models.Platform{}).Session(&gorm.Session{})
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, newGetRecordsDBError(err, "platforms")
@@ -64,37 +56,7 @@ func (db *DB) GetPlatformsPage(ctx context.Context, signOnOnly bool, offset, lim
 	if err := q.Order(stateOrder).Order("id").Offset(offset).Limit(limit).Find(&list).Error; err != nil {
 		return nil, 0, newGetRecordsDBError(err, "platforms")
 	}
-	if err := addOidcIDs(tx, list); err != nil {
-		return nil, 0, err
-	}
 	return list, total, nil
-}
-
-// addOidcIDs sets each platform's OidcID from oidc_clients.
-func addOidcIDs(tx *gorm.DB, list []models.Platform) error {
-	if len(list) == 0 {
-		return nil
-	}
-	ids := make([]uint, len(list))
-	for i, p := range list {
-		ids[i] = p.ID
-	}
-	var clients []models.OIDCClient
-	if err := tx.Where("provider_platform_id IN ?", ids).Order("id").Find(&clients).Error; err != nil {
-		return newGetRecordsDBError(err, "sign-on clients")
-	}
-	byPlatform := map[uint]uint{}
-	for _, c := range clients {
-		byPlatform[c.ProviderPlatformID] = c.ID
-	}
-	for i := range list {
-		list[i].OidcID = byPlatform[list[i].ID]
-	}
-	return nil
-}
-
-func (db *DB) AddPlatformOidcIDs(ctx context.Context, list []models.Platform) error {
-	return addOidcIDs(db.WithContext(ctx), list)
 }
 
 // refuseDuplicate refuses a platform at the same address and account as

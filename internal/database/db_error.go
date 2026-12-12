@@ -118,6 +118,7 @@ var (
 	ErrRestrictionsUnverified    = errors.New("restrictions not verified")
 	ErrSAMLEntityIDTaken         = errors.New("SAML entity ID taken")
 	ErrSeatEnding                = errors.New("seat still ending")
+	ErrSignOnBusy                = errors.New("sign-on setup already running")
 	ErrSeatOutsideTerm           = errors.New("seat outside its term")
 	ErrSeatsNone                 = errors.New("allocation has no seats")
 	ErrSeatsTooMany              = errors.New("seat quantity too large")

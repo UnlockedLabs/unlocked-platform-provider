@@ -47,23 +47,22 @@ func (c *Client) Provision(ctx context.Context, identity, name, username, authPr
 	if json.Unmarshal(raw, &user) != nil || !numeric.MatchString(user.ID.String()) || user.SIS != sis {
 		return ProvisionedUser{}, errors.New("Canvas returned a different resident identity")
 	}
-	raw, code, e = c.requestJSON(ctx, "GET", "/api/v1/users/"+user.ID.String()+"/logins", nil)
-	if e != nil || code != 200 {
-		return ProvisionedUser{}, errors.New("Canvas login could not be verified")
-	}
-	var logins []struct {
-		ID       json.Number `json:"id"`
-		Account  json.Number `json:"account_id"`
-		Unique   string      `json:"unique_id"`
-		Provider json.Number `json:"authentication_provider_id"`
-	}
-	if json.Unmarshal(raw, &logins) != nil {
-		return ProvisionedUser{}, errors.New("Invalid Canvas login response")
+	logins, e := c.logins(ctx, user.ID.String())
+	if e != nil {
+		return ProvisionedUser{}, e
 	}
 	for _, l := range logins {
-		if l.Account.String() == c.account && l.Unique == username && l.Provider.String() == authProvider && numeric.MatchString(l.ID.String()) {
-			return ProvisionedUser{ID: user.ID.String(), LoginID: l.ID.String()}, nil
+		if l.Account.String() != c.account || l.Unique != username || !numeric.MatchString(l.ID.String()) {
+			continue
 		}
+		// A login made for another provider, such as the OpenID Connect one
+		// SAML replaced, is moved to authProvider.
+		if l.Provider.String() != authProvider {
+			if e := c.putLoginProvider(ctx, l.ID.String(), authProvider); e != nil {
+				return ProvisionedUser{}, e
+			}
+		}
+		return ProvisionedUser{ID: user.ID.String(), LoginID: l.ID.String()}, nil
 	}
 	return ProvisionedUser{}, errors.New("Existing Canvas identity does not have the expected sign-in login; review its account link")
 }

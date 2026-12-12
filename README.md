@@ -32,7 +32,7 @@ Laid out like Programs and Open Content:
 | `cmd/app` | The commands above. |
 | `internal/models` | The tables as Go types: the service's own `lms_*` tables, Provider Platforms' tables and the rows of core's `users` and `facilities` it reads. |
 | `internal/database` | The connection, which runs as the `provider` role (with a pool of its own for the locks held across platform calls), the migrations, and every query, as `*database.DB` methods in one `<area>_store.go` file per area. A method that checks and writes runs its own transaction, and refuses with a named error such as `ErrNoSeatsLeft`. |
-| `internal/handlers` | The `/api/platform-provider` routes and their access checks, and the HTTP side of the agreement, seat, enrollment and launch workflow, resident sign-in (SAML identity provider, Kolibri one-time passwords, Canvas sign-on registration) and the worker's jobs. They call the platforms and `internal/database`, never a query of their own, and word what the page shows, the store's refusals included (`messages.go`). |
+| `internal/handlers` | The `/api/platform-provider` routes and their access checks, and the HTTP side of the agreement, seat, enrollment and launch workflow, resident sign-in (SAML identity provider, Kolibri one-time passwords, Canvas SAML sign-in setup) and the worker's jobs. They call the platforms and `internal/database`, never a query of their own, and word what the page shows, the store's refusals included (`messages.go`). |
 | `internal/tasks` | The worker: runs the jobs on their schedule. |
 | `internal/server` | The HTTP servers: health checks, version, graceful stop. |
 | `internal/providers` | The connector contract every platform implements (`connector.go`, see `CONNECTORS.md`) and its typed models. |
@@ -72,9 +72,7 @@ Settings, all from the environment:
 | `PLATFORM_PROVIDER_WITHDRAWN_RECHECK` | How often the worker checks each withdrawn course for enrollments made on the platform, as a Go duration. Default `15m`. |
 | `APP_KEY` | Provider Platforms' key, so the platform access keys it stored still decrypt; it also encrypts the SAML signing key. `serve` and `worker` won't start without it. |
 | `UNLOCKED_PLATFORM_PROVIDER_ALLOWED_ORIGINS` | The platform API addresses the service may call, comma separated, exactly as saved in Platform Setup. It calls nothing else, so adding a state's platform is a deployment change too. |
-| `APP_URL` | UnlockEd's address. Names the SAML identity provider, and Canvas uses it to reach Hydra. |
-| `HYDRA_ADMIN_URL`, `HYDRA_PUBLIC_URL`, `ORY_TOKEN` | UnlockEd's Hydra, where Canvas's sign-on client is registered. |
-| `CANVAS_DEV_URL` | Development only: the Hydra address Canvas's servers use when they can't reach `APP_URL`. Leave it unset in production. |
+| `APP_URL` | UnlockEd's address. Names the SAML identity provider residents sign in through. |
 | `SAML_IDP_ENTITY_ID` | The SAML identity provider's permanent name when `APP_URL` isn't one, such as in a local test setup. |
 | `APP_VERSION`, `GIT_COMMIT`, `GIT_BRANCH` | What `/api/version` reports. CI bakes them into the image. |
 
@@ -101,10 +99,19 @@ Settings, all from the environment:
   unless they also teach, design or observe the course; Kolibri turns
   off password-free sign-in, sign-up, profile changes, guest access and
   browsing beyond assigned classes.
-- **Canvas** signs residents in with OpenID Connect through UnlockEd's Hydra:
-  registering the platform creates the Hydra client and the Canvas account's
-  authentication provider. Canvas will move to the SAML identity provider
-  below, so Learning Platforms won't need Hydra.
+- **Canvas** signs residents in through the SAML identity provider below.
+  Setting up resident sign-in in Platform Setup adds it to the Canvas account
+  as a SAML authentication provider (which needs a root account admin's
+  access key) and saves Canvas's entity ID and signing certificate from its
+  `/saml2` metadata. A launch posts a signed sign-in to Canvas's
+  `/login/saml` at the resident browser address, naming the resident by
+  their Canvas login (made with their UnlockEd username, and kept if that
+  changes) and opening the course. A
+  sign-in Canvas starts is answered too, when Canvas signs it. Setting up
+  moves linked residents' logins to the SAML provider (never staff logins),
+  because Canvas deletes a provider's logins along with it; any it can't
+  reach in time move when the resident next opens a course, and the
+  page says how many are left.
 - **Essential Education** completes only sign-ins it starts. Opening a
   product sends the resident to Essential Education, which asks this service
   who they are with a signed request (HTTP-Redirect only). The service is
@@ -147,8 +154,9 @@ which it takes over from Provider Platforms. Its queries run as the
 `provider` role, which can:
 
 - read and write only the `provider` schema: `provider_platforms` (access
-  keys encrypted with `APP_KEY`), `oidc_clients`, `provider_user_mappings`
-  and the workflow's `lms_*` tables;
+  keys encrypted with `APP_KEY`), `provider_user_mappings` and the
+  workflow's `lms_*` tables (Provider Platforms' `oidc_clients` moves there
+  too, unused since Canvas signs in with SAML);
 - read core's `users` and `facilities`.
 
 Postgres refuses anything else.

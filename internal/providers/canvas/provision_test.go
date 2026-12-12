@@ -137,3 +137,35 @@ func TestEnrollReconcilesLostResponseAndDoesNotResume(t *testing.T) {
 		t.Fatal("course from another account accepted")
 	}
 }
+
+// TestProvisionMovesALoginToTheSignInProvider covers a resident whose login
+// was made for the OpenID Connect provider SAML replaced: it's moved to the
+// SAML provider and read back, not refused.
+func TestProvisionMovesALoginToTheSignInProvider(t *testing.T) {
+	provider := "3"
+	moves := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/users/sis_user_id:unlocked:12345678-1234-1234-1234-123456789abc":
+			_, _ = fmt.Fprint(w, `{"id":22,"sis_user_id":"unlocked:12345678-1234-1234-1234-123456789abc"}`)
+		case r.URL.Path == "/api/v1/users/22/logins":
+			_, _ = fmt.Fprintf(w, `[{"id":30,"account_id":1,"unique_id":"resident1","authentication_provider_id":%s}]`, provider)
+		case r.Method == "PUT" && r.URL.Path == "/api/v1/accounts/1/logins/30":
+			_ = r.ParseForm()
+			provider = r.PostForm.Get("login[authentication_provider_id]")
+			moves++
+			_, _ = fmt.Fprintf(w, `{"id":30,"account_id":1,"unique_id":"resident1","authentication_provider_id":%s}`, provider)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	client, _ := NewClient(server.URL, "key", "1", server.Client().Transport)
+	user, err := client.Provision(context.Background(), "12345678-1234-1234-1234-123456789abc", "Resident", "resident1", "9")
+	if err != nil || user.ID != "22" || user.LoginID != "30" || provider != "9" || moves != 1 {
+		t.Fatal(user, err, provider, moves)
+	}
+	if _, err := client.Provision(context.Background(), "12345678-1234-1234-1234-123456789abc", "Resident", "resident1", "9"); err != nil || moves != 1 {
+		t.Fatal("moved again", err, moves)
+	}
+}

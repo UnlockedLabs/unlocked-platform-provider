@@ -246,11 +246,6 @@ type UserMapping struct {
 
 func (UserMapping) TableName() string { return "provider_user_mappings" }
 
-// AuthStatusOpenIDConnect is Provider Platforms'
-// authentication_provider_status for a login that signs in through UnlockEd's
-// OpenID Connect provider; links without one keep the column's default, "none".
-const AuthStatusOpenIDConnect = "openid_connect"
-
 // ResidentMapping is a resident's linked account at a platform, with the
 // facility core has them at.
 type ResidentMapping struct {

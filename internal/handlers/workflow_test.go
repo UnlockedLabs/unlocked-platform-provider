@@ -141,7 +141,9 @@ func TestNewAccountUsesThePlatformsSignOnProvider(t *testing.T) {
 	}
 	var account models.UserMapping
 	f.db.Where("provider_platform_id=1 AND user_id=101").Take(&account)
-	if account.AuthenticationProviderStatus != "openid_connect" || account.ExternalLoginID == nil {
+	// Provider Platforms' status column has no SAML value, so it keeps its
+	// default; the login ID is what launches use.
+	if account.AuthenticationProviderStatus != "none" || account.ExternalLoginID == nil {
 		t.Fatalf("sign-in login not recorded: %+v", account)
 	}
 }
