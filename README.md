@@ -1,250 +1,238 @@
-# unlocked-product-template
+# unlocked-platform-provider
 
-The starting point for every Unlocked product repo (EN-202). Create a new
-product from it with GitHub's **Use this template** button, then follow
-[New product checklist](#new-product-checklist).
+Learning Platforms: the outside learning platforms residents take courses on
+(Canvas, Essential Education and Kolibri), the agreements and seats a
+facility buys on them, course approval, resident enrollment and ending
+access, resident restrictions, sign-in and progress. It replaces the
+Provider Platforms service (unlocked-provider-platforms) and takes over its
+tables.
 
-It gives a product:
+Its pages are in core's frontend: Platform Setup (system admins), Resident
+Enrollment (admins) and My Learning (residents). Core forwards
+`/api/platform-provider/*` to this service with its service token and the
+caller's identity.
 
-- **One Go binary, one image:** `app serve` runs the API, `app worker` runs the
-  background worker.
-- **`GET <PATH_PREFIX>/api/version`**, the same JSON as unlocked-core's and the
-  tutor's: `{"version": "...", "commit": "...", "branch": "..."}`.
-- **`GET <PATH_PREFIX>/api/healthcheck`**, which returns `OK`, the same as
-  core's. Point the Deployment's readiness probe at it.
-- **Routing under a path prefix:** every route lives under `PATH_PREFIX`, the
-  path ingress sends this product's requests to.
-- **CI:** tests and golangci-lint on every push, govulncheck on every PR,
-  every push to `main` and every Monday, conventional-commit checks on every
-  PR, and an image pushed to ECR from `main` and from each release.
-- **release-please:** versions and the changelog come from the commit messages.
+## Commands
 
-There's no Kubernetes chart here. Every product's templates live in the
-`unlocked-platform` chart (EN-183).
+One binary, one image:
+
+| Command | What it does |
+|---|---|
+| `app serve` | The API core forwards to, on `PLATFORM_PROVIDER_LISTEN`. Waits until the database is migrated. |
+| `app worker` | Applies queued course withdrawals and resumes and retries them, sweeps enforced platforms, ends access for residents deleted in UnlockEd or moved to another facility, links accounts created at a first sign-in, re-checks Kolibri's sign-in settings, and runs each platform's connection test after its settings are saved and once a day. Run one replica. Waits until the database is migrated. |
+| `app migrate` | Runs the migrations. Run it after core's: the first moves tables core created into the `provider` schema. |
+| `app migrate-reset` | Rolls every migration back, dropping the Learning Platforms records, for core's `make migrate-fresh`. It runs only with `APP_ENV=dev`. |
+
+## Code
+
+Laid out like Programs and Open Content:
+
+| Package | What it holds |
+|---|---|
+| `cmd/app` | The commands above. |
+| `internal/models` | The tables as Go types: the service's own `lms_*` tables, Provider Platforms' tables and the rows of core's `users` and `facilities` it reads. |
+| `internal/database` | The connection, which runs as the `provider` role (with a pool of its own for the locks held across platform calls), the migrations, and every query, as `*database.DB` methods in one `<area>_store.go` file per area. A method that checks and writes runs its own transaction, and refuses with a named error such as `ErrNoSeatsLeft`. |
+| `internal/handlers` | The `/api/platform-provider` routes and their access checks, and the HTTP side of the agreement, seat, enrollment and launch workflow, resident sign-in (SAML identity provider, Kolibri one-time passwords, Canvas SAML sign-in setup) and the worker's jobs. They call the platforms and `internal/database`, never a query of their own, and word what the page shows, the store's refusals included (`messages.go`). |
+| `internal/tasks` | The worker: runs the jobs on their schedule. |
+| `internal/server` | The HTTP servers: health checks, version, graceful stop. |
+| `internal/providers` | The connector contract every platform implements (`connector.go`, see `CONNECTORS.md`) and its typed models. |
+| `internal/providers/registry` | Where connectors are registered. |
+| `internal/providers/canvas`, `essentialed`, `kolibri` | One connector per platform: its API calls, data mapping and quirks. |
+
+To add a platform, implement `providers.Connector` (embed
+`providers.Unimplemented` and add the optional interfaces it supports),
+register it in `internal/providers/registry/registry.go` and give it a
+profile in core's `frontend/src/lms/providers`. `CONNECTORS.md` lists the
+interfaces.
 
 ## Run it locally
 
-Needs Go 1.26 and Docker.
+Core's `make platform-provider` builds and runs this service next to core,
+from `main` on GitHub, or from this checkout when core's `.env` sets
+`PLATFORM_PROVIDER_DIR` to it, so most of the time that's all you need. To
+run it on its own you need Go 1.26 and Docker, plus core's Postgres with
+core's migrations run.
 
 ```sh
-make run      # API on :8080, under /<repo name>
+make migrate  # migrations
+make run      # API on :8080
 make worker   # the worker
 make test     # go test -race
 make lint     # golangci-lint, in Docker
 make build    # the image, named after the repo
 ```
 
-```sh
-curl localhost:8080/<repo name>/api/version
-```
-
 Settings, all from the environment:
 
-| Variable | Default | What it does |
-|---|---|---|
-| `ADDR` | `:8080` | Where the API listens |
-| `PATH_PREFIX` | none (root) | The path every route lives under, such as `/example` (`example` and `/example/` work too). Between slashes it may have letters, digits, `-`, `.`, `_` and `~`; anything else stops `serve` with an error. |
-| `APP_VERSION`, `GIT_COMMIT`, `GIT_BRANCH` | `unknown` | What `/api/version` reports. CI bakes them into the image. |
+| Variable | What it does |
+|---|---|
+| `PLATFORM_PROVIDER_DSN` | Core's database. Every command needs it. |
+| `PLATFORM_PROVIDER_TOKEN` | The secret core forwards with; core's `PLATFORM_PROVIDER_TOKEN` is the same. `serve` needs it with the DSN. |
+| `PLATFORM_PROVIDER_LISTEN` | Where the API listens. Default `:8080`. |
+| `PLATFORM_PROVIDER_WITHDRAWN_RECHECK` | How often the worker checks each withdrawn course for enrollments made on the platform, as a Go duration. Default `15m`. |
+| `APP_KEY` | Provider Platforms' key, so the platform access keys it stored still decrypt; it also encrypts the SAML signing key. `serve` and `worker` won't start without it. |
+| `UNLOCKED_PLATFORM_PROVIDER_ALLOWED_ORIGINS` | The platform API addresses the service may call, comma separated, exactly as saved in Platform Setup. It calls nothing else, so adding a state's platform is a deployment change too. |
+| `APP_URL` | UnlockEd's address. Names the SAML identity provider residents sign in through. |
+| `SAML_IDP_ENTITY_ID` | The SAML identity provider's permanent name when `APP_URL` isn't one, such as in a local test setup. |
+| `APP_VERSION`, `GIT_COMMIT`, `GIT_BRANCH` | What `/api/version` reports. CI bakes them into the image. |
+
+## How it works with core
+
+- **Requests:** core checks the browser session, CSRF and the Learning
+  Platforms feature, then forwards `/api/platform-provider/*` with
+  `PLATFORM_PROVIDER_TOKEN` and the caller's claims in `X-Identity-Claims`
+  (`backend/src/handlers/platpro_proxy.go` in core). This service refuses
+  anything without the token, then checks each route's role: system admins
+  for Platform Setup, any admin for Resident Enrollment, residents for My
+  Learning, launch and progress.
+- **Records before changes:** every platform change is recorded before it's
+  made and confirmed by reading it back from the platform. Course
+  withdrawals and resumes are queued and retried by the worker. A resident
+  with two accounts on one platform, or an account linked to someone else,
+  is refused for review rather than guessed at.
+- **Restrictions:** Canvas and Kolibri residents can't be enrolled or open a
+  course until the facility's resident restrictions are applied and read
+  back. Canvas gets a locked student role per seat allocation, and a
+  resident enrolled under another role (an older resident role, or plain
+  Student) has that enrollment concluded, or an unused invitation deleted,
+  and is enrolled again under it,
+  unless they also teach, design or observe the course; Kolibri turns
+  off password-free sign-in, sign-up, profile changes, guest access and
+  browsing beyond assigned classes.
+- **Canvas** signs residents in through the SAML identity provider below.
+  Setting up resident sign-in in Platform Setup adds it to the Canvas account
+  as a SAML authentication provider (which needs a root account admin's
+  access key) and saves Canvas's entity ID and signing certificate from its
+  `/saml2` metadata. A launch posts a signed sign-in to Canvas's
+  `/login/saml` at the resident browser address, naming the resident by
+  their Canvas login (made with their UnlockEd username, and kept if that
+  changes) and opening the course. A
+  sign-in Canvas starts is answered too, when Canvas signs it. Setting up
+  moves linked residents' logins to the SAML provider (never staff logins),
+  because Canvas deletes a provider's logins along with it; any it can't
+  reach in time move when the resident next opens a course, and the
+  page says how many are left.
+- **Essential Education** completes only sign-ins it starts. Opening a
+  product sends the resident to Essential Education, which asks this service
+  who they are with a signed request (HTTP-Redirect only). The service is
+  the SAML identity provider (crewjam/saml): its signing key is generated on
+  first start and stored encrypted, and it checks each request against the
+  certificate file Essential Education sent, saved in Platform Setup. A
+  request it has answered once is refused. The first sign-in creates the
+  resident's account and adds the product; the worker then links the
+  account.
+- **Kolibri** (0.19.5, checked by the setup test) has no single sign-on. A
+  launch sets a random password on the resident's own learner account and
+  serves a page that posts it to Kolibri's sign-in. The password works until
+  the resident's next launch sets another; changing it sooner would sign them
+  out, since Kolibri ends a user's sessions when their password changes.
+  Removing a resident from their last class (End access, a withdrawal, or
+  their deletion in UnlockEd) replaces it, which signs them out.
+  UnlockEd stores no Kolibri passwords. A resident's account is created as
+  `ue<user ID>`, with Identifier `unlocked:<login identity>`, and the
+  service changes only learner accounts carrying that Identifier. An
+  account Provider Platforms created (Identifier the UnlockEd user ID,
+  username the UnlockEd username, link saved with dashes) is taken over the
+  first time the service enrolls, launches or withdraws the resident: if
+  it's a learner carrying both, it gets the Identifier and keeps its
+  username, and the link is saved as Kolibri lists the account. Any other
+  account is refused for review. Until then the sweep already matches the
+  resident's class memberships to them.
+- **Deleted and moved residents:** when core deletes a resident or moves
+  them to another facility, the worker ends their access at the old facility
+  as End access would. A deleted resident's account links are removed once
+  nothing is left open.
+- **Settings changed on a platform:** each minute the worker re-reads
+  Kolibri's sign-in settings without changing them. If someone changed one
+  in Kolibri, the facility's restrictions need applying again, and
+  enrollment and launch pause until they are.
+- **Connection tests:** within seconds of a platform's settings being saved,
+  and once a day for each enabled platform, the worker runs the platform's
+  connection test (the read-only checks Platform Setup's button runs) and
+  saves the result for Platform Setup to show. It also warns 60 days before
+  a platform's saved SAML signing certificate expires, and the result then
+  shows as passed with a warning. Essential
+  Education's test reads only the schools facilities use and one page of
+  students, and Canvas's one page of courses. Tests run on their own loop,
+  so a platform slow to answer doesn't hold up the worker's other jobs; a
+  test is dated when it starts, so settings saved during it are tested
+  next, and one cut short by the worker stopping isn't saved. One test of a
+  platform runs at a time: the page's button says when one is already
+  running.
+
+## Database
+
+The service's tables live in core's database, in the `provider` schema,
+which it takes over from Provider Platforms. Its queries run as the
+`provider` role, which can:
+
+- read and write only the `provider` schema: `provider_platforms` (access
+  keys encrypted with `APP_KEY`), `provider_user_mappings` and the
+  workflow's `lms_*` tables (Provider Platforms' `oidc_clients` moves there
+  too, unused since Canvas signs in with SAML);
+- read core's `users` and `facilities`.
+
+Postgres refuses anything else.
+
+- **Migrations** are in `internal/database/migrations` and run as core's
+  database user. Their ledger is `public.goose_db_version_providerplatforms`,
+  Provider Platforms' own, so a site that ran Provider Platforms doesn't run
+  its migration again. Never edit a merged migration; add a new one.
+- **Create new tables in the `provider` schema** (`SET LOCAL search_path =
+  provider;` at the top of the migration), so the role can use them.
+
+## Tests
+
+- The workflow tests in `internal/handlers` run the routes, the worker and
+  sign-in against a real Postgres through a fake platform. They need a
+  server where they may create and drop databases, named by
+  `PLATFORM_PROVIDER_TEST_DSN`; without it they're skipped. CI runs them
+  against a throwaway Postgres:
+
+  ```sh
+  docker run -d --name pp-testpg -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
+  PLATFORM_PROVIDER_TEST_DSN='postgres://postgres:test@127.0.0.1:55432/postgres?sslmode=disable' make test
+  ```
+
+- Each connector's tests (`internal/providers/*`) answer as the platform's
+  API does, from a test server.
+- Nothing here calls a real platform. Check a change against a test Canvas,
+  Essential Education's QA district or a Kolibri 0.19.5 through core's
+  `make platform-provider`.
 
 ## How to release
 
 1. Merge PRs to `main` with conventional-commit titles (`feat: ...`,
-   `fix: ...`). Each merge pushes `:sha-<short>` to ECR, then moves `:latest`
-   to it if it's still the tip of `main`. It also sets staging's
-   `images.<product>.tag` to `sha-<short>` in `unlocked-platform`, which
-   deploys staging.
+   `fix: ...`), with the Jira ticket at the end:
+   `fix(canvas): keep residents' enrollments on a retry (EN-123)`. Each merge
+   pushes `:sha-<short>` to ECR, then moves `:latest` to it if it's still the
+   tip of `main`. Once staging runs this service, it also sets staging's tag
+   in `unlocked-platform`, which deploys staging.
 2. release-please keeps a `chore(main): release X.Y.Z` PR open with the
    changelog. A `feat` bumps the minor version, a `fix` the patch (before
    1.0.0, a breaking change bumps the minor version).
 3. Merge that PR when you want a release. It tags `vX.Y.Z`, and CI pushes
    `:X.Y.Z` to ECR.
 
-### Commit types
-
-The `conventional commits` and `pr title` checks allow these types, and nothing else:
-
-| Type | In the changelog? | Version bump |
-|---|---|---|
-| `feat` | yes | minor |
-| `fix`, `perf`, `revert` | yes | patch |
-| `chore`, `docs`, `style`, `refactor`, `test`, `build`, `ci` | no | none on its own |
-
-A `!` after any type (`feat!:`, `refactor!:`) marks a breaking change: it
-always shows in the changelog and bumps the major version (the minor before
-1.0.0). A scope is optional: `fix(worker): ...`.
-
-GitHub's **Revert** button writes `Revert "..."`, which the checks reject;
-reword it to `revert: ...` (the failing check prints the exact text).
+The `conventional commits` and `pr title` checks allow `feat`, `fix`, `perf`,
+`revert`, `chore`, `docs`, `style`, `refactor`, `test`, `build` and `ci`. A
+`!` after the type marks a breaking change.
 
 ## How to deploy
 
-In `unlocked-platform`:
+The templates belong in `unlocked-platform` and aren't there yet: the `serve`
+Deployment, with its readiness probe on `/api/healthcheck`, and Service; the
+`worker` Deployment with one replica; a migrate Job that runs after core's;
+and the settings above as secrets. Core's server needs `PLATFORM_PROVIDER_URL`
+and `PLATFORM_PROVIDER_TOKEN`. Pin the release in each site file except
+staging, which follows `main` (see How to release), and deploy through the
+deploy workflow.
 
-1. **First time only:** add the product's templates to the chart behind
-   `components.<product>`: a Deployment for `serve` with a readiness probe on
-   `<PATH_PREFIX>/api/healthcheck` (and one for `worker` if it has background
-   jobs), a Service, ingress paths for its `PATH_PREFIX`, and a
-   per-revision migrate Job if it has tables. Name the image
-   `images.<product>`, the repo name without `unlocked-` in camelCase
-   (`unlocked-open-content` is `openContent`), and add it to the list of
-   images the deploy workflow lets `unlocked-release-bot` change. CI then
-   keeps staging on `main` (see How to release).
-2. Pin the release in each other site file (`images.<product>.tag: X.Y.Z`)
-   and deploy through the deploy workflow.
+## Vulnerability alerts
 
-## Vulnerability alerts in Slack
-
-`govulncheck` runs on every PR, on every push to `main`, every Monday, and on
-demand, against the Go version in `go.mod`. It's a required check, so
-vulnerabilities block the PR.
-
-When it finds vulnerabilities, it posts to #unlockedv2-alerts with the same
-message core sends: the repo, the PR or branch, the govulncheck output and
-what to do. A scan that couldn't finish (such as a module download error)
-fails the check but doesn't post. It posts only if the repo can see a secret
-named `SLACK_WEBHOOK_URL`. It's a secret, not a variable, because anyone with
-the URL can post to the channel. Without it, the run logs a notice and posts
-nothing.
-
-The secret is an organization secret shared by the product repos; add each new
-repo to it, as in [Give it to the repo](#give-it-to-the-repo).
-
-### Get a webhook URL
-
-The URL comes from Slack. GitHub never shows a secret's value again, so it
-can't be copied from core's `SLACK_WEBHOOK_URL`.
-
-1. Go to [api.slack.com/apps](https://api.slack.com/apps) and sign in to the
-   Unlocked workspace.
-2. Open the app that already posts our alerts (core's go to
-   `#unlockedv2-alerts`). If there isn't one, **Create New App → From
-   scratch**, name it (such as "Unlocked CI alerts"), pick the workspace and
-   **Create App**.
-3. **Features → Incoming Webhooks**, and turn on **Activate Incoming
-   Webhooks**.
-4. **Add New Webhook to Workspace**, pick the channel and **Allow**. A
-   workspace admin may have to approve a new app first.
-5. Copy the URL (`https://hooks.slack.com/services/...`). Each URL posts to
-   one channel; a different channel needs a new webhook.
-
-### Give it to the repo
-
-**As an organization secret** (set up once; an org admin does it):
-
-1. Org **Settings → Secrets and variables → Actions → New organization
-   secret**.
-2. Name `SLACK_WEBHOOK_URL`, the URL as the value, **Repository access:
-   Selected repositories**, pick the repos, **Add secret**.
-
-For each new repo after that, open the secret, add the repo under **Repository
-access** and **Save**. Or, with a token that has the `admin:org` scope
-(`gh auth refresh -h github.com -s admin:org`):
-
-```sh
-gh api -X PUT orgs/UnlockedLabs/actions/secrets/SLACK_WEBHOOK_URL/repositories/$(gh api repos/UnlockedLabs/<repo> --jq .id)
-```
-
-Don't use `gh secret set --org ... --repos ...` to add a repo: it replaces the
-secret's whole repo list.
-
-**As a repo secret** (a repo admin does it); `gh` asks for the URL, so it stays
-out of your shell history:
-
-```sh
-gh secret set SLACK_WEBHOOK_URL -R UnlockedLabs/<repo>
-```
-
-Or repo **Settings → Secrets and variables → Actions → New repository secret**.
-
-### Check it
-
-The repo can see the secret if its name is listed by one of these:
-
-```sh
-gh secret list -R UnlockedLabs/<repo>
-gh api repos/UnlockedLabs/<repo>/actions/organization-secrets --jq '.secrets[].name'
-```
-
-The first lists repo secrets, the second organization secrets shared with the
-repo. To check the URL itself, post a test message to its channel:
-
-```sh
-curl --fail -X POST -H 'Content-Type: application/json' --data '{"text":"test from <repo>"}' '<url>'
-```
-
-### Change or revoke the URL
-
-If the URL leaks or the channel changes, remove the webhook in the Slack app's
-**Incoming Webhooks** page (that kills the old URL), add a new one, and update
-the secret. Updating an organization secret updates every repo that uses it.
-
-### When the check fails
-
-- **A finding in a dependency:** `go get <module>@<fixed version>`, then
-  `go mod tidy`, in a PR.
-- **A finding in the standard library:** a newer Go patch release fixes it.
-  The check and the image both use the newest patch of the Go version in
-  `go.mod`, so rerun the check once that release is out, and merge something
-  so `main` builds a new image with it.
-
-## New product checklist
-
-Replace `<repo>` with the new repo's name, such as `unlocked-open-content`.
-
-1. **Create the repo** from this template under UnlockedLabs. Its first runs
-   fail until steps 4 to 6 are done: `build-and-push` can't get AWS
-   credentials and `release-please` has no bot. That's expected. (GitHub's own
-   "Initial commit" isn't checked: the commit checks run on PRs only.)
-2. **Rename the module** (Go files only; this README keeps the template's name
-   until step 9 replaces it). `perl -pi` works the same on Linux and macOS,
-   unlike `sed -i`:
-   ```sh
-   grep -rl unlocked-product-template --include='*.go' --include=go.mod . \
-     | xargs perl -pi -e 's#unlocked-product-template#<repo>#g'
-   ```
-3. **Branch protection on `main`:** copy the template's `protect-main`
-   ruleset (PRs with one approval, and the `vet and test`, `golangci-lint`,
-   `govulncheck`, `conventional commits` and `pr title` checks). One line, so it works
-   in bash and fish:
-   ```sh
-   gh api repos/UnlockedLabs/unlocked-product-template/rulesets/$(gh api repos/UnlockedLabs/unlocked-product-template/rulesets --jq '.[] | select(.name=="protect-main") | .id') --jq '{name, target, enforcement, conditions, rules, bypass_actors}' | gh api -X POST repos/UnlockedLabs/<repo>/rulesets --input -
-   ```
-   `.github/CODEOWNERS` asks `@UnlockedLabs/reviewers` to review every PR, so
-   check the team can write to the repo (`maintain` or `push`):
-   ```sh
-   gh api repos/UnlockedLabs/<repo>/teams --jq '.[] | "\(.slug) \(.permission)"'
-   ```
-4. **Release bot:** install the unlocked-release-bot GitHub App on the repo
-   (the App's **Install App** page, **Configure**, then add the repo). Add the
-   variable `RELEASE_APP_CLIENT_ID` (`Iv23liURFfuC0NzSCm4G`) and the secret
-   `RELEASE_APP_PRIVATE_KEY`. For a key, open the App's settings, then
-   **Credentials → Key pairs → New key**; paste the whole `.pem` and delete
-   the file.
-5. **ECR:** create an ECR repository named `<repo>` in `us-west-2`, with
-   mutable tags (the default), since every merge to `main` moves `:latest`:
-   ```sh
-   aws ecr create-repository --repository-name <repo> --region us-west-2 --image-tag-mutability MUTABLE
-   ```
-   In the console, leave **Tag immutability** on **Mutable**.
-6. **AWS access for CI:** add the repo to the trust policy of the
-   `GithubActionsBuildPushEcr` role. New repos get the immutable OIDC subject
-   `repo:UnlockedLabs@<owner id>/<repo>@<repo id>:*` (EN-187); check the
-   prefix with `gh api repos/UnlockedLabs/<repo>/actions/oidc/customization/sub`
-   and the ids with `gh api repos/UnlockedLabs/<repo> --jq '.owner.id, .id'`.
-   Then add the role's ARN as the secret `AWS_IAM_ROLE`.
-7. **Vulnerability alerts in Slack:** give the repo the `SLACK_WEBHOOK_URL`
-   secret, as in [Vulnerability alerts in Slack](#vulnerability-alerts-in-slack).
-   Without it, `govulncheck` still runs and still blocks PRs; it just doesn't
-   post to Slack.
-8. **Private Go module?** If other repos import it, set
-   `GOPRIVATE=github.com/UnlockedLabs/*` where it's built, and give CI a read
-   token.
-9. **README:** replace this one with what the product is, how to run it
-   locally, and how to release it.
-10. **Platform:** add its templates and pin its tag, as in
-    [How to deploy](#how-to-deploy).
-11. **CodeRabbit:** an org admin adds the repo under org settings, Installed
-    GitHub Apps, CodeRabbit, Configure. Open a PR to confirm it comments.
-
-The standard every UnlockEd repo follows, and why, is `docs/repo-standard.md`
-in unlocked-core.
+`govulncheck` runs on every PR, on every push to `main`, every Monday, and on demand, against the Go
+version in `go.mod`. Vulnerabilities fail the check and post to #unlockedv2-alerts through
+the `SLACK_WEBHOOK_URL` secret; a run that couldn't check fails without posting. Without
+the secret, a finding shows only as a red check. To fix one, bump the module
+(`go get <module>@<fixed version>`, `go mod tidy`) or the `go` line in `go.mod` to the
+patch release that fixes it.

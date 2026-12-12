@@ -8,8 +8,10 @@ name: CI
 #
 # A push to main then sets staging to the :sha- image (update-staging).
 #
-# The ECR repository has the same name as this GitHub repository. The template
-# repository itself only tests: it has no ECR repository.
+# The ECR repository has the same name as this GitHub repository.
+#
+# From unlocked-product-template's ci.yml. Changed: the tests also run the
+# database tests against a throwaway Postgres.
 on:
   push:
     branches: ['**']
@@ -22,6 +24,22 @@ jobs:
   test:
     name: vet and test
     runs-on: ubuntu-latest
+    # The platform provider tests need a Postgres server where they may create
+    # and drop databases (PLATFORM_PROVIDER_TEST_DSN); without it they skip.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      PLATFORM_PROVIDER_TEST_DSN: postgres://postgres:ci-only@127.0.0.1:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -45,7 +63,6 @@ jobs:
   build-and-push:
     needs: [test, lint]
     if: >-
-      !github.event.repository.is_template &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     # No concurrency group: GitHub cancels a pending run when a newer one

@@ -1,14 +1,21 @@
 # The image is named after this folder, which is the repo's name.
 IMAGE := $(notdir $(CURDIR))
 
-.PHONY: run worker test lint build
+.PHONY: run worker migrate test lint build
 
+# The platform provider's routes live under /api/platform-provider, which
+# core forwards to, so serve runs with no PATH_PREFIX.
 run:
-	PATH_PREFIX=/$(IMAGE) go run ./cmd/app serve
+	go run ./cmd/app serve
 
 worker:
 	go run ./cmd/app worker
 
+migrate:
+	go run ./cmd/app migrate
+
+# The database tests run when PLATFORM_PROVIDER_TEST_DSN names a Postgres
+# server where they may create and drop databases; otherwise they skip.
 test:
 	go test -race ./...
 
