@@ -10,15 +10,18 @@ import (
 )
 
 // progressReport is shaped as the documentation describes, with GED Academy
-// (5), HiSET Academy (7) and the disputed numbers 38 and 39.
+// (5), HiSET Academy (7), and 38, 39, 42 and 43, whose numbers Essential
+// Education confirmed.
 const progressReport = `{"records":[
  {"product":{"id":5,"name":"GED Academy"},"courses":[
    {"id":1,"name":"Math Reasoning","levels":[{"id":1,"name":"Level 1","pctcomplete":100},{"id":2,"name":"Level 2","pctcomplete":50}]},
    {"id":2,"name":"RLA Reading","levels":[{"id":1,"name":"Level 1","pctcomplete":null},{"id":2,"name":"Level 2","pctcomplete":100}]}]},
  {"product":{"id":7,"name":"HiSET Academy"},"courses":[
    {"id":1,"name":"Mathematics","levels":[{"id":1,"name":"Level 1","pctcomplete":100}]}]},
- {"product":{"id":38,"name":"Disputed 38"},"courses":[{"id":1,"levels":[{"id":1,"pctcomplete":10}]}]},
- {"product":{"id":39,"name":"Disputed 39"},"courses":[{"id":1,"levels":[{"id":1,"pctcomplete":20}]}]}
+ {"product":{"id":38,"name":"TABE 13/14 Academy"},"courses":[{"id":1,"levels":[{"id":1,"pctcomplete":10}]}]},
+ {"product":{"id":39,"name":"GED Practice Academy Spanish"},"courses":[{"id":1,"levels":[{"id":1,"pctcomplete":20}]}]},
+ {"product":{"id":42,"name":"TABE 13/14 Practice Academy"},"courses":[{"id":1,"levels":[{"id":1,"pctcomplete":100},{"id":2,"pctcomplete":40}]}]},
+ {"product":{"id":43,"name":"CASAS GOALS Practice Academy"},"courses":[{"id":1,"levels":[{"id":1,"pctcomplete":30}]}]}
 ],"at_end":true}`
 
 func TestProgress(t *testing.T) {
@@ -42,11 +45,22 @@ func TestProgress(t *testing.T) {
 		t.Fatalf("progress %d of %d, %.1f%%; want 2 of 4, 62.5%%", *got.Completed, *got.Total, *got.Percent)
 	}
 
-	// Products whose number is unknown or disputed show nothing.
-	for _, product := range []string{"TABE1314_PRACTICE_ACADEMY", "TABE_1314_ACADEMY", "MINDPLAY"} {
-		if got, err := c.Progress(context.Background(), "4242", product); err != nil || got.Available {
-			t.Fatalf("%s: %+v %v", product, got, err)
+	// Each confirmed number reads its own product's record.
+	for product, want := range map[string][3]float64{
+		"TABE_1314_ACADEMY":            {0, 1, 10},
+		"GED_PRACTICE_ACADEMY_SPANISH": {0, 1, 20},
+		"TABE1314_PRACTICE_ACADEMY":    {1, 2, 70},
+		"CASAS_GOALS_PRACTICE_ACADEMY": {0, 1, 30},
+	} {
+		got, err := c.Progress(context.Background(), "4242", product)
+		if err != nil || !got.Available || got.Completed == nil || got.Total == nil || got.Percent == nil ||
+			float64(*got.Completed) != want[0] || float64(*got.Total) != want[1] || *got.Percent != want[2] {
+			t.Fatalf("%s: %+v %v; want %v", product, got, err, want)
 		}
+	}
+	// A product the report doesn't cover shows nothing.
+	if got, err := c.Progress(context.Background(), "4242", "MINDPLAY"); err != nil || got.Available {
+		t.Fatalf("%+v %v", got, err)
 	}
 	if got, err := c.Progress(context.Background(), "4242", "WORK_ESSENTIALS"); err != nil || got.Available {
 		t.Fatalf("%+v %v", got, err)

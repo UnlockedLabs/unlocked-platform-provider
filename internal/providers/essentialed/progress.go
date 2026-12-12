@@ -10,11 +10,9 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-// productNumbers maps API identifiers to the numbers the progress report uses,
-// where two versions of Appendix A agree. TABE_1314_ACADEMY (38 or 39) and
-// GED_PRACTICE_ACADEMY_SPANISH (39) conflict, and TABE1314_PRACTICE_ACADEMY
-// and CASAS_GOALS_PRACTICE_ACADEMY appear in neither, so they show no
-// progress rather than another product's. The report doesn't cover MindPlay.
+// productNumbers maps API identifiers to the numbers the progress report
+// uses, from Appendix A and, for 38, 39, 42 and 43, Essential Education's
+// confirmation. The report doesn't cover MindPlay.
 var productNumbers = map[string]int{
 	"GED_ACADEMY":                    5,
 	"HISET_ACADEMY":                  7,
@@ -30,7 +28,11 @@ var productNumbers = map[string]int{
 	"HISET_PRACTICE_ACADEMY":         34,
 	"GED_ACADEMY_SPANISH":            35,
 	"HISET_ACADEMY_SPANISH":          36,
+	"TABE_1314_ACADEMY":              38,
+	"GED_PRACTICE_ACADEMY_SPANISH":   39,
 	"HISET_PRACTICE_ACADEMY_SPANISH": 40,
+	"TABE1314_PRACTICE_ACADEMY":      42,
+	"CASAS_GOALS_PRACTICE_ACADEMY":   43,
 }
 
 type progressLevel struct {
