@@ -466,6 +466,32 @@ func refusingAccount(t *testing.T) (*fixture, *signInLMS, string) {
 	return f, lms, account
 }
 
+// TestEndAccessKeepsAnAccountAnotherFacilityStillUses checks that ending a
+// resident's access at one facility removes that facility's course but
+// doesn't switch off an account another facility still has a course on.
+func TestEndAccessKeepsAnAccountAnotherFacilityStillUses(t *testing.T) {
+	f, lms := signInFixture(t)
+	lms.ops = append(lms.ops, providers.OpDeactivateStudent)
+	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
+	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
+	account := lms.signIn("k-101", "GED_ACADEMY")
+	f.worker().Sweep(context.Background())
+	// Facility 2 has its own course on the same account.
+	lms.signIn("k-101", "WORK_ESSENTIALS")
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (2,2,'WORK_ESSENTIALS',101,$1,'active','active',now())`, lms.EnrollmentID(account, "WORK_ESSENTIALS"))
+
+	f.ok(warden, "POST", "/api/platform-provider/providers/2/residents/101/end-access", map[string]any{})
+	if lms.inactive[account] {
+		t.Fatal("switched off an account facility 2 still uses")
+	}
+	if lms.has(account, "GED_ACADEMY") || !lms.has(account, "WORK_ESSENTIALS") {
+		t.Fatal(lms.products[account])
+	}
+	if f.count("lms_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
+		t.Fatal("seat not closed")
+	}
+}
+
 // TestRefusedWithdrawalSwitchesOffAnAccountWithNothingElseApproved checks
 // that when the platform won't remove a withdrawn course on its own and the
 // account holds nothing else the facility approves, the account is switched
