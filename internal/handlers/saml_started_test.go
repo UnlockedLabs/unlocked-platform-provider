@@ -212,6 +212,9 @@ func TestPlatformStartedLaunch(t *testing.T) {
 	impostor := signingSP(t)
 	impostor.IDPMetadata = idpMeta
 	refusedSignIn(impostor)
+	sha1 := platform
+	sha1.SignatureMethod = dsig.RSASHA1SignatureMethod
+	refusedSignIn(sha1)
 	// With the right key but only an expired copy of its certificate on
 	// file, the request is refused too: crewjam doesn't check the dates.
 	var current string

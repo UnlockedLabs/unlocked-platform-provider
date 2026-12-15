@@ -106,6 +106,9 @@ func (s *server) identityProvider() (*saml.IdentityProvider, error) {
 		// SAML's bindings limit relay state to 80 bytes; a longer one is
 		// refused here rather than truncated by a platform.
 		LimitRelayStateLength: true,
+		// Essential Education signs with RSA-SHA256 (checked on its staging
+		// site, December 2026); a SHA-1 signature is refused.
+		RejectSHA1Signatures: true,
 		// A signed sign-in request is answered once: a copy sent again
 		// before it expires is refused.
 		ReplayCache: samlReplayCache{store: s.store},
