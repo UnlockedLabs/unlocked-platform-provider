@@ -46,6 +46,7 @@ var ruleMessages = map[error]string{
 	database.ErrFacilityNotCovered:        "This facility is not covered by the selected agreement",
 	database.ErrInvalidDecision:           "invalid decision",
 	database.ErrLicenseTermInactive:       "The license term is not active",
+	database.ErrLockBusy:                  "Another change for this resident or facility is still running. Try again in a minute.",
 	database.ErrMappingChanged:            "Resident mapping changed; review and retry required",
 	database.ErrNewerPolicyRevision:       "A newer policy revision is already being applied",
 	database.ErrNoActiveSeat:              "This resident has no active seat. Enroll them in the course again instead.",

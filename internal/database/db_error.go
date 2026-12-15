@@ -97,6 +97,7 @@ var (
 	ErrFacilityNotCovered        = errors.New("facility not covered by agreement")
 	ErrInvalidDecision           = errors.New("invalid decision")
 	ErrLicenseTermInactive       = errors.New("license term not active")
+	ErrLockBusy                  = errors.New("lock wait timed out")
 	ErrMappingChanged            = errors.New("resident mapping changed")
 	ErrNewerPolicyRevision       = errors.New("newer policy revision applying")
 	ErrNoActiveSeat              = errors.New("resident has no active seat")

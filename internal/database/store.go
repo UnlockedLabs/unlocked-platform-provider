@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -57,6 +58,10 @@ func (db *DB) TryWithSignOnLock(ctx context.Context, provider uint, fn func() er
 	return db.trySessionLock(ctx, fmt.Sprintf("lms-sign-on/%d", provider), ErrSignOnBusy, fn)
 }
 
+// lockWait is how long withSessionLock waits for a lock connection and
+// the lock together before refusing with ErrLockBusy.
+var lockWait = 15 * time.Second
+
 // withSessionLock holds a session-level advisory lock on key, on a
 // connection from the lock pool, while fn runs. A holder or a waiter takes
 // a lock connection only, so the queries fn runs always get theirs.
@@ -64,17 +69,25 @@ func (db *DB) withSessionLock(ctx context.Context, key string, fn func() error) 
 	if db.locks == nil {
 		return errors.New("session locks need the lock pool")
 	}
-	conn, err := db.locks.Conn(ctx)
-	if err != nil {
+	wait, cancel := context.WithTimeout(ctx, lockWait)
+	defer cancel()
+	busy := func(err error) error {
+		if ctx.Err() == nil && errors.Is(wait.Err(), context.DeadlineExceeded) {
+			return newBadRequestDBError(ErrLockBusy, ErrLockBusy.Error())
+		}
 		return err
+	}
+	conn, err := db.locks.Conn(wait)
+	if err != nil {
+		return busy(err)
 	}
 	defer func() { _ = conn.Close() }()
 	// A connection that may still hold the lock is discarded rather than
 	// returned to the pool.
 	discard := func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }
-	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock(hashtextextended($1,0))", key); err != nil {
+	if _, err := conn.ExecContext(wait, "SELECT pg_advisory_lock(hashtextextended($1,0))", key); err != nil {
 		discard()
-		return err
+		return busy(err)
 	}
 	// The unlock runs even when ctx was canceled during fn.
 	defer func() {
