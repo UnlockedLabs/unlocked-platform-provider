@@ -2,8 +2,8 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
@@ -40,6 +40,8 @@ var ruleMessages = map[error]string{
 	database.ErrCoveredFacilityGone:       "A covered facility no longer exists",
 	database.ErrCoveredFacilityAllocated:  "Retain facilities that already have allocations under this agreement",
 	database.ErrDismissCourseWide:         "A course-wide suspension keeps a withdrawn course checked for new enrollments, so it can't be dismissed. Fix what it reports on the platform, then retry it.",
+	database.ErrDismissRoleMove:           "The resident can't open courses until this enrollment is moved to the resident role, so it can't be dismissed. Fix what it reports on the platform, then retry it, or end the resident's access.",
+	database.ErrRoleMovePending:           "Your courses on this platform are being updated. Try again in a few minutes.",
 	database.ErrDuplicatePlatform:         "A platform for this address and account already exists",
 	database.ErrEarlierAccessClosing:      "The resident's earlier access to this course is still closing. Try again once it has ended.",
 	database.ErrEndingResidentMoved:       "Resident changed facility; seat closure requires review",
@@ -133,13 +135,16 @@ func notFound(err error, thing string) bool {
 
 // restrictionsMessage is the message saved with resident restrictions the
 // platform has applied.
-func restrictionsMessage(r rules.AppliedRestrictions, needsMigration bool) string {
-	issues := slices.Clone(r.Issues)
-	if needsMigration {
-		issues = append(issues, "Existing resident enrollments require a verified migration that preserves academic history. No enrollment was replaced; already-open LMS sessions may retain their current access.")
+func restrictionsMessage(r rules.AppliedRestrictions, moving int) string {
+	if r.Verified && len(r.Issues) == 0 {
+		msg := "LMS resident restrictions verified. New enrollments use the verified restrictions."
+		switch {
+		case moving == 1:
+			msg += " 1 existing enrollment is being moved to the resident role. That resident can't open courses on this platform until it's moved."
+		case moving > 1:
+			msg += fmt.Sprintf(" %d existing enrollments are being moved to the resident role. Each resident can't open courses on this platform until theirs is moved.", moving)
+		}
+		return msg
 	}
-	if r.Verified && len(issues) == 0 {
-		return "LMS resident restrictions verified. New enrollments use the verified restrictions."
-	}
-	return strings.Join(issues, " ") + " New enrollment and launch are blocked."
+	return strings.Join(r.Issues, " ") + " New enrollment and launch are blocked."
 }

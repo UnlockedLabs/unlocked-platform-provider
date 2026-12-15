@@ -63,7 +63,7 @@ const maxOperationAttempts = 5
 // never holds up a resident's access.
 func (db *DB) ClaimCourseOperation(ctx context.Context) (o models.CourseOperation, claimed bool, err error) {
 	tx := db.WithContext(ctx)
-	if err := tx.Where("(status='pending' OR (status='failed' AND attempts<?)) AND next_at <= ?", maxOperationAttempts, time.Now()).Order("action='resume' DESC, recheck, id").First(&o).Error; err != nil {
+	if err := tx.Where("(status='pending' OR (status='failed' AND attempts<?)) AND next_at <= ?", maxOperationAttempts, time.Now()).Order("action IN ('resume','move_role') DESC, recheck, id").First(&o).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return o, false, nil
 		}
@@ -145,6 +145,19 @@ func (db *DB) GetResumingEnrollmentID(ctx context.Context, o models.CourseOperat
 		return "", false, nil
 	}
 	return ids[0], true, nil
+}
+
+// GetActiveAssignment is the resident's assignment to the operation's course
+// that is wanted and recorded active, if there is one.
+func (db *DB) GetActiveAssignment(ctx context.Context, o models.CourseOperation) (models.CourseAssignment, bool, error) {
+	var rows []models.CourseAssignment
+	if err := db.WithContext(ctx).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND desired='active' AND observed='active'", o.ProviderID, o.FacilityID, o.CourseID, o.UserID).Order("id DESC").Limit(1).Find(&rows).Error; err != nil {
+		return models.CourseAssignment{}, false, newGetRecordsDBError(err, "course assignments")
+	}
+	if len(rows) == 0 {
+		return models.CourseAssignment{}, false, nil
+	}
+	return rows[0], true, nil
 }
 
 // ResidentKeepsOtherAccess reports whether switching the resident's platform

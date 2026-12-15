@@ -91,6 +91,8 @@ var (
 	ErrCoveredFacilityGone       = errors.New("covered facility no longer exists")
 	ErrCoveredFacilityAllocated  = errors.New("uncovered facility has allocations")
 	ErrDismissCourseWide         = errors.New("course-wide operation can't be dismissed")
+	ErrDismissRoleMove           = errors.New("role move can't be dismissed")
+	ErrRoleMovePending           = errors.New("resident's enrollments are moving to the restriction role")
 	ErrDuplicatePlatform         = errors.New("platform address and account taken")
 	ErrEarlierAccessClosing      = errors.New("earlier course access still closing")
 	ErrEndingResidentMoved       = errors.New("resident moved while ending access")

@@ -44,7 +44,7 @@ CREATE TABLE lms_course_operations (
  id bigserial PRIMARY KEY, operation_key text NOT NULL UNIQUE,
  provider_id bigint NOT NULL REFERENCES provider.provider_platforms(id),
  facility_id bigint NOT NULL REFERENCES public.facilities(id), course_id text NOT NULL,
- user_id bigint NOT NULL DEFAULT 0, action text NOT NULL CHECK(action IN ('suspend','resume')),
+ user_id bigint NOT NULL DEFAULT 0, action text NOT NULL CHECK(action IN ('suspend','resume','move_role')),
  revision integer NOT NULL, actor_id bigint NOT NULL REFERENCES public.users(id),
  status text NOT NULL DEFAULT 'pending', attempts integer NOT NULL DEFAULT 0, message text NOT NULL DEFAULT '',
  unresolved integer NOT NULL DEFAULT 0, next_at timestamptz NOT NULL DEFAULT now(),

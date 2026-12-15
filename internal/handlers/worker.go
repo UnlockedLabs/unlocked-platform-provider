@@ -154,6 +154,9 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 		}
 		return 0, err
 	}
+	if o.Action == "move_role" {
+		return 0, w.moveRole(ctx, o, c)
+	}
 	if o.Action == "resume" {
 		// Restrictions that aren't applied and verified hold a resume back
 		// (retried, and shown as failed) rather than cancel it.
@@ -361,6 +364,48 @@ func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, 
 			return fail("LMS enrollment state not confirmed")
 		}
 		return rules.RecordEnrollmentChange(context.WithoutCancel(ctx), w.s.store, o, res.UserID, previous, enrollment.ID, enrollment.State)
+	})
+}
+
+// moveRole moves the resident's active enrollment in the operation's course
+// to the facility's restriction role: the platform (Canvas) concludes the
+// old enrollment, keeping its history, and enrolls them again under the
+// role. An enrollment no longer wanted active, or gone from the platform,
+// has nothing left to move.
+func (w *Worker) moveRole(ctx context.Context, o models.CourseOperation, c providers.Connector) error {
+	role, e := rules.RestrictionRole(ctx, w.s.store, o.ProviderID, o.FacilityID)
+	if e != nil || role == "" {
+		return e
+	}
+	if e := require(c, providers.OpChangeEnrollmentState); e != nil {
+		return e
+	}
+	return w.s.store.WithResidentLock(ctx, o.ProviderID, o.UserID, func() error {
+		// Read under the lock: a suspension applied since must stay.
+		a, found, e := w.s.store.GetActiveAssignment(ctx, o)
+		if e != nil || !found {
+			return e
+		}
+		account, found, e := w.s.store.GetResidentAccount(ctx, o.ProviderID, o.UserID)
+		if e != nil {
+			return e
+		}
+		if !found {
+			return fail("This resident has no linked account on the platform; fix the account link, then retry")
+		}
+		w.touch(ctx, o)
+		request := providers.EnrollmentStateRequest{StudentID: account.ExternalUserID, CourseID: o.CourseID, EnrollmentID: a.EnrollmentID, State: "active", Options: providers.ProviderOptions{RestrictionReferenceOption: role}}
+		result, e := c.ChangeEnrollmentState(ctx, request)
+		if errors.Is(e, providers.ErrEnrollmentNotFound) {
+			return nil
+		}
+		if e != nil {
+			return providerFailed(providers.OpChangeEnrollmentState, e, "Moving the enrollment to the resident role failed; retry required")
+		}
+		if result.ID == "" || result.State != "active" {
+			return fail("LMS enrollment state not confirmed")
+		}
+		return rules.RecordEnrollmentChange(context.WithoutCancel(ctx), w.s.store, o, o.UserID, a.EnrollmentID, result.ID, result.State)
 	})
 }
 

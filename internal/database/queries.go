@@ -552,6 +552,12 @@ func (q *Queries) CountOpenOperations(provider, facility, user uint, course, act
 	return count(q.tx.Model(&models.CourseOperation{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND action=? AND status IN ? AND id<>?", provider, facility, course, user, action, []string{"pending", "running", "failed"}, except), "course operations")
 }
 
+// CountRoleMoves counts the resident's moves to the restriction role at the
+// platform and facility that haven't finished.
+func (q *Queries) CountRoleMoves(provider, facility, user uint) (int64, error) {
+	return count(q.tx.Model(&models.CourseOperation{}).Where("provider_id=? AND facility_id=? AND user_id=? AND action='move_role' AND status IN ?", provider, facility, user, []string{"pending", "running", "failed"}), "course operations")
+}
+
 // CancelResidentOperations cancels, with note, the resident's own
 // operations at the platform and facility that haven't finished.
 func (q *Queries) CancelResidentOperations(provider, facility, user uint, note string) error {

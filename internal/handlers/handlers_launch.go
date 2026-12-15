@@ -110,7 +110,7 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 	}
 	course := r.PathValue("course")
 	ctx := r.Context()
-	if _, e := rules.RestrictionRole(ctx, s.store, id, c.FacilityID); e != nil {
+	if e := rules.CheckResidentRestrictions(ctx, s.store, id, c.FacilityID, c.UserID); e != nil {
 		return e
 	}
 	allowed, e := s.residentHasCourse(r, id, course)

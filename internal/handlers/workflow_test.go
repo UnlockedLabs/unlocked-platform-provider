@@ -578,6 +578,11 @@ func TestReviewAndEnableEnforcement(t *testing.T) {
 	if f.count("lms_course_assignments", "user_id=101 AND enrollment_id='e1' AND desired='active'") != 1 {
 		t.Fatal("approved enrollment not adopted")
 	}
+	// Restrictions are already verified, so the enrollment recorded here
+	// is moved to the resident role.
+	if f.count("lms_course_operations", "user_id=101 AND course_id='5' AND action='move_role'") != 1 {
+		t.Fatal("recorded enrollment not moved to the resident role")
+	}
 	if f.count("lms_course_policies", "course_id='6' AND decision='withdrawn'") != 1 || f.count("lms_course_operations", "course_id='6' AND action='suspend'") != 1 {
 		t.Fatal("unreviewed course not withdrawn")
 	}
@@ -720,10 +725,11 @@ func TestResidentRestrictionsGateEnrollmentAndLaunch(t *testing.T) {
 	if code, msg, _ := f.enroll(102, "5"); code != 200 {
 		t.Fatal("re-applying the same role blocked enrolling:", msg)
 	}
-	// A different role doesn't reach the enrollments made with the old one.
+	// A different role doesn't reach the enrollments made with the old one,
+	// so they're moved to it without holding up the facility.
 	f.lms.restriction = providers_RestrictionResult("role-8", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
 	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"}), &p)
-	if p.Status != "needs_attention" || !strings.Contains(p.Message, "Existing resident enrollments require a verified migration") {
+	if p.Status != "verified" || p.RoleID != "role-8" || !strings.Contains(p.Message, "2 existing enrollments are being moved") || f.count("lms_course_operations", "action='move_role'") != 2 {
 		t.Fatalf("%+v", p)
 	}
 	f.lms.restriction = providers_RestrictionResult("role-7", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
@@ -1160,23 +1166,101 @@ func TestEndAccessKeepsAUsedSeatUsed(t *testing.T) {
 	}
 }
 
-// TestRestrictionsNeedingMigrationStayFlagged checks enrollments recorded
-// before the facility's resident role existed keep restrictions flagged on
-// every apply, not only the first: the role is recorded once it verifies.
-func TestRestrictionsNeedingMigrationStayFlagged(t *testing.T) {
+// TestRestrictionsMoveExistingEnrollments checks enrollments made before the
+// facility's resident role existed don't block the facility: restrictions
+// verify, each old enrollment is moved to the role once, and only its
+// resident waits to open courses until it's moved. A failed move can't be
+// dismissed, which would leave the enrollment unrestricted.
+func TestRestrictionsMoveExistingEnrollments(t *testing.T) {
 	f := newFixture(t)
 	alloc := f.subscribe("non_reusable", 3)
+	f.approve("5")
 	coreExec(t, f.owner, `DELETE FROM provider.lms_resident_policies`)
-	// An enrollment recorded before any restriction role, as turning on
-	// enforcement records existing ones.
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,1,'5',101,'e-old','active','active',now())`)
+	f.link(1, 101, "777")
+	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("70", "777", "5", "active"))
+	f.lms.roles["70"] = "student"
+	// Recorded before any restriction role, as turning on enforcement
+	// records existing enrollments.
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,1,'5',101,'70','active','active',now())`)
+	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(alloc)+`,101,'active',9)`)
 	f.lms.restriction = providers_RestrictionResult("role-9", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	policy := "/api/platform-provider/allocations/" + itoa(alloc) + "/resident-policy"
 	for n := 1; n <= 2; n++ {
 		var p models.ResidentPolicy
-		_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"}), &p)
-		if p.Status != "needs_attention" || !strings.Contains(p.Message, "Existing resident enrollments require a verified migration") {
+		_ = json.Unmarshal(f.ok(central, "PUT", policy, map[string]any{"discussions": "off"}), &p)
+		if p.Status != "verified" || p.RoleID != "role-9" {
 			t.Fatalf("apply %d: %+v", n, p)
 		}
+		if n == 1 && !strings.Contains(p.Message, "1 existing enrollment is being moved to the resident role") {
+			t.Fatalf("apply %d: %q", n, p.Message)
+		}
+	}
+	if f.count("lms_course_operations", "action='move_role' AND user_id=101 AND course_id='5'") != 1 {
+		t.Fatal("move not queued once")
+	}
+	// The facility isn't blocked: another resident is enrolled.
+	if status, msg, _ := f.enroll(102, "5"); status != http.StatusOK {
+		t.Fatal(status, msg)
+	}
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": lmsOrigin})
+	launch := "/api/platform-provider/providers/1/courses/5/launch"
+	if w := f.raw(residentOne, "GET", launch); w.Code == http.StatusSeeOther || !strings.Contains(w.Body.String(), ruleMessages[database.ErrRoleMovePending]) {
+		t.Fatalf("launched before the move: %d %s", w.Code, w.Body.String())
+	}
+
+	// A failed move keeps the resident waiting and can't be dismissed.
+	f.lms.mu.Lock()
+	f.lms.failChangeFor = "70"
+	f.lms.mu.Unlock()
+	f.drain()
+	var op models.CourseOperation
+	f.db.Where("action='move_role'").Take(&op)
+	if op.Status != "failed" {
+		t.Fatalf("%+v", op)
+	}
+	ops := "/api/platform-provider/providers/1/operations/"
+	f.refused(warden, "POST", ops+itoa(op.ID)+"/dismiss", nil, ruleMessages[database.ErrDismissRoleMove])
+	f.lms.mu.Lock()
+	f.lms.failChangeFor = ""
+	f.lms.mu.Unlock()
+	f.ok(warden, "POST", ops+itoa(op.ID)+"/retry", nil)
+	f.drain()
+	f.db.Where("id=?", op.ID).Take(&op)
+	if op.Status != "confirmed" {
+		t.Fatalf("%+v", op)
+	}
+	var rows []models.CourseAssignment
+	f.db.Where("user_id=101 AND course_id='5'").Find(&rows)
+	if len(rows) != 1 || rows[0].EnrollmentID == "70" || rows[0].Desired != "active" || rows[0].Observed != "active" || f.lms.roles[rows[0].EnrollmentID] != "role-9" {
+		t.Fatalf("%+v", rows)
+	}
+	if old := f.lms.state("70"); old != "completed" {
+		t.Fatalf("old enrollment left %q", old)
+	}
+	if w := f.raw(residentOne, "GET", launch); w.Code != http.StatusSeeOther {
+		t.Fatalf("not launched after the move: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// TestMoveSkipsAnEnrollmentNoLongerActive checks a move finds nothing to do
+// for a course suspended since it was queued, and doesn't reactivate it.
+func TestMoveSkipsAnEnrollmentNoLongerActive(t *testing.T) {
+	f := newFixture(t)
+	alloc := f.subscribe("non_reusable", 3)
+	f.approve("5")
+	coreExec(t, f.owner, `DELETE FROM provider.lms_resident_policies`)
+	f.link(1, 101, "777")
+	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("70", "777", "5", "active"))
+	f.lms.roles["70"] = "student"
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,1,'5',101,'70','active','active',now())`)
+	f.lms.restriction = providers_RestrictionResult("role-9", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"})
+	coreExec(t, f.owner, `UPDATE provider.lms_course_assignments SET desired='inactive' WHERE enrollment_id='70'`)
+	f.drain()
+	var op models.CourseOperation
+	f.db.Where("action='move_role'").Take(&op)
+	if op.Status != "confirmed" || f.lms.state("70") != "active" || f.lms.roles["70"] != "student" {
+		t.Fatalf("%+v %s", op, f.lms.state("70"))
 	}
 }
 

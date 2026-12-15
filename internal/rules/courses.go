@@ -103,7 +103,8 @@ func ResumeCourseAccess(ctx context.Context, db *database.DB, provider, facility
 // it is. A dismissed resume returns the resident's course to suspended, so
 // it can be resumed again, unless another resume of it is queued. A
 // course-wide suspension can't be dismissed: the sweep re-checks a withdrawn
-// course only through it.
+// course only through it. Nor can a move to the restriction role, which
+// would leave the resident's enrollment unrestricted.
 func DismissCourseOperation(ctx context.Context, db *database.DB, provider, facility, actor, id uint, note string) error {
 	return db.InScope(ctx, provider, facility, func(q *database.Queries) error {
 		o, found, err := q.FailedOperation(provider, facility, id)
@@ -115,6 +116,9 @@ func DismissCourseOperation(ctx context.Context, db *database.DB, provider, faci
 		}
 		if o.UserID == 0 {
 			return database.Refuse(database.ErrDismissCourseWide)
+		}
+		if o.Action == "move_role" {
+			return database.Refuse(database.ErrDismissRoleMove)
 		}
 		if err := q.AddEvent(models.CourseEvent{ProviderID: provider, FacilityID: facility, CourseID: o.CourseID, UserID: o.UserID, ActorID: actor, Action: "operation_dismissed"}); err != nil {
 			return err
@@ -187,6 +191,9 @@ func EnableEnforcement(ctx context.Context, db *database.DB, provider, facility,
 		if err != nil {
 			return err
 		}
+		// The active enrollments recorded here, which a verified role
+		// doesn't reach until they're moved to it.
+		recorded := []string{}
 		for _, c := range courses {
 			if c.Decision != "approved" {
 				continue
@@ -204,6 +211,19 @@ func EnableEnforcement(ctx context.Context, db *database.DB, provider, facility,
 				if err := q.AddAssignment(&a); err != nil {
 					return err
 				}
+				// Created, not one UnlockEd enrolled already.
+				if a.ID != 0 && desired == "active" {
+					recorded = append(recorded, a.EnrollmentID)
+				}
+			}
+		}
+		policy, found, err := q.ResidentPolicyAt(provider, facility)
+		if err != nil {
+			return err
+		}
+		if found && policy.Status == "verified" && policy.RoleID != "" && len(recorded) > 0 {
+			if _, err := queueRoleMoves(q, provider, facility, actor, policy.RoleID, recorded); err != nil {
+				return err
 			}
 		}
 		if err := q.SaveCourseSetting(&models.CourseSetting{ProviderID: provider, FacilityID: facility, Enabled: true, ActorID: actor, UpdatedAt: time.Now()}); err != nil {

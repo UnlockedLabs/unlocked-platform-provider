@@ -103,7 +103,7 @@ func (s *server) platformStartedSession(r *http.Request, entityID string, chosen
 	if err != nil {
 		return nil, errors.New("platform not enabled")
 	}
-	if _, err := rules.RestrictionRole(ctx, s.store, sp.ProviderID, c.FacilityID); err != nil {
+	if err := rules.CheckResidentRestrictions(ctx, s.store, sp.ProviderID, c.FacilityID, c.UserID); err != nil {
 		return nil, err
 	}
 	courses, err := s.residentCourses(r, sp.ProviderID)
