@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/users"
 
@@ -44,6 +43,10 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 	if e != nil {
 		return e
 	}
+	today, e := s.store.FacilityToday(ctx, f)
+	if e != nil {
+		return e
+	}
 	rows := []platformRow{}
 	for _, use := range all {
 		p, ok := active[use.ProviderID]
@@ -65,7 +68,7 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 			row.Available = 0
 			row.EnrollmentBlocked = operationMessage(err) + ". " + fixInSetup
 		}
-		if row.StartsAt != nil && (time.Now().Before(*row.StartsAt) || !time.Now().Before(*row.EndsAt)) {
+		if row.StartsAt != nil && !models.InTerm(row.StartsAt, row.EndsAt, today) {
 			row.Available = 0
 			row.EnrollmentBlocked = "The license term is not active. " + fixInSetup
 		}

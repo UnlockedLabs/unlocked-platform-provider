@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // facility timezones, built in so the image needs none
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/handlers"

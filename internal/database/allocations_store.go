@@ -54,7 +54,7 @@ func validateAllocation(a models.Allocation) error {
 		}
 		return nil
 	}
-	if a.Policy != "term_reusable" || a.StartsAt == nil || a.EndsAt == nil || !a.EndsAt.After(*a.StartsAt) {
+	if a.Policy != "term_reusable" || a.StartsAt == nil || a.EndsAt == nil || !a.EndsAt.After(a.StartsAt.Time) {
 		return newBadRequestDBError(ErrTermInvalid, ErrTermInvalid.Error())
 	}
 	return nil
@@ -125,7 +125,7 @@ func (db *DB) SaveAllocation(ctx context.Context, in *models.Allocation, actor u
 			if int64(in.Quantity) < used {
 				return newBadRequestDBError(ErrAllocationBelowUsed, ErrAllocationBelowUsed.Error())
 			}
-			if used > 0 && ((old.SubscriptionID != nil && *old.SubscriptionID != *in.SubscriptionID) || old.Policy != "unverified" && (old.Policy != in.Policy || !sameTime(old.StartsAt, in.StartsAt) || !sameTime(old.EndsAt, in.EndsAt))) {
+			if used > 0 && ((old.SubscriptionID != nil && *old.SubscriptionID != *in.SubscriptionID) || old.Policy != "unverified" && (old.Policy != in.Policy || !models.SameDate(old.StartsAt, in.StartsAt) || !models.SameDate(old.EndsAt, in.EndsAt))) {
 				return newBadRequestDBError(ErrAllocationHistoryLocked, ErrAllocationHistoryLocked.Error())
 			}
 			in.ID = old.ID

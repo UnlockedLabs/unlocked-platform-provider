@@ -285,8 +285,9 @@ func (db *DB) EnableEnforcement(ctx context.Context, provider, facility, actor u
 // checkResumeSeat refuses resuming the resident's access on their seat,
 // with ErrNoActiveSeat or ErrSeatOutsideTerm: a platform with seat
 // allocations needs the resident's active seat, on an enabled allocation,
-// within the allocation's and its agreement's terms. Resuming and the worker's resume both use it,
-// with the caller's transaction (or *gorm.DB).
+// within the allocation's and its agreement's terms on today at the
+// facility. Resuming and the worker's resume both use it, with the caller's
+// transaction (or *gorm.DB).
 func checkResumeSeat(tx *gorm.DB, provider, facility, user uint) error {
 	var allocations int64
 	if err := tx.Table("lms_allocations").Where("provider_id=? AND facility_id=?", provider, facility).Count(&allocations).Error; err != nil {
@@ -306,11 +307,14 @@ func checkResumeSeat(tx *gorm.DB, provider, facility, user uint) error {
 	if active != 1 {
 		return newBadRequestDBError(ErrNoActiveSeat, ErrNoActiveSeat.Error())
 	}
-	now := time.Now()
+	today, err := facilityToday(tx, facility)
+	if err != nil {
+		return err
+	}
 	var current int64
-	if err := seats().Where("a.starts_at IS NULL OR (a.starts_at<=? AND a.ends_at>?)", now, now).
+	if err := seats().Where("a.starts_at IS NULL OR (a.starts_at<=? AND a.ends_at>?)", today, today).
 		Joins("LEFT JOIN lms_subscriptions sub ON sub.id=a.subscription_id").
-		Where("a.subscription_id IS NULL OR (sub.id IS NOT NULL AND (sub.starts_at IS NULL OR sub.starts_at<=?) AND (sub.ends_at IS NULL OR sub.ends_at>?))", now, now).
+		Where("a.subscription_id IS NULL OR (sub.id IS NOT NULL AND (sub.starts_at IS NULL OR sub.starts_at<=?) AND (sub.ends_at IS NULL OR sub.ends_at>?))", today, today).
 		Count(&current).Error; err != nil {
 		return newGetRecordsDBError(err, "seats")
 	}

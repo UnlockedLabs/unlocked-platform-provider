@@ -65,9 +65,9 @@ CREATE TABLE lms_subscriptions (
  customer_reference text NOT NULL DEFAULT '', contract_reference text NOT NULL DEFAULT '',
  product text NOT NULL, quantity integer NOT NULL CHECK(quantity>=0),
  policy text NOT NULL DEFAULT 'unverified' CHECK(policy IN ('unverified','non_reusable','term_reusable')),
- starts_at timestamptz, ends_at timestamptz, renewal_on timestamptz, renewal_notes text NOT NULL DEFAULT '',
+ starts_at date, ends_at date, renewal_on date, renewal_notes text NOT NULL DEFAULT '',
  counting_rules text NOT NULL DEFAULT '', reassignment_rules text NOT NULL DEFAULT '',
- evidence_reference text NOT NULL DEFAULT '', verified_on timestamptz, vendor_confirmed boolean NOT NULL DEFAULT false,
+ evidence_reference text NOT NULL DEFAULT '', verified_on date, vendor_confirmed boolean NOT NULL DEFAULT false,
  verified_by bigint REFERENCES public.users(id), actor_id bigint NOT NULL REFERENCES public.users(id),
  updated_at timestamptz NOT NULL DEFAULT now(),
  CHECK(ends_at IS NULL OR (starts_at IS NOT NULL AND ends_at>starts_at))
@@ -83,7 +83,7 @@ CREATE TABLE lms_allocations (
  id bigserial PRIMARY KEY, provider_id bigint NOT NULL REFERENCES provider.provider_platforms(id),
  facility_id bigint NOT NULL REFERENCES public.facilities(id), quantity integer NOT NULL CHECK(quantity >= 0),
  policy text NOT NULL CONSTRAINT lms_allocations_policy_check CHECK(policy IN ('unverified','non_reusable','term_reusable')),
- starts_at timestamptz, ends_at timestamptz, enabled boolean NOT NULL DEFAULT true,
+ starts_at date, ends_at date, enabled boolean NOT NULL DEFAULT true,
  actor_id bigint NOT NULL REFERENCES public.users(id), updated_at timestamptz NOT NULL DEFAULT now(),
  subscription_id bigint REFERENCES lms_subscriptions(id),
  UNIQUE(provider_id,facility_id)

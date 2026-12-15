@@ -30,11 +30,7 @@ func HistoryLocked(saved, in models.Subscription) bool {
 	return (saved.CustomerReference != "" && changed(saved.CustomerReference, in.CustomerReference)) ||
 		(saved.ContractReference != "" && changed(saved.ContractReference, in.ContractReference)) ||
 		changed(saved.Product, in.Product) ||
-		(saved.Policy != "unverified" && (saved.Policy != policy || !sameTime(saved.StartsAt, in.StartsAt) || !sameTime(saved.EndsAt, in.EndsAt)))
-}
-
-func sameTime(a, b *time.Time) bool {
-	return a == nil && b == nil || a != nil && b != nil && a.Equal(*b)
+		(saved.Policy != "unverified" && (saved.Policy != policy || !models.SameDate(saved.StartsAt, in.StartsAt) || !models.SameDate(saved.EndsAt, in.EndsAt)))
 }
 
 // GetSubscriptions lists the agreements, for one platform when provider is
@@ -192,10 +188,10 @@ func (db *DB) SaveSubscription(ctx context.Context, in *models.Subscription, act
 }
 
 // checkSubscription checks an allocation's subscription record as central
-// office entered and attested it: scope, policy and dates. Nothing here
-// validates the vendor entitlement itself. It takes the caller's
-// transaction (or *gorm.DB).
-func checkSubscription(tx *gorm.DB, a models.Allocation) error {
+// office entered and attested it: scope, policy and dates, against today at
+// the allocation's facility. Nothing here validates the vendor entitlement
+// itself. It takes the caller's transaction (or *gorm.DB).
+func checkSubscription(tx *gorm.DB, a models.Allocation, today models.Date) error {
 	if a.SubscriptionID == nil {
 		return nil
 	}
@@ -210,8 +206,7 @@ func checkSubscription(tx *gorm.DB, a models.Allocation) error {
 	if sub.ProviderID != a.ProviderID || covered != 1 || sub.Policy != a.Policy {
 		return newBadRequestDBError(ErrAgreementMismatch, ErrAgreementMismatch.Error())
 	}
-	now := time.Now()
-	if sub.StartsAt != nil && now.Before(*sub.StartsAt) || sub.EndsAt != nil && !now.Before(*sub.EndsAt) {
+	if !models.InTerm(sub.StartsAt, sub.EndsAt, today) {
 		return newBadRequestDBError(ErrAgreementTermInactive, ErrAgreementTermInactive.Error())
 	}
 	return nil

@@ -20,9 +20,15 @@ func (db *DB) GetFacilityAllocationsInUse(ctx context.Context, facility uint) ([
 	return rows, nil
 }
 
-// CheckAllocationSubscription is checkSubscription outside a transaction.
+// CheckAllocationSubscription is checkSubscription outside a transaction, on
+// today at the allocation's facility.
 func (db *DB) CheckAllocationSubscription(ctx context.Context, a models.Allocation) error {
-	return checkSubscription(db.WithContext(ctx), a)
+	tx := db.WithContext(ctx)
+	today, err := facilityToday(tx, a.FacilityID)
+	if err != nil {
+		return err
+	}
+	return checkSubscription(tx, a, today)
 }
 
 // Institution is the institution page's residents, their seats, recent
@@ -55,11 +61,17 @@ func (db *DB) GetInstitution(ctx context.Context, facility uint) (Institution, e
 // GetMyLearningCourses lists the resident's current courses, by the rule
 // launch checks.
 func (db *DB) GetMyLearningCourses(ctx context.Context, user, facility uint) ([]models.ResidentCourse, error) {
+	tx := db.WithContext(ctx)
+	today, err := facilityToday(tx, facility)
+	if err != nil {
+		return nil, err
+	}
 	rows := []models.ResidentCourse{}
-	err := db.WithContext(ctx).Table("lms_course_assignments a").
+	err = tx.Table("lms_course_assignments a").
 		Select("a.provider_id,a.course_id,a.enrollment_id,EXISTS(SELECT 1 FROM lms_launch_configs lc JOIN provider_user_mappings m ON m.provider_platform_id=lc.provider_id AND m.user_id=a.user_id AND m.deleted_at IS NULL WHERE lc.provider_id=a.provider_id) AS launch_ready").
 		Joins(currentAccessJoins).
-		Where("a.user_id=? AND a.facility_id=? AND "+currentAccessWhere, user, facility).
+		Where("a.user_id=? AND a.facility_id=?", user, facility).
+		Where(currentAccessWhere, termArgs(today)...).
 		Order("a.provider_id,a.course_id").Scan(&rows).Error
 	if err != nil {
 		return nil, newGetRecordsDBError(err, "course assignments")
@@ -68,13 +80,19 @@ func (db *DB) GetMyLearningCourses(ctx context.Context, user, facility uint) ([]
 }
 
 // GetApprovedCourses lists the courses approved at the institution on an
-// enabled allocation within its license and agreement terms.
+// enabled allocation within its license and agreement terms on today there.
 func (db *DB) GetApprovedCourses(ctx context.Context, facility uint) ([]models.ApprovedCourse, error) {
+	tx := db.WithContext(ctx)
+	today, err := facilityToday(tx, facility)
+	if err != nil {
+		return nil, err
+	}
 	rows := []models.ApprovedCourse{}
-	err := db.WithContext(ctx).Table("lms_course_policies cp").Select("DISTINCT cp.provider_id,cp.course_id").
+	err = tx.Table("lms_course_policies cp").Select("DISTINCT cp.provider_id,cp.course_id").
 		Joins("JOIN lms_allocations al ON al.provider_id=cp.provider_id AND al.facility_id=cp.facility_id AND al.enabled").
 		Joins("LEFT JOIN lms_subscriptions sub ON sub.id=al.subscription_id").
-		Where("cp.facility_id=? AND cp.decision='approved' AND (al.starts_at IS NULL OR (al.starts_at<=now() AND al.ends_at>now())) AND (al.subscription_id IS NULL OR (sub.id IS NOT NULL AND (sub.starts_at IS NULL OR sub.starts_at<=now()) AND (sub.ends_at IS NULL OR sub.ends_at>now())))", facility).
+		Where("cp.facility_id=? AND cp.decision='approved'", facility).
+		Where(termWhere, termArgs(today)...).
 		Order("cp.provider_id,cp.course_id").Scan(&rows).Error
 	if err != nil {
 		return nil, newGetRecordsDBError(err, "course decisions")

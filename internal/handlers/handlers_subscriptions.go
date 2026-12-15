@@ -40,7 +40,10 @@ func normalizeSubscription(s *models.Subscription) {
 	}
 }
 
-func validateSubscription(s *models.Subscription) error {
+// validateSubscription checks an agreement before it's saved. latest is the
+// latest day it is now across the facilities it covers, so a verification
+// date that's today anywhere it applies is allowed.
+func validateSubscription(s *models.Subscription, latest models.Date) error {
 	normalizeSubscription(s)
 	for _, v := range []string{s.CustomerReference, s.ContractReference, s.Product, s.RenewalNotes, s.CountingRules, s.ReassignmentRules, s.EvidenceReference} {
 		if len(v) > 4000 {
@@ -54,10 +57,10 @@ func validateSubscription(s *models.Subscription) error {
 	if s.Policy != "unverified" && s.Policy != "non_reusable" && s.Policy != "term_reusable" {
 		return fail("Choose a valid license policy")
 	}
-	if s.EndsAt != nil && (s.StartsAt == nil || !s.EndsAt.After(*s.StartsAt)) {
+	if s.EndsAt != nil && (s.StartsAt == nil || !s.EndsAt.After(s.StartsAt.Time)) {
 		return fail("Agreement expiration must follow its start date")
 	}
-	if s.VerifiedOn != nil && s.VerifiedOn.UTC().Format("2006-01-02") > time.Now().UTC().Format("2006-01-02") {
+	if s.VerifiedOn != nil && s.VerifiedOn.After(latest.Time) {
 		return fail("Verification date cannot be in the future")
 	}
 	if len(s.CoveredFacilityIDs) > 1000 {
@@ -112,7 +115,11 @@ func (s *server) handleSubscriptionSave(w http.ResponseWriter, r *http.Request) 
 	if !decode(w, r, 32768, &in) {
 		return fail("Invalid agreement record")
 	}
-	if e := validateSubscription(&in); e != nil {
+	_, latest, err := s.store.TodayAcross(r.Context(), in.CoveredFacilityIDs)
+	if err != nil {
+		return err
+	}
+	if e := validateSubscription(&in, latest); e != nil {
 		return e
 	}
 	if _, found, err := s.anyPlatform(r.Context(), in.ProviderID); err != nil {
@@ -187,7 +194,9 @@ func missingVerifiedDetails(s models.Subscription) []verifiedDetail {
 	return out
 }
 
-func subscriptionInputErrors(s models.Subscription) map[string]string {
+// subscriptionInputErrors are the agreement form's field errors, with latest
+// as validateSubscription takes it.
+func subscriptionInputErrors(s models.Subscription, latest models.Date) map[string]string {
 	out := map[string]string{}
 	if s.ProviderID == 0 {
 		out["provider_id"] = "Select a learning platform."
@@ -200,10 +209,10 @@ func subscriptionInputErrors(s models.Subscription) map[string]string {
 	if s.Policy != "unverified" && s.Policy != "non_reusable" && s.Policy != "term_reusable" {
 		out["policy"] = "Select a license policy."
 	}
-	if s.EndsAt != nil && (s.StartsAt == nil || !s.EndsAt.After(*s.StartsAt)) {
+	if s.EndsAt != nil && (s.StartsAt == nil || !s.EndsAt.After(s.StartsAt.Time)) {
 		out["ends_at"] = "Expiration must be after the agreement start."
 	}
-	if s.VerifiedOn != nil && s.VerifiedOn.UTC().Format("2006-01-02") > time.Now().UTC().Format("2006-01-02") {
+	if s.VerifiedOn != nil && s.VerifiedOn.After(latest.Time) {
 		out["verified_on"] = "Verification date cannot be in the future."
 	}
 	fields := map[string]string{"customer_reference": s.CustomerReference, "contract_reference": s.ContractReference, "product": s.Product, "renewal_notes": s.RenewalNotes, "counting_rules": s.CountingRules, "reassignment_rules": s.ReassignmentRules, "evidence_reference": s.EvidenceReference}
@@ -251,7 +260,11 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 	}
 	normalizeSubscription(&in)
 	ctx := r.Context()
-	fields := subscriptionInputErrors(in)
+	earliest, latest, err := s.store.TodayAcross(ctx, in.CoveredFacilityIDs)
+	if err != nil {
+		return err
+	}
+	fields := subscriptionInputErrors(in, latest)
 	checks := []providers.SetupCheck{}
 	add := func(id, label, status, message string) {
 		checks = append(checks, providers.SetupCheck{ID: id, Label: label, Status: status, Message: message})
@@ -266,9 +279,11 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 	} else {
 		add("contract", "Commercial license terms", "manual", "Vendor terms are administrator-attested. This test cannot validate a contract/order number, purchased entitlement, or legal right to reassign seats with the LMS.")
 	}
-	if in.StartsAt != nil && time.Now().Before(*in.StartsAt) {
+	// Across covered facilities in different timezones, an agreement has
+	// started once it has anywhere and expired once it has everywhere.
+	if in.StartsAt != nil && latest.Before(in.StartsAt.Time) {
 		add("term", "Configured agreement dates", "fail", "This agreement has not started; resident access cannot begin yet.")
-	} else if in.EndsAt != nil && !time.Now().Before(*in.EndsAt) {
+	} else if in.EndsAt != nil && !earliest.Before(in.EndsAt.Time) {
 		add("term", "Configured agreement dates", "fail", "This agreement has expired; update the agreement in platform setup.")
 	} else if in.StartsAt == nil || in.EndsAt == nil {
 		add("term", "Configured agreement dates", "manual", "The agreement period has not been fully recorded.")

@@ -11,9 +11,9 @@ import (
 // TestHistoryLocked checks the one rule save and Test setup share for an
 // agreement with seat history.
 func TestHistoryLocked(t *testing.T) {
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	end := start.AddDate(1, 0, 0)
-	later := end.AddDate(0, 1, 0)
+	start := models.DateOf(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	end := models.DateOf(start.AddDate(1, 0, 0))
+	later := models.DateOf(end.AddDate(0, 1, 0))
 	saved := models.Subscription{CustomerReference: "C-1", ContractReference: "K-1", Product: "GED", Policy: "term_reusable", StartsAt: &start, EndsAt: &end}
 	edit := func(f func(*models.Subscription)) models.Subscription {
 		in := saved

@@ -88,13 +88,17 @@ func enrollmentGate(tx *gorm.DB, provider, f, user, actor uint, course string) (
 	if _, err := residentPolicyRole(tx, provider, f); err != nil {
 		return res, st, err
 	}
-	if err := checkSubscription(tx, a); err != nil {
+	today, err := facilityToday(tx, f)
+	if err != nil {
 		return res, st, err
 	}
-	if a.StartsAt != nil && (time.Now().Before(*a.StartsAt) || !time.Now().Before(*a.EndsAt)) {
+	if err := checkSubscription(tx, a, today); err != nil {
+		return res, st, err
+	}
+	if a.StartsAt != nil && !models.InTerm(a.StartsAt, a.EndsAt, today) {
 		return res, st, newBadRequestDBError(ErrLicenseTermInactive, ErrLicenseTermInactive.Error())
 	}
-	err := tx.Where("allocation_id=? AND user_id=?", a.ID, res.ID).First(&st).Error
+	err = tx.Where("allocation_id=? AND user_id=?", a.ID, res.ID).First(&st).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return res, st, newGetRecordsDBError(err, "seat")
 	}

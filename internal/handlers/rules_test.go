@@ -10,9 +10,9 @@ import (
 
 // verifiedAgreement is a confirmed agreement with every detail filled in.
 func verifiedAgreement() models.Subscription {
-	start := time.Now().AddDate(0, -1, 0)
-	end := time.Now().AddDate(1, 0, 0)
-	verified := time.Now().AddDate(0, 0, -1)
+	start := models.DateOf(time.Now().AddDate(0, -1, 0))
+	end := models.DateOf(time.Now().AddDate(1, 0, 0))
+	verified := models.DateOf(time.Now().AddDate(0, 0, -1))
 	return models.Subscription{
 		ProviderID: 1, Product: "Courses", Quantity: 3, Policy: "term_reusable",
 		CustomerReference: "CUST-1", ContractReference: "PO-1", CountingRules: "one per resident",
@@ -28,7 +28,7 @@ func TestConfirmedAgreementNeedsEveryDetail(t *testing.T) {
 	for _, policy := range []string{"non_reusable", "term_reusable"} {
 		s := verifiedAgreement()
 		s.Policy = policy
-		if err := validateSubscription(&s); err != nil {
+		if err := validateSubscription(&s, models.DateOf(time.Now())); err != nil {
 			t.Fatalf("%s: complete agreement refused: %v", policy, err)
 		}
 		for name, strip := range map[string]func(*models.Subscription){
@@ -46,14 +46,14 @@ func TestConfirmedAgreementNeedsEveryDetail(t *testing.T) {
 			s := verifiedAgreement()
 			s.Policy = policy
 			strip(&s)
-			if err := validateSubscription(&s); err == nil {
+			if err := validateSubscription(&s, models.DateOf(time.Now())); err == nil {
 				t.Errorf("%s without %s accepted", policy, name)
 			}
 		}
 	}
 	s := verifiedAgreement()
 	s.EndsAt, s.StartsAt = s.StartsAt, s.EndsAt
-	if err := validateSubscription(&s); err == nil || !strings.Contains(err.Error(), "expiration must follow") {
+	if err := validateSubscription(&s, models.DateOf(time.Now())); err == nil || !strings.Contains(err.Error(), "expiration must follow") {
 		t.Error("term ending before it starts:", err)
 	}
 	// An unverified agreement keeps no confirmation.
@@ -61,7 +61,7 @@ func TestConfirmedAgreementNeedsEveryDetail(t *testing.T) {
 	s.Policy = "unverified"
 	verifier := uint(9)
 	s.VerifiedBy = &verifier
-	if err := validateSubscription(&s); err != nil || s.VendorConfirmed || s.VerifiedBy != nil {
+	if err := validateSubscription(&s, models.DateOf(time.Now())); err != nil || s.VendorConfirmed || s.VerifiedBy != nil {
 		t.Errorf("unverified agreement: %v, confirmed %v, verified by %v", err, s.VendorConfirmed, s.VerifiedBy)
 	}
 }

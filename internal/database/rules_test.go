@@ -58,11 +58,11 @@ func TestHugeSeatQuantityIsRefused(t *testing.T) {
 // seat-term rule on its own: only term_reusable seats have a term, and it
 // must end after it starts.
 func TestAllocationTermFollowsItsPolicy(t *testing.T) {
-	start := time.Now()
-	end := start.Add(24 * time.Hour)
+	start := models.DateOf(time.Now())
+	end := models.DateOf(start.AddDate(0, 0, 1))
 	for _, c := range []struct {
 		policy     string
-		start, end *time.Time
+		start, end *models.Date
 		want       error
 	}{
 		{"unverified", nil, nil, nil},
