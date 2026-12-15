@@ -127,3 +127,47 @@ func TestMutationWithoutConfirmedStateFails(t *testing.T) {
 		t.Fatal("reported success without read-back confirmation")
 	}
 }
+
+// TestStudentEnrollmentsReadOneUserInTheAccount: one student's enrollments
+// come from their own list, kept to the account's courses, and the account's
+// courses aren't read when the student has none.
+func TestStudentEnrollmentsReadOneUserInTheAccount(t *testing.T) {
+	var paths []string
+	enrollments := `[{"id":11,"user_id":21,"course_id":5,"enrollment_state":"active","type":"StudentEnrollment"},{"id":12,"user_id":21,"course_id":9,"enrollment_state":"active","type":"StudentEnrollment"},{"id":13,"user_id":21,"course_id":6,"enrollment_state":"inactive","type":"TeacherEnrollment"},{"id":14,"user_id":21,"course_id":6,"enrollment_state":"invited","type":"StudentEnrollment"}]`
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.Method != "GET" {
+			t.Error("write during a read", r.Method, r.URL)
+		}
+		switch r.URL.Path {
+		case "/api/v1/users/21/enrollments":
+			if q := r.URL.Query(); q.Get("type[]") != "StudentEnrollment" || len(q["state[]"]) != 3 {
+				t.Error("wrong enrollment query", r.URL.RawQuery)
+			}
+			_, _ = fmt.Fprint(w, enrollments)
+		case "/api/v1/users/22/enrollments":
+			_, _ = fmt.Fprint(w, `[]`)
+		case "/api/v1/accounts/1/courses":
+			_, _ = fmt.Fprint(w, `[{"id":5},{"id":6}]`)
+		default:
+			t.Error("unexpected request", r.URL)
+		}
+	}))
+	defer s.Close()
+	c, _ := NewClient(s.URL, "fixture-key", "1", s.Client().Transport)
+	rows, err := c.StudentEnrollments(context.Background(), "21")
+	if err != nil || len(rows) != 2 || rows[0].ID != "11" || rows[1].ID != "14" || rows[1].State != "invited" {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	paths = nil
+	if rows, err := c.StudentEnrollments(context.Background(), "22"); err != nil || rows == nil || len(rows) != 0 || len(paths) != 1 {
+		t.Fatal(rows, err, paths)
+	}
+	if _, err := c.StudentEnrollments(context.Background(), "../21"); err == nil {
+		t.Fatal("invalid user reached Canvas")
+	}
+	enrollments = `[{"id":11,"user_id":99,"course_id":5,"enrollment_state":"active","type":"StudentEnrollment"}]`
+	if rows, err := c.StudentEnrollments(context.Background(), "21"); err == nil || rows != nil {
+		t.Fatal("another user's enrollment accepted", rows, err)
+	}
+}

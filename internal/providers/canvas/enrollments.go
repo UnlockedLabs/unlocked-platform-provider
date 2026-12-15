@@ -240,3 +240,76 @@ func (c *Client) enrollmentDetail(ctx context.Context, id, user, course string) 
 	used := row.Last != nil || (row.Time != "" && row.Time != "0")
 	return enrollmentDetail{Role: row.Role.String(), State: row.State, Used: used}, nil
 }
+
+// StudentEnrollments lists user's active, invited and inactive student
+// enrollments in the account's courses, published or not, reading the
+// user's enrollments once instead of every course's. A user's enrollments
+// span the whole Canvas site, so those in other accounts' courses are left
+// out.
+func (c *Client) StudentEnrollments(ctx context.Context, user string) ([]Enrollment, error) {
+	if !numeric.MatchString(user) {
+		return nil, errors.New("invalid user")
+	}
+	var rows []Enrollment
+	err := c.getPages(ctx, "/api/v1/users/"+user+"/enrollments?type[]=StudentEnrollment&state[]=active&state[]=invited&state[]=inactive&per_page=100", func(raw []byte) error {
+		var batch []struct {
+			ID       json.Number `json:"id"`
+			UserID   json.Number `json:"user_id"`
+			CourseID json.Number `json:"course_id"`
+			State    string      `json:"enrollment_state"`
+			Type     string      `json:"type"`
+		}
+		if json.Unmarshal(raw, &batch) != nil || batch == nil {
+			return errors.New("invalid enrollment collection")
+		}
+		for _, r := range batch {
+			if r.Type != "StudentEnrollment" {
+				continue
+			}
+			if !numeric.MatchString(r.ID.String()) || !numeric.MatchString(r.CourseID.String()) || r.UserID.String() != user {
+				return errors.New("invalid enrollment identity")
+			}
+			rows = append(rows, Enrollment{ID: r.ID.String(), StudentID: user, CourseID: r.CourseID.String(), State: r.State})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return []Enrollment{}, nil
+	}
+	mine, err := c.accountCourses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []Enrollment{}
+	for _, r := range rows {
+		if mine[r.CourseID] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// accountCourses is the IDs of the account's courses, its sub-accounts'
+// included, in any state but deleted.
+func (c *Client) accountCourses(ctx context.Context) (map[string]bool, error) {
+	ids := map[string]bool{}
+	err := c.getPages(ctx, "/api/v1/accounts/"+c.account+"/courses?per_page=100", func(raw []byte) error {
+		var batch []struct {
+			ID json.Number `json:"id"`
+		}
+		if json.Unmarshal(raw, &batch) != nil || batch == nil {
+			return errors.New("invalid Canvas course collection")
+		}
+		for _, row := range batch {
+			if !numeric.MatchString(row.ID.String()) {
+				return errors.New("invalid Canvas course record")
+			}
+			ids[row.ID.String()] = true
+		}
+		return nil
+	})
+	return ids, err
+}

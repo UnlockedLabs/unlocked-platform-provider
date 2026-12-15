@@ -213,13 +213,15 @@ func (db *DB) GetResidentAtFacility(ctx context.Context, user, facility uint) (m
 var openSeatStatuses = []string{"reserved", "active", "ending"}
 
 // GetDepartedSeats lists the open seats of residents core has soft-deleted
-// or moved to another facility.
+// or moved to another facility, leaving out those whose last try to end
+// access failed until their retry is due.
 func (db *DB) GetDepartedSeats(ctx context.Context) ([]models.DepartedSeat, error) {
 	var open []models.DepartedSeat
 	err := db.WithContext(ctx).Table("lms_seat_assignments s").Select("a.provider_id,a.facility_id,s.user_id,u.deleted_at IS NOT NULL AS deleted").
 		Joins("JOIN lms_allocations a ON a.id=s.allocation_id").
 		Joins("JOIN users u ON u.id=s.user_id").
 		Where("(u.deleted_at IS NOT NULL OR u.facility_id IS DISTINCT FROM a.facility_id) AND s.status IN ?", openSeatStatuses).
+		Where("s.end_retry_at IS NULL OR s.end_retry_at <= now()").
 		Order("s.id").Scan(&open).Error
 	if err != nil {
 		return nil, newGetRecordsDBError(err, "seats")

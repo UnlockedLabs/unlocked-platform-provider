@@ -209,6 +209,7 @@ func FinishEndAccess(ctx context.Context, db *database.DB, provider, f, user uin
 			st.Status = "released"
 		}
 		st.UpdatedAt = time.Now()
+		st.EndAttempts, st.EndRetryAt, st.EndError = 0, nil, ""
 		if err := q.SaveSeat(&st); err != nil {
 			return err
 		}
@@ -228,4 +229,33 @@ func FinishEndAccess(ctx context.Context, db *database.DB, provider, f, user uin
 		return q.AddEvent(models.CourseEvent{ProviderID: provider, FacilityID: f, UserID: user, ActorID: st.ActorID, Action: action})
 	})
 	return st.Status, err
+}
+
+// maxEndRetryWait caps the wait before the sweep tries again to end the
+// access of a deleted or moved resident whose last try failed.
+const maxEndRetryWait = time.Hour
+
+// NoteEndAccessFailure records on the resident's ending seat that ending
+// access failed with message, for staff to see, and when the sweep tries
+// again: a minute after the first failure, doubling up to an hour. A seat
+// not ending (the failure came before ending began) is left alone.
+func NoteEndAccessFailure(ctx context.Context, db *database.DB, provider, f, user uint, message string) error {
+	return db.InScope(ctx, provider, f, func(q *database.Queries) error {
+		a, found, err := q.Allocation(provider, f, false)
+		if err != nil || !found {
+			return err
+		}
+		st, found, err := q.Seat(a.ID, user)
+		if err != nil || !found || st.Status != "ending" {
+			return err
+		}
+		wait := maxEndRetryWait
+		if st.EndAttempts < 6 {
+			wait = time.Minute << st.EndAttempts
+		}
+		st.EndAttempts++
+		retry := time.Now().Add(wait)
+		st.EndRetryAt, st.EndError = &retry, message
+		return q.SaveSeat(&st)
+	})
 }

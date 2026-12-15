@@ -358,6 +358,15 @@ func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, acto
 		status, e = s.endAccessLocked(ctx, p, f, user, actor, why)
 		return e
 	})
+	if err != nil {
+		msg, _, ok := pageMessage(err)
+		if !ok {
+			msg = "Ending access could not be completed; retry required"
+		}
+		if e := rules.NoteEndAccessFailure(context.WithoutCancel(ctx), s.store, p.ID, f, user, msg); e != nil {
+			slog.Warn("could not record an End access failure", "provider_id", p.ID, "facility_id", f, "user_id", user, "error", e)
+		}
+	}
 	return status, err
 }
 
@@ -400,16 +409,7 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 	var failed error
 	if found {
 		ended.Account = account.ExternalUserID
-		// On a sign-in provisioning platform enrollments are read from the
-		// resident's own account.
-		var rows []providers.Enrollment
-		if signIn {
-			if rows, e = sp.StudentEnrollments(ctx, account.ExternalUserID); e != nil {
-				e = providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
-			}
-		} else {
-			rows, e = residentEnrollments(ctx, conn, options, account.ExternalUserID)
-		}
+		rows, e := residentEnrollments(ctx, conn, options, account.ExternalUserID)
 		if e != nil {
 			return "", e
 		}
@@ -469,8 +469,16 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 }
 
 // residentEnrollments lists the account's enrollments in every course on the
-// platform.
+// platform: from the account itself where the connector can, otherwise by
+// reading each course.
 func residentEnrollments(ctx context.Context, conn providers.Connector, options providers.ProviderOptions, account string) ([]providers.Enrollment, error) {
+	if l, ok := conn.(providers.StudentEnrollmentLister); ok {
+		rows, e := l.StudentEnrollments(ctx, account)
+		if e != nil {
+			return nil, providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
+		}
+		return rows, nil
+	}
 	courses, e := conn.ListCourses(ctx, providers.CourseQuery{Options: options})
 	if e != nil {
 		return nil, providerFailed(providers.OpListCourses, e, "LMS courses could not be listed; the seat remains assigned")

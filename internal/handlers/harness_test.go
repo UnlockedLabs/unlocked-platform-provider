@@ -152,6 +152,9 @@ type fakeLMS struct {
 	signIn      *providers.SignInForm
 	// duringCheck, when set, runs while a connection test is in progress.
 	duringCheck func(context.Context)
+	// wrapped, when set, is the connector the registry opens in its place:
+	// the fake with another connector interface added.
+	wrapped providers.Connector
 }
 
 func newFakeLMS() *fakeLMS {
@@ -389,6 +392,9 @@ func newFixture(t *testing.T) *fixture {
 	registry, err := providers.NewRegistry(providers.Registration{
 		Descriptor: providers.Descriptor{ID: "canvas_oss", Name: "Test connector", Status: providers.StatusAvailable, Operations: lms.ops},
 		Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) {
+			if lms.wrapped != nil {
+				return lms.wrapped, nil
+			}
 			return lms, nil
 		},
 	})

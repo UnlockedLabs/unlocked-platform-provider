@@ -184,14 +184,30 @@ const maxRosterStudents = 5000
 // student's details in turn. The enrollment ID "<product>:<student>" is ours,
 // not a vendor field.
 func (c *Client) ProductEnrollments(ctx context.Context, product, school string) ([]providers.Enrollment, error) {
-	if !productID.MatchString(product) || (school != "" && !positiveID.MatchString(school)) {
+	if !productID.MatchString(product) {
+		return nil, errors.New("invalid Essential Education product or school")
+	}
+	roster, err := c.Roster(ctx, school)
+	if err != nil {
+		return nil, err
+	}
+	if list := roster[product]; list != nil {
+		return list, nil
+	}
+	return []providers.Enrollment{}, nil
+}
+
+// Roster lists every product's enrollments, keyed by product, reading each
+// student's details once. With school, only that school's students.
+func (c *Client) Roster(ctx context.Context, school string) (map[string][]providers.Enrollment, error) {
+	if school != "" && !positiveID.MatchString(school) {
 		return nil, errors.New("invalid Essential Education product or school")
 	}
 	students, err := c.accounts(ctx, "STUDENT")
 	if err != nil {
 		return nil, err
 	}
-	result := []providers.Enrollment{}
+	result := map[string][]providers.Enrollment{}
 	read := 0
 	for _, s := range students {
 		if school != "" && s.schoolID() != school {
@@ -204,16 +220,17 @@ func (c *Client) ProductEnrollments(ctx context.Context, product, school string)
 		if err != nil {
 			return nil, err
 		}
-		active := details.active
+		state := "active"
+		if !details.active {
+			state = "inactive"
+		}
+		seen := map[string]bool{}
 		for _, p := range details.Products {
-			if p == product {
-				state := "active"
-				if !active {
-					state = "inactive"
-				}
-				result = append(result, providers.Enrollment{ID: enrollmentID(s.ID.String(), product), StudentID: s.ID.String(), CourseID: product, State: state})
-				break
+			if !productID.MatchString(p) || seen[p] {
+				continue
 			}
+			seen[p] = true
+			result[p] = append(result[p], providers.Enrollment{ID: enrollmentID(s.ID.String(), p), StudentID: s.ID.String(), CourseID: p, State: state})
 		}
 	}
 	return result, nil

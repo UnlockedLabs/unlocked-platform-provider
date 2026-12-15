@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
@@ -19,7 +20,19 @@ import (
 // longer than its lease, which a second worker could still be applying.
 type Worker struct {
 	s *server
+	// rosters are the rosters re-checks read lately (courseEnrollments).
+	mu      sync.Mutex
+	rosters map[[2]uint]readRoster
 }
+
+type readRoster struct {
+	at   time.Time
+	list map[string][]providers.Enrollment
+}
+
+// rosterReuse is how long a re-check of a withdrawn course reuses a roster
+// another re-check read.
+const rosterReuse = 5 * time.Minute
 
 // NewWorker returns the worker for cfg. cfg.DB must be set.
 func NewWorker(cfg Config) *Worker { return &Worker{s: newServer(cfg)} }
@@ -128,6 +141,36 @@ func (w *Worker) ProcessOne(ctx context.Context) bool {
 	return true
 }
 
+// courseEnrollments lists o's course. On a platform that lists a course by
+// reading every student (providers.EnrollmentRoster), a re-check of a
+// withdrawn course reuses the facility's roster read in the last few
+// minutes, so re-checking all of them reads each student once. Anything
+// else reads the platform now.
+func (w *Worker) courseEnrollments(ctx context.Context, o models.CourseOperation, c providers.Connector, options providers.ProviderOptions) ([]providers.Enrollment, error) {
+	r, ok := c.(providers.EnrollmentRoster)
+	if !ok || !o.Recheck {
+		return c.ListEnrollments(ctx, providers.EnrollmentQuery{CourseID: o.CourseID, Options: options})
+	}
+	key := [2]uint{o.ProviderID, o.FacilityID}
+	w.mu.Lock()
+	read, found := w.rosters[key]
+	w.mu.Unlock()
+	if !found || time.Since(read.at) > rosterReuse {
+		list, e := r.RosterEnrollments(ctx, providers.EnrollmentQuery{Options: options})
+		if e != nil {
+			return nil, e
+		}
+		read = readRoster{at: time.Now(), list: list}
+		w.mu.Lock()
+		if w.rosters == nil {
+			w.rosters = map[[2]uint]readRoster{}
+		}
+		w.rosters[key] = read
+		w.mu.Unlock()
+	}
+	return append([]providers.Enrollment{}, read.list[o.CourseID]...), nil
+}
+
 // operationMessage is the message stored on a failed operation, which staff
 // read. Only page messages are stored; anything else is logged.
 func operationMessage(e error) string {
@@ -202,7 +245,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 			return 0, e
 		}
 	}
-	list, e := c.ListEnrollments(ctx, providers.EnrollmentQuery{CourseID: o.CourseID, Options: options})
+	list, e := w.courseEnrollments(ctx, o, c, options)
 	if e != nil {
 		return 0, providerFailed(providers.OpListEnrollments, e, "LMS enrollment lookup failed; access remains unverified")
 	}

@@ -116,6 +116,13 @@ func (a *Adapter) ListEnrollments(ctx context.Context, r providers.EnrollmentQue
 	return a.client.Enrollments(ctx, r.CourseID)
 }
 
+func (a *Adapter) StudentEnrollments(ctx context.Context, student string) ([]providers.Enrollment, error) {
+	if a.client == nil {
+		return nil, a.UnimplementedError(providers.OpListEnrollments)
+	}
+	return a.client.StudentEnrollments(ctx, student)
+}
+
 func (a *Adapter) ReadProgress(ctx context.Context, r providers.LearningRecordQuery) (providers.LearningProgress, error) {
 	if a.client == nil {
 		return providers.LearningProgress{}, a.UnimplementedError(providers.OpReadProgress)

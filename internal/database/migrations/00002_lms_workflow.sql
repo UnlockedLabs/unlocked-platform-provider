@@ -101,6 +101,7 @@ CREATE TABLE lms_seat_assignments (
  user_id bigint NOT NULL REFERENCES public.users(id),
  status text NOT NULL CONSTRAINT lms_seat_assignments_status_check CHECK(status IN ('reserved','active','ending','consumed','released')),
  actor_id bigint NOT NULL REFERENCES public.users(id), updated_at timestamptz NOT NULL DEFAULT now(),
+ end_attempts integer NOT NULL DEFAULT 0, end_retry_at timestamptz, end_error text NOT NULL DEFAULT '',
  UNIQUE(allocation_id,user_id)
 );
 CREATE TABLE lms_enrollment_requests (

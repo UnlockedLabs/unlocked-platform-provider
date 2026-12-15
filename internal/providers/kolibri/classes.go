@@ -98,6 +98,36 @@ func (c *Client) Enrollments(ctx context.Context, class string) ([]providers.Enr
 	return out, nil
 }
 
+// StudentEnrollments lists the resident's memberships in the facility's
+// classes as active enrollments, from their membership list and the class
+// list instead of every class's members.
+func (c *Client) StudentEnrollments(ctx context.Context, user string) ([]providers.Enrollment, error) {
+	if !kolibriID.MatchString(user) {
+		return nil, errors.New("Invalid resident")
+	}
+	var list []membership
+	found, err := c.getJSON(ctx, "/api/auth/membership/?user="+user, &list)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, errors.New("Kolibri membership list not found")
+	}
+	classes, err := c.Classes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []providers.Enrollment{}
+	seen := map[string]bool{}
+	for _, m := range list {
+		if m.User == user && kolibriID.MatchString(m.ID) && !seen[m.Collection] && slices.ContainsFunc(classes, func(k providers.Course) bool { return k.ID == m.Collection }) {
+			seen[m.Collection] = true
+			out = append(out, enrollment(m.Collection, user, "active"))
+		}
+	}
+	return out, nil
+}
+
 // Enroll makes the resident a member of the class. Writes are confirmed by
 // reading back, so a retried lost response adds no second membership.
 func (c *Client) Enroll(ctx context.Context, class, user string) (providers.Enrollment, error) {

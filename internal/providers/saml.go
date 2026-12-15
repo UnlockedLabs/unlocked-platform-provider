@@ -130,6 +130,6 @@ type SignInProvisioning interface {
 	// FindStudent finds the account the platform created for an UnlockEd
 	// identity; found is false until the student has signed in.
 	FindStudent(ctx context.Context, externalID string) (user User, found bool, err error)
-	StudentEnrollments(ctx context.Context, studentID string) ([]Enrollment, error)
+	StudentEnrollmentLister
 	EnrollmentID(studentID, course string) string
 }

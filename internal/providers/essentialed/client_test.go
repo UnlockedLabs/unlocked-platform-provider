@@ -224,6 +224,24 @@ func TestEnrollmentsAreStudentsWithTheProduct(t *testing.T) {
 	}
 }
 
+// TestRosterReadsEachStudentOnce: every product's enrollments in a school
+// come from one list of students and one details read each.
+func TestRosterReadsEachStudentOnce(t *testing.T) {
+	reads := map[string]int{}
+	serve := district(t, func(string) (int, string) { return 200, licensed })
+	a := NewAdapter(client(t, func(w http.ResponseWriter, r *http.Request) {
+		reads[r.URL.Path]++
+		serve(w, r)
+	}))
+	roster, err := a.RosterEnrollments(context.Background(), providers.EnrollmentQuery{Options: providers.ProviderOptions{providers.OrgUnitOption: "6592"}})
+	if err != nil || len(roster["GED_ACADEMY"]) != 2 || len(roster["WORK_ESSENTIALS"]) != 1 || roster["WORK_ESSENTIALS"][0].ID != "WORK_ESSENTIALS:4810011" {
+		t.Fatalf("%v %v", roster, err)
+	}
+	if reads["/v20181129/users"] != 1 || reads["/v20181129/users/4810011/details"] != 1 || reads["/v20181129/users/4810013/details"] != 0 {
+		t.Fatal("students not read once each", reads)
+	}
+}
+
 func TestEnrollmentsRejectUnverifiedDetails(t *testing.T) {
 	for name, body := range map[string]string{
 		"other_student": `{"id":99,"products":["GED_ACADEMY"],"active":1}`,

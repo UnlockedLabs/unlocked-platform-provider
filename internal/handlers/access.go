@@ -53,6 +53,13 @@ func (s *server) buildReview(ctx context.Context, p models.Platform, c providers
 	if e != nil {
 		return out, e
 	}
+	// Where listing one course reads every student, one pass lists them all.
+	var roster map[string][]providers.Enrollment
+	if r, ok := c.(providers.EnrollmentRoster); ok && len(courses) > 0 {
+		if roster, e = r.RosterEnrollments(ctx, providers.EnrollmentQuery{Options: options}); e != nil {
+			return out, providerFailed(providers.OpListEnrollments, e, "Course enrollments could not be verified")
+		}
+	}
 	courses = append([]providers.Course{}, courses...)
 	sort.Slice(courses, func(i, j int) bool { return courses[i].ID < courses[j].ID })
 	digest := []any{p.ID, facility}
@@ -63,9 +70,11 @@ func (s *server) buildReview(ctx context.Context, p models.Platform, c providers
 			decision = "not_reviewed"
 		}
 		row := courseReview{ID: course.ID, Name: course.Name, Decision: decision, Revision: policy.Revision}
-		list, e := c.ListEnrollments(ctx, providers.EnrollmentQuery{CourseID: course.ID, Options: options})
-		if e != nil {
-			return out, providerFailed(providers.OpListEnrollments, e, "Course enrollments could not be verified")
+		list := append([]providers.Enrollment{}, roster[course.ID]...)
+		if roster == nil {
+			if list, e = c.ListEnrollments(ctx, providers.EnrollmentQuery{CourseID: course.ID, Options: options}); e != nil {
+				return out, providerFailed(providers.OpListEnrollments, e, "Course enrollments could not be verified")
+			}
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 		out.Enrollments[course.ID] = list

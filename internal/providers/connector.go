@@ -90,6 +90,21 @@ type EnrollmentConnector interface {
 	ChangeEnrollmentState(context.Context, EnrollmentStateRequest) (Enrollment, error)
 }
 
+// StudentEnrollmentLister is implemented by connectors that can list one
+// student's enrollments across the platform's courses without reading each
+// course, so End access costs a call or two, not one per course.
+type StudentEnrollmentLister interface {
+	StudentEnrollments(ctx context.Context, studentID string) ([]Enrollment, error)
+}
+
+// EnrollmentRoster is implemented by connectors whose ListEnrollments reads
+// every student to list one course (Essential Education reads each
+// student's details). RosterEnrollments lists every course's enrollments,
+// keyed by course ID, in that one pass.
+type EnrollmentRoster interface {
+	RosterEnrollments(ctx context.Context, r EnrollmentQuery) (map[string][]Enrollment, error)
+}
+
 // SuspendRemoves is implemented by connectors whose platform has no suspended
 // enrollment: suspending removes the enrollment, so ListEnrollments no longer
 // lists it, and ChangeEnrollmentState to "active" creates it again.

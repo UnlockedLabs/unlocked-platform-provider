@@ -60,6 +60,12 @@ type Seat struct {
 	Status       string
 	ActorID      uint
 	UpdatedAt    time.Time
+	// EndAttempts, EndRetryAt and EndError are ending access's failures
+	// since it last succeeded: how many, when the sweep tries again, and
+	// the last one's message for staff.
+	EndAttempts int
+	EndRetryAt  *time.Time
+	EndError    string
 }
 
 func (Seat) TableName() string { return "lms_seat_assignments" }
@@ -275,9 +281,11 @@ type AllocationUse struct {
 
 // SeatView is a resident's seat on a platform, for the institution page.
 type SeatView struct {
-	UserID     uint   `json:"user_id"`
-	ProviderID uint   `json:"provider_id"`
-	Status     string `json:"status"`
+	UserID     uint       `json:"user_id"`
+	ProviderID uint       `json:"provider_id"`
+	Status     string     `json:"status"`
+	EndError   string     `json:"end_error"`
+	EndRetryAt *time.Time `json:"end_retry_at"`
 }
 
 // ActiveEnrollment is a course a resident is meant to have, for the

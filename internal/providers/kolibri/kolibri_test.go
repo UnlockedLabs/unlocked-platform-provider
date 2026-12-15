@@ -466,6 +466,10 @@ func TestEnrollment(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].StudentID != u.ID {
 		t.Fatal(list, err)
 	}
+	mine, err := c.StudentEnrollments(ctx, u.ID)
+	if err != nil || len(mine) != 1 || mine[0] != (providers.Enrollment{ID: class1 + ":" + u.ID, StudentID: u.ID, CourseID: class1, State: "active"}) {
+		t.Fatal(mine, err)
+	}
 	req := providers.EnrollmentStateRequest{StudentID: u.ID, CourseID: class1, EnrollmentID: class1 + ":" + u.ID, State: "inactive"}
 	if e, err := c.SetEnrollmentState(ctx, req); err != nil || e.State != "inactive" || len(f.members) != 0 {
 		t.Fatal(e, err, f.members)

@@ -86,6 +86,13 @@ func (a *Adapter) ListEnrollments(ctx context.Context, r providers.EnrollmentQue
 	return a.client.ProductEnrollments(ctx, r.CourseID, r.Options[providers.OrgUnitOption])
 }
 
+func (a *Adapter) RosterEnrollments(ctx context.Context, r providers.EnrollmentQuery) (map[string][]providers.Enrollment, error) {
+	if a.client == nil {
+		return nil, a.UnimplementedError(providers.OpListEnrollments)
+	}
+	return a.client.Roster(ctx, r.Options[providers.OrgUnitOption])
+}
+
 func (a *Adapter) ListOrgUnits(ctx context.Context) ([]providers.OrgUnit, error) {
 	return a.client.Schools(ctx)
 }

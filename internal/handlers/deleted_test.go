@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
@@ -30,11 +31,40 @@ func TestDeletedResidentLosesPlatformAccess(t *testing.T) {
 	if f.count("provider_user_mappings", "user_id=101 AND deleted_at IS NULL") != 1 {
 		t.Fatal("link removed before access ended")
 	}
+	// The failure is kept for staff, and the sweep waits a minute, then
+	// twice as long after each further failure.
+	failed := "user_id=101 AND end_attempts=? AND end_error='LMS suspension is not confirmed; the seat remains assigned' AND end_retry_at BETWEEN now()+?::interval AND now()+?::interval"
+	if f.count("lms_seat_assignments", failed, 1, "50 seconds", "70 seconds") != 1 {
+		t.Fatal("failure not recorded with a one-minute wait")
+	}
+	var page struct {
+		Seats []models.SeatView `json:"seats"`
+	}
+	_ = json.Unmarshal(f.ok(warden, "GET", "/api/platform-provider/institution", nil), &page)
+	shown := false
+	for _, s := range page.Seats {
+		shown = shown || (s.UserID == 101 && s.EndError != "" && s.EndRetryAt != nil)
+	}
+	if !shown {
+		t.Fatal("the failure isn't on the institution page", page.Seats)
+	}
+	changes := f.lms.changes
+	w.Sweep(ctx)
+	if f.lms.changes != changes || f.count("lms_seat_assignments", failed, 1, "50 seconds", "70 seconds") != 1 {
+		t.Fatal("the sweep tried again before the wait was over")
+	}
+	due := "UPDATE provider.lms_seat_assignments SET end_retry_at=now() WHERE user_id=101"
+	coreExec(t, f.owner, due)
+	w.Sweep(ctx)
+	if f.count("lms_seat_assignments", failed, 2, "110 seconds", "130 seconds") != 1 {
+		t.Fatal("second failure didn't double the wait")
+	}
 
 	f.lms.failChange = false
+	coreExec(t, f.owner, due)
 	w.Sweep(ctx)
-	if f.count("lms_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
-		t.Fatal("deleted resident's seat not closed")
+	if f.count("lms_seat_assignments", "user_id=101 AND status='consumed' AND end_attempts=0 AND end_error='' AND end_retry_at IS NULL") != 1 {
+		t.Fatal("deleted resident's seat not closed, or the failure not cleared")
 	}
 	if f.count("lms_course_assignments", "user_id=101 AND desired='inactive' AND observed='inactive'") != 1 {
 		t.Fatal("deleted resident's enrollment not suspended")

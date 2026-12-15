@@ -132,6 +132,13 @@ func (a *Adapter) ListEnrollments(ctx context.Context, r providers.EnrollmentQue
 	return a.client.Enrollments(ctx, r.CourseID)
 }
 
+func (a *Adapter) StudentEnrollments(ctx context.Context, student string) ([]providers.Enrollment, error) {
+	if a.client == nil {
+		return nil, a.UnimplementedError(providers.OpListEnrollments)
+	}
+	return a.client.StudentEnrollments(ctx, student)
+}
+
 func (a *Adapter) CreateEnrollment(ctx context.Context, r providers.EnrollmentRequest) (providers.Enrollment, error) {
 	if a.client == nil {
 		return providers.Enrollment{}, a.UnimplementedError(providers.OpCreateEnrollment)
