@@ -127,7 +127,7 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 	} else if found {
 		p, e := s.enabledPlatform(ctx, id)
 		if e != nil {
-			return fail("Platform sign-in is not configured")
+			return pageOr(e, "Platform sign-in is not configured")
 		}
 		return s.samlLaunch(w, r, p, sp, course)
 	}
@@ -137,7 +137,7 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 	}
 	p, e := s.enabledPlatform(ctx, id)
 	if e != nil {
-		return fail("Platform sign-in is not configured")
+		return pageOr(e, "Platform sign-in is not configured")
 	}
 	// A platform that signs residents in through SAML launches above once
 	// its sign-in is set up.
@@ -235,11 +235,14 @@ func (s *server) handleCourseProgress(w http.ResponseWriter, r *http.Request) er
 	ctx := r.Context()
 	p, e := s.enabledPlatform(ctx, id)
 	if e != nil {
-		return fail("Platform unavailable")
+		return pageOr(e, "Platform unavailable")
 	}
 	unavailable := courseProgress{}
 	account, found, e := s.store.GetResidentAccount(ctx, id, c.UserID)
-	if e != nil || !found {
+	if e != nil {
+		return e
+	}
+	if !found {
 		writeData(w, http.StatusOK, unavailable)
 		return nil
 	}

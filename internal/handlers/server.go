@@ -211,6 +211,15 @@ func (e userError) Error() string { return string(e) }
 
 func fail(msg string) error { return userError(msg) }
 
+// pageOr is msg for the page in place of err when err is one for the page,
+// and err itself otherwise, so a database error isn't shown as a refusal.
+func pageOr(err error, msg string) error {
+	if _, _, ok := pageMessage(err); ok {
+		return fail(msg)
+	}
+	return err
+}
+
 // pageMessage is err's message for the page and its status, when err is one
 // for the page: a userError, a platform refusal worded by providerMessages,
 // or a DBError for the caller's mistake, such as a row that isn't there,

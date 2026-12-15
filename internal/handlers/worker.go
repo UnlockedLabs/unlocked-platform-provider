@@ -24,6 +24,13 @@ type Worker struct {
 // NewWorker returns the worker for cfg. cfg.DB must be set.
 func NewWorker(cfg Config) *Worker { return &Worker{s: newServer(cfg)} }
 
+// logUnexpected logs a sweep error that isn't one for the page.
+func logUnexpected(msg string, setting models.CourseSetting, err error) {
+	if _, _, ok := pageMessage(err); !ok {
+		slog.Warn(msg, "provider_id", setting.ProviderID, "facility_id", setting.FacilityID, "error", err)
+	}
+}
+
 // CheckPlatforms runs the connection tests that are due: a platform's soon
 // after its settings are saved, and each enabled platform's daily.
 func (w *Worker) CheckPlatforms(ctx context.Context) {
@@ -44,12 +51,16 @@ func (w *Worker) Sweep(ctx context.Context) {
 		return
 	}
 	for _, setting := range settings {
+		// A platform switched off or not set up for the facility is
+		// skipped quietly; anything else is logged.
 		p, c, err := w.s.openPlatform(ctx, setting.ProviderID, providers.OpListCourses)
 		if err != nil {
+			logUnexpected("sweep could not open platform", setting, err)
 			continue
 		}
 		options, err := w.s.facilityOptions(ctx, p, c, setting.FacilityID)
 		if err != nil {
+			logUnexpected("sweep could not read facility settings", setting, err)
 			continue
 		}
 		courses, err := c.ListCourses(ctx, providers.CourseQuery{Options: options})
@@ -58,9 +69,17 @@ func (w *Worker) Sweep(ctx context.Context) {
 			continue
 		}
 		for _, course := range courses {
-			if decided, err := w.s.store.CourseHasDecision(ctx, setting.ProviderID, setting.FacilityID, course.ID); err == nil && !decided {
-				// Checked again under the lock: an approval saved since stays.
-				_ = rules.WithdrawUndecidedCourse(ctx, w.s.store, setting.ProviderID, setting.FacilityID, setting.ActorID, course.ID)
+			decided, err := w.s.store.CourseHasDecision(ctx, setting.ProviderID, setting.FacilityID, course.ID)
+			if err != nil {
+				slog.Warn("sweep could not read a course decision", "provider_id", setting.ProviderID, "facility_id", setting.FacilityID, "course_id", course.ID, "error", err)
+				continue
+			}
+			if decided {
+				continue
+			}
+			// Checked again under the lock: an approval saved since stays.
+			if err := rules.WithdrawUndecidedCourse(ctx, w.s.store, setting.ProviderID, setting.FacilityID, setting.ActorID, course.ID); err != nil {
+				slog.Warn("sweep could not withdraw an undecided course", "provider_id", setting.ProviderID, "facility_id", setting.FacilityID, "course_id", course.ID, "error", err)
 			}
 		}
 	}

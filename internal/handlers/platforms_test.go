@@ -477,3 +477,31 @@ func TestDatabaseFailureIsNotAUserMessage(t *testing.T) {
 		t.Fatalf("got %d %q, want a 500", code, msg)
 	}
 }
+
+// TestPlatformReadFailureIsNotAUserMessage checks that a launch or progress
+// read whose platform can't be read answers 500, not the 400 for a platform
+// that isn't set up, and that progress doesn't answer "unavailable" for an
+// account link it couldn't read.
+func TestPlatformReadFailureIsNotAUserMessage(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": lmsOrigin})
+	launch := "/api/platform-provider/providers/1/courses/5/launch"
+	progress := "/api/platform-provider/providers/1/courses/5/progress"
+
+	coreExec(t, f.owner, "ALTER TABLE provider.provider_user_mappings RENAME TO provider_user_mappings_gone")
+	if code, msg, _ := f.call(residentOne, "GET", progress, nil); code != http.StatusInternalServerError {
+		t.Fatalf("progress got %d %q, want a 500", code, msg)
+	}
+	coreExec(t, f.owner, "ALTER TABLE provider.provider_user_mappings_gone RENAME TO provider_user_mappings")
+
+	coreExec(t, f.owner, "ALTER TABLE provider.provider_platforms RENAME COLUMN deleted_at TO deleted_at_gone")
+	if code, msg, _ := f.call(residentOne, "GET", launch, nil); code != http.StatusInternalServerError || msg == "Platform sign-in is not configured" {
+		t.Fatalf("launch got %d %q, want a 500", code, msg)
+	}
+	if code, msg, _ := f.call(residentOne, "GET", progress, nil); code != http.StatusInternalServerError || msg == "Platform unavailable" {
+		t.Fatalf("progress got %d %q, want a 500", code, msg)
+	}
+}
