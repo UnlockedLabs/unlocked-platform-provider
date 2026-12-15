@@ -1268,3 +1268,22 @@ func TestDismissKeepsAnotherQueuedResume(t *testing.T) {
 		t.Fatal("dismissing an older resume undid the one still queued")
 	}
 }
+
+// TestOldFailedOperationStaysOnTheAccessPage checks that a failed operation
+// older than the newest 100 still reaches the page, where staff can retry or
+// dismiss it.
+func TestOldFailedOperationStaysOnTheAccessPage(t *testing.T) {
+	f := newFixture(t)
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,actor_id,status,attempts,message,next_at) VALUES ('old-failed',1,1,'5',101,'suspend',1,9,'failed',5,'old failure',now())`)
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,actor_id,status,attempts,message,next_at) SELECT 'done-'||n,1,1,'5',101,'suspend',1,9,'confirmed',1,'',now() FROM generate_series(1,120) n`)
+	var access struct {
+		Operations []struct {
+			Status  string `json:"status"`
+			Message string `json:"message"`
+		} `json:"operations"`
+	}
+	_ = json.Unmarshal(f.ok(warden, "GET", "/api/platform-provider/providers/1/access", nil), &access)
+	if n := len(access.Operations); n != 101 || access.Operations[n-1].Status != "failed" || access.Operations[n-1].Message != "old failure" {
+		t.Fatalf("%d operations, last %+v", n, access.Operations[n-1])
+	}
+}

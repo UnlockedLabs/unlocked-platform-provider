@@ -23,8 +23,8 @@ func (db *DB) GetResidentMappings(ctx context.Context, provider uint) (map[strin
 }
 
 // CourseAccess is a platform's course access at one institution: the
-// course decisions, the latest operations, the residents' assignments and
-// whether enforcement is on.
+// course decisions, the latest and every unfinished operation, the
+// residents' assignments and whether enforcement is on.
 type CourseAccess struct {
 	Policies    []models.CoursePolicy
 	Operations  []models.CourseOperation
@@ -38,7 +38,10 @@ func (db *DB) GetCourseAccess(ctx context.Context, provider, facility uint) (Cou
 	if err := tx.Where("provider_id=? AND facility_id=?", provider, facility).Find(&out.Policies).Error; err != nil {
 		return out, newGetRecordsDBError(err, "course decisions")
 	}
-	if err := tx.Where("provider_id=? AND facility_id=?", provider, facility).Order("id DESC").Limit(100).Find(&out.Operations).Error; err != nil {
+	// The newest 100, and every one still open or failed however old, so
+	// staff can always see, retry or dismiss it.
+	newest := tx.Model(&models.CourseOperation{}).Select("id").Where("provider_id=? AND facility_id=?", provider, facility).Order("id DESC").Limit(100)
+	if err := tx.Where("provider_id=? AND facility_id=? AND (id IN (?) OR status IN ?)", provider, facility, newest, []string{"pending", "running", "failed"}).Order("id DESC").Find(&out.Operations).Error; err != nil {
 		return out, newGetRecordsDBError(err, "course operations")
 	}
 	var setting models.CourseSetting
