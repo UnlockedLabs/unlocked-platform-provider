@@ -8,19 +8,20 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // linkSignedIn returns the resident's account at p, first linking the one
 // their sign-in created when none is linked yet. found is false when the
 // resident hasn't signed in.
 func (s *server) linkSignedIn(ctx context.Context, p models.Platform, sp providers.SignInProvisioning, f, user uint) (models.UserMapping, bool, error) {
-	return s.linkSignedInResident(ctx, p, sp, f, user, database.EndByAdmin)
+	return s.linkSignedInResident(ctx, p, sp, f, user, rules.EndByAdmin)
 }
 
 // linkSignedInResident is linkSignedIn with the resident read as ending
 // their access for why reads them, so it can find one who was deleted or
 // moved. The platform is read before the link is recorded.
-func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp providers.SignInProvisioning, f, user uint, why database.EndReason) (models.UserMapping, bool, error) {
+func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp providers.SignInProvisioning, f, user uint, why rules.EndReason) (models.UserMapping, bool, error) {
 	enrollmentID := func(external string) func(string) string {
 		return func(course string) string { return sp.EnrollmentID(external, course) }
 	}
@@ -30,7 +31,7 @@ func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp
 		}
 		return m, found, e
 	}
-	res, found, e := s.store.FindResident(ctx, user, f, why)
+	res, found, e := s.store.FindResident(ctx, user, f, why.Scope())
 	if e != nil {
 		return models.UserMapping{}, false, e
 	}
@@ -122,7 +123,7 @@ func (s *server) sweepSignIns(ctx context.Context) {
 // restriction reference in plan. On a sign-in provisioning platform a
 // resident without an account is recorded as awaiting sign-in, and one with
 // an account gets the course via ChangeEnrollmentState.
-func enrollAtPlatform(ctx context.Context, conn providers.Connector, plan database.EnrollmentPlan, user uint, course string) (providers.Enrollment, error) {
+func enrollAtPlatform(ctx context.Context, conn providers.Connector, plan rules.EnrollmentPlan, user uint, course string) (providers.Enrollment, error) {
 	account := plan.Account
 	if sp, ok := conn.(providers.SignInProvisioning); ok {
 		if !plan.Linked {

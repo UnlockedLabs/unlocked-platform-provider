@@ -2,54 +2,9 @@ package database
 
 import (
 	"context"
-	"errors"
-
-	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
-	"gorm.io/gorm"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 )
-
-// restrictedPlatformTypes are the platform types whose connector applies
-// resident restrictions. Their residents can't be enrolled or launch until the
-// facility's restrictions are applied and verified: Kolibri's own defaults let
-// a learner sign in with a username alone.
-var restrictedPlatformTypes = map[providerplatforms.ProviderType]bool{
-	providerplatforms.CanvasOSS:   true,
-	providerplatforms.CanvasCloud: true,
-	providerplatforms.Kolibri:     true,
-}
-
-// residentPolicyRole returns the verified restriction reference for the
-// platform at the institution. A saved policy that isn't verified blocks
-// enrollment and launch, and so does a missing one on a platform whose
-// connector applies restrictions. It takes the caller's transaction (or
-// *gorm.DB).
-func residentPolicyRole(tx *gorm.DB, provider, facility uint) (string, error) {
-	var p models.ResidentPolicy
-	err := tx.Table("lms_resident_policies rp").Select("rp.*").Joins("JOIN lms_allocations al ON al.id=rp.allocation_id").Where("al.provider_id=? AND al.facility_id=?", provider, facility).Take(&p).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		var t providerplatforms.ProviderType
-		if err := tx.Table("provider_platforms").Where("id=?", provider).Select("type").Scan(&t).Error; err != nil {
-			return "", newGetRecordsDBError(err, "platform type")
-		}
-		if restrictedPlatformTypes[t] {
-			return "", newBadRequestDBError(ErrRestrictionsNotApplied, ErrRestrictionsNotApplied.Error())
-		}
-		return "", nil
-	}
-	if err != nil {
-		return "", newGetRecordsDBError(err, "resident restrictions")
-	}
-	if p.Status != "verified" {
-		return "", newBadRequestDBError(ErrRestrictionsUnverified, ErrRestrictionsUnverified.Error())
-	}
-	return p.RoleID, nil
-}
-
-func (db *DB) GetResidentPolicyRole(ctx context.Context, provider, facility uint) (string, error) {
-	return residentPolicyRole(db.WithContext(ctx), provider, facility)
-}
 
 func (db *DB) GetFacilityByID(ctx context.Context, id uint) (models.Facility, error) {
 	var f models.Facility

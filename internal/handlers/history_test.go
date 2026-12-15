@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // TestHistoryLocked checks the one rule save and Test setup share for an
@@ -34,17 +34,17 @@ func TestHistoryLocked(t *testing.T) {
 		{"term", edit(func(s *models.Subscription) { s.EndsAt = &later }), true},
 	}
 	for _, c := range cases {
-		if got := database.HistoryLocked(saved, c.in); got != c.locked {
+		if got := rules.HistoryLocked(saved, c.in); got != c.locked {
 			t.Error(c.name, got)
 		}
 	}
 	// An unverified agreement's term and policy can still change, and a
 	// reference first recorded now isn't a change.
 	open := models.Subscription{Product: "GED", Policy: "unverified"}
-	if database.HistoryLocked(open, models.Subscription{Product: "GED", CustomerReference: "C-1", Policy: "term_reusable", StartsAt: &start, EndsAt: &end}) {
+	if rules.HistoryLocked(open, models.Subscription{Product: "GED", CustomerReference: "C-1", Policy: "term_reusable", StartsAt: &start, EndsAt: &end}) {
 		t.Error("unverified agreement locked")
 	}
-	if database.HistoryLocked(open, models.Subscription{Product: "GED"}) {
+	if rules.HistoryLocked(open, models.Subscription{Product: "GED"}) {
 		t.Error("empty policy isn't treated as unverified")
 	}
 }

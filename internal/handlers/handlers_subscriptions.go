@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 const signInCheckLabel = "Resident sign-in registration"
@@ -51,7 +51,7 @@ func validateSubscription(s *models.Subscription, latest models.Date) error {
 		}
 	}
 	// Product is the agreement's name as the contract gives it, and optional.
-	if s.ProviderID == 0 || s.Quantity < 0 || s.Quantity > database.MaxSeats {
+	if s.ProviderID == 0 || s.Quantity < 0 || s.Quantity > rules.MaxSeats {
 		return fail("Choose a platform and a seat quantity from 0 to 1,000,000")
 	}
 	if s.Policy != "unverified" && s.Policy != "non_reusable" && s.Policy != "term_reusable" {
@@ -115,7 +115,7 @@ func (s *server) handleSubscriptionSave(w http.ResponseWriter, r *http.Request) 
 	if !decode(w, r, 32768, &in) {
 		return fail("Invalid agreement record")
 	}
-	_, latest, err := s.store.TodayAcross(r.Context(), in.CoveredFacilityIDs)
+	_, latest, err := rules.TodayAcross(r.Context(), s.store, in.CoveredFacilityIDs)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func (s *server) handleSubscriptionSave(w http.ResponseWriter, r *http.Request) 
 	} else if !found {
 		return fail("Platform not found")
 	}
-	if e := s.store.SaveSubscription(r.Context(), &in, callerClaims(r).UserID); e != nil {
+	if e := rules.SaveSubscription(r.Context(), s.store, &in, callerClaims(r).UserID); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, in)
@@ -159,7 +159,7 @@ func (s *server) handleAllocationSave(w http.ResponseWriter, r *http.Request) er
 			return fail("Platform or facility not found")
 		}
 	}
-	if e := s.store.SaveAllocation(r.Context(), &in, callerClaims(r).UserID); e != nil {
+	if e := rules.SaveAllocation(r.Context(), s.store, &in, callerClaims(r).UserID); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, in)
@@ -203,7 +203,7 @@ func subscriptionInputErrors(s models.Subscription, latest models.Date) map[stri
 	}
 	if s.Quantity < 0 {
 		out["quantity"] = "Purchased seats must be zero or a positive whole number."
-	} else if s.Quantity > database.MaxSeats {
+	} else if s.Quantity > rules.MaxSeats {
 		out["quantity"] = "Purchased seats must be 1,000,000 or fewer."
 	}
 	if s.Policy != "unverified" && s.Policy != "non_reusable" && s.Policy != "term_reusable" {
@@ -260,7 +260,7 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 	}
 	normalizeSubscription(&in)
 	ctx := r.Context()
-	earliest, latest, err := s.store.TodayAcross(ctx, in.CoveredFacilityIDs)
+	earliest, latest, err := rules.TodayAcross(ctx, s.store, in.CoveredFacilityIDs)
 	if err != nil {
 		return err
 	}
@@ -330,7 +330,7 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 					if err != nil {
 						return err
 					}
-					if history > 0 && database.HistoryLocked(saved, in) {
+					if history > 0 && rules.HistoryLocked(saved, in) {
 						add("history", "Agreement history", "fail", "This agreement has seat history. These edits would change protected customer/contract references, product, verified policy or term and cannot be saved.")
 					}
 					total += int64(a.Quantity)

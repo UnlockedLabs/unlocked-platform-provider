@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // sweepDeletedResidents ends platform access for residents core has
@@ -19,9 +19,9 @@ func (s *server) sweepDeletedResidents(ctx context.Context) {
 		return
 	}
 	for _, o := range open {
-		why, what := database.EndMoved, "moved"
+		why, what := rules.EndMoved, "moved"
 		if o.Deleted {
-			why, what = database.EndDeleted, "deleted"
+			why, what = rules.EndDeleted, "deleted"
 		}
 		p, err := s.enabledPlatform(ctx, o.ProviderID)
 		if err != nil {

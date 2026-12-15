@@ -8,6 +8,7 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // The page's wording for what the store refuses, as core's handlers word
@@ -130,7 +131,7 @@ func notFound(err error, thing string) bool {
 
 // restrictionsMessage is the message saved with resident restrictions the
 // platform has applied.
-func restrictionsMessage(r database.AppliedRestrictions, needsMigration bool) string {
+func restrictionsMessage(r rules.AppliedRestrictions, needsMigration bool) string {
 	issues := slices.Clone(r.Issues)
 	if needsMigration {
 		issues = append(issues, "Existing resident enrollments require a verified migration that preserves academic history. No enrollment was replaced; already-open LMS sessions may retain their current access.")

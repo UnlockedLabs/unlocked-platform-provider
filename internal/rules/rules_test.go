@@ -1,4 +1,4 @@
-package database
+package rules
 
 import (
 	"errors"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/registry"
@@ -47,9 +48,9 @@ func TestRestrictedPlatformTypesMatchConnectors(t *testing.T) {
 // TestHugeSeatQuantityIsRefused checks a seat count past what the tables
 // hold is a clear refusal, not a failed save.
 func TestHugeSeatQuantityIsRefused(t *testing.T) {
-	var refused DBError
+	var refused database.DBError
 	err := validateAllocation(models.Allocation{ProviderID: 1, FacilityID: 1, Quantity: 3000000000, Policy: "unverified"})
-	if !errors.As(err, &refused) || refused.Status != http.StatusBadRequest || !errors.Is(err, ErrSeatsTooMany) {
+	if !errors.As(err, &refused) || refused.Status != http.StatusBadRequest || !errors.Is(err, database.ErrSeatsTooMany) {
 		t.Fatal(err)
 	}
 }
@@ -68,13 +69,13 @@ func TestAllocationTermFollowsItsPolicy(t *testing.T) {
 		{"unverified", nil, nil, nil},
 		{"non_reusable", nil, nil, nil},
 		{"term_reusable", &start, &end, nil},
-		{"unverified", &start, nil, ErrTermNotUsed},
-		{"non_reusable", nil, &end, ErrTermNotUsed},
-		{"term_reusable", nil, &end, ErrTermInvalid},
-		{"term_reusable", &start, nil, ErrTermInvalid},
-		{"term_reusable", &end, &start, ErrTermInvalid},
-		{"term_reusable", &start, &start, ErrTermInvalid},
-		{"seasonal", nil, nil, ErrTermInvalid},
+		{"unverified", &start, nil, database.ErrTermNotUsed},
+		{"non_reusable", nil, &end, database.ErrTermNotUsed},
+		{"term_reusable", nil, &end, database.ErrTermInvalid},
+		{"term_reusable", &start, nil, database.ErrTermInvalid},
+		{"term_reusable", &end, &start, database.ErrTermInvalid},
+		{"term_reusable", &start, &start, database.ErrTermInvalid},
+		{"seasonal", nil, nil, database.ErrTermInvalid},
 	} {
 		err := validateAllocation(models.Allocation{ProviderID: 1, FacilityID: 1, Quantity: 1, Policy: c.policy, StartsAt: c.start, EndsAt: c.end})
 		if c.want == nil && err != nil || c.want != nil && !errors.Is(err, c.want) {

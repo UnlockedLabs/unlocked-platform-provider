@@ -8,9 +8,9 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // courseReview's Unresolved are the unmapped or ambiguous enrollments that
@@ -119,13 +119,13 @@ func (s *server) enable(ctx context.Context, p models.Platform, facility, actor 
 	if rv.Unresolved > 0 {
 		return fail("resolve unmapped or ambiguous LMS enrollments before enabling enforcement")
 	}
-	courses := make([]database.ReviewedCourse, 0, len(rv.Courses))
+	courses := make([]rules.ReviewedCourse, 0, len(rv.Courses))
 	for _, c := range rv.Courses {
-		rc := database.ReviewedCourse{ID: c.ID, Decision: c.Decision, Revision: c.Revision}
+		rc := rules.ReviewedCourse{ID: c.ID, Decision: c.Decision, Revision: c.Revision}
 		for _, e := range rv.Enrollments[c.ID] {
-			rc.Enrollments = append(rc.Enrollments, database.ReviewedEnrollment{ID: e.ID, StudentID: e.StudentID, State: e.State})
+			rc.Enrollments = append(rc.Enrollments, rules.ReviewedEnrollment{ID: e.ID, StudentID: e.StudentID, State: e.State})
 		}
 		courses = append(courses, rc)
 	}
-	return s.store.EnableEnforcement(ctx, p.ID, facility, actor, courses)
+	return rules.EnableEnforcement(ctx, s.store, p.ID, facility, actor, courses)
 }

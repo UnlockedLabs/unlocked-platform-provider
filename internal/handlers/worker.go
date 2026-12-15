@@ -10,6 +10,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // Worker applies queued suspensions and resumes to the LMS and sweeps
@@ -59,7 +60,7 @@ func (w *Worker) Sweep(ctx context.Context) {
 		for _, course := range courses {
 			if decided, err := w.s.store.CourseHasDecision(ctx, setting.ProviderID, setting.FacilityID, course.ID); err == nil && !decided {
 				// Checked again under the lock: an approval saved since stays.
-				_ = w.s.store.WithdrawUndecidedCourse(ctx, setting.ProviderID, setting.FacilityID, setting.ActorID, course.ID)
+				_ = rules.WithdrawUndecidedCourse(ctx, w.s.store, setting.ProviderID, setting.FacilityID, setting.ActorID, course.ID)
 			}
 		}
 	}
@@ -137,10 +138,10 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 	if o.Action == "resume" {
 		// Restrictions that aren't applied and verified hold a resume back
 		// (retried, and shown as failed) rather than cancel it.
-		if _, e := w.s.store.GetResidentPolicyRole(ctx, o.ProviderID, o.FacilityID); e != nil {
+		if _, e := rules.RestrictionRole(ctx, w.s.store, o.ProviderID, o.FacilityID); e != nil {
 			return 0, e
 		}
-		if e := w.s.store.CheckResumeStillApplies(ctx, o); e != nil {
+		if e := rules.CheckResumeStillApplies(ctx, w.s.store, o); e != nil {
 			return 0, e
 		}
 	}
@@ -223,7 +224,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 		desired := "inactive"
 		if o.Action == "resume" {
 			desired = "active"
-			if e := w.s.store.CheckResumeStillApplies(ctx, o); e != nil {
+			if e := rules.CheckResumeStillApplies(ctx, w.s.store, o); e != nil {
 				return unresolved, e
 			}
 		}
@@ -301,7 +302,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, c providers.Connector, res models.ResidentMapping, enrollment providers.Enrollment, desired string) error {
 	previous := enrollment.ID
 	return w.s.store.WithResidentLock(ctx, o.ProviderID, res.UserID, func() error {
-		apply, e := w.s.store.PrepareEnrollmentChange(ctx, o, database.EnrollmentChange{User: res.UserID, StudentID: enrollment.StudentID, EnrollmentID: enrollment.ID, Observed: enrollment.State, Desired: desired})
+		apply, e := rules.PrepareEnrollmentChange(ctx, w.s.store, o, rules.EnrollmentChange{User: res.UserID, StudentID: enrollment.StudentID, EnrollmentID: enrollment.ID, Observed: enrollment.State, Desired: desired})
 		if e != nil || !apply {
 			return e
 		}
@@ -311,7 +312,7 @@ func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, 
 			}
 			request := providers.EnrollmentStateRequest{StudentID: enrollment.StudentID, CourseID: o.CourseID, EnrollmentID: enrollment.ID, State: desired}
 			if desired == "active" {
-				role, e := w.s.store.GetResidentPolicyRole(ctx, o.ProviderID, o.FacilityID)
+				role, e := rules.RestrictionRole(ctx, w.s.store, o.ProviderID, o.FacilityID)
 				if e != nil {
 					return e
 				}
@@ -340,7 +341,7 @@ func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, 
 		if enrollment.State != desired {
 			return fail("LMS enrollment state not confirmed")
 		}
-		return w.s.store.RecordEnrollmentChange(context.WithoutCancel(ctx), o, res.UserID, previous, enrollment.ID, enrollment.State)
+		return rules.RecordEnrollmentChange(context.WithoutCancel(ctx), w.s.store, o, res.UserID, previous, enrollment.ID, enrollment.State)
 	})
 }
 
@@ -405,5 +406,5 @@ func (w *Worker) resumeAtSignIn(ctx context.Context, o models.CourseOperation, p
 		enrollment := providers.Enrollment{ID: sp.EnrollmentID(m.ExternalUserID, o.CourseID), StudentID: m.ExternalUserID, CourseID: o.CourseID, State: "inactive"}
 		return w.applyEnrollment(ctx, o, c, models.ResidentMapping{ExternalUserID: m.ExternalUserID, UserID: o.UserID, FacilityID: o.FacilityID}, enrollment, "active")
 	}
-	return w.s.store.ResumeAwaitingSignIn(ctx, o)
+	return rules.ResumeAwaitingSignIn(ctx, w.s.store, o)
 }

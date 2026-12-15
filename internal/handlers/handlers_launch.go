@@ -13,6 +13,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // validBrowserOrigin accepts an HTTPS origin with no path, query or
@@ -88,7 +89,11 @@ func (s *server) handleLaunchConfigSave(w http.ResponseWriter, r *http.Request) 
 // seated access to the course: the same rule My Learning lists by.
 func (s *server) residentHasCourse(r *http.Request, provider uint, course string) (bool, error) {
 	c := callerClaims(r)
-	return s.store.ResidentHasCourse(r.Context(), provider, c.FacilityID, c.UserID, course)
+	today, err := rules.FacilityToday(r.Context(), s.store, c.FacilityID)
+	if err != nil {
+		return false, err
+	}
+	return s.store.ResidentHasCourse(r.Context(), provider, c.FacilityID, c.UserID, course, today)
 }
 
 // handleLaunch redirects the resident to the course in the LMS. Only the
@@ -105,7 +110,7 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 	}
 	course := r.PathValue("course")
 	ctx := r.Context()
-	if _, e := s.store.GetResidentPolicyRole(ctx, id, c.FacilityID); e != nil {
+	if _, e := rules.RestrictionRole(ctx, s.store, id, c.FacilityID); e != nil {
 		return e
 	}
 	allowed, e := s.residentHasCourse(r, id, course)

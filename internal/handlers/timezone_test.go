@@ -8,6 +8,7 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // Pago Pago (UTC-11) and Kiritimati (UTC+14) are 25 hours apart, so it's
@@ -35,7 +36,14 @@ func TestAgreementEndsOnTheFacilitysOwnDay(t *testing.T) {
 		t.Fatalf("enrollment refused while the agreement runs at the facility: %d %s", code, msg)
 	}
 	store := database.NewDB(f.db, nil)
-	has, err := store.ResidentHasCourse(context.Background(), 1, 1, 101, "5")
+	hasCourse := func() (bool, error) {
+		today, err := rules.FacilityToday(context.Background(), store, 1)
+		if err != nil {
+			return false, err
+		}
+		return store.ResidentHasCourse(context.Background(), 1, 1, 101, "5", today)
+	}
+	has, err := hasCourse()
 	if err != nil || !has {
 		t.Fatalf("launch refused while the agreement runs at the facility: %v %v", has, err)
 	}
@@ -44,7 +52,7 @@ func TestAgreementEndsOnTheFacilitysOwnDay(t *testing.T) {
 	coreExec(t, f.owner, "UPDATE public.facilities SET timezone=$1 WHERE id=1", aheadZone)
 	f.refused(warden, "POST", "/api/platform-provider/providers/1/enroll", map[string]any{"user_id": 102, "course_id": "5"},
 		"The configured agreement term is not active")
-	if has, err := store.ResidentHasCourse(context.Background(), 1, 1, 101, "5"); err != nil || has {
+	if has, err := hasCourse(); err != nil || has {
 		t.Fatalf("launch allowed on the agreement's end date: %v %v", has, err)
 	}
 }

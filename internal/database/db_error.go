@@ -65,17 +65,8 @@ func newBadRequestDBError(err error, msg string) DBError {
 	return DBError{Status: http.StatusBadRequest, Message: msg, InternalErr: err}
 }
 
-// refuseIfNotFound refuses with rule when the row a check needs isn't there,
-// and fails as reading table otherwise.
-func refuseIfNotFound(err, rule error, table string) DBError {
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return newBadRequestDBError(rule, rule.Error())
-	}
-	return newGetRecordsDBError(err, table)
-}
-
-// The rules the store checks under its locks, which refuse a request as a
-// bad-request DBError. The handlers word them for the page.
+// The refusals of the rules package and of the store's own integrity checks,
+// each a bad-request DBError. The handlers word them for the page.
 var (
 	ErrAccountLinkConflict       = errors.New("resident has more than one account link")
 	ErrAccountLinkedElsewhere    = errors.New("account linked to another resident")

@@ -6,6 +6,7 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 func (f *fixture) withdraw(course string) {
@@ -148,7 +149,7 @@ func TestSweepKeepsAnApprovalSavedMeanwhile(t *testing.T) {
 		t.Fatal("course 6 should be undecided", err)
 	}
 	f.approve("6")
-	if err := store.WithdrawUndecidedCourse(ctx, 1, 1, 9, "6"); err != nil {
+	if err := rules.WithdrawUndecidedCourse(ctx, store, 1, 1, 9, "6"); err != nil {
 		t.Fatal(err)
 	}
 	if f.count("lms_course_policies", "course_id='6' AND decision='approved'") != 1 {
@@ -158,7 +159,7 @@ func TestSweepKeepsAnApprovalSavedMeanwhile(t *testing.T) {
 		t.Fatal("the sweep queued a suspension of an approved course")
 	}
 	// Still undecided: withdrawn and suspended.
-	if err := store.WithdrawUndecidedCourse(ctx, 1, 1, 9, "7"); err != nil {
+	if err := rules.WithdrawUndecidedCourse(ctx, store, 1, 1, 9, "7"); err != nil {
 		t.Fatal(err)
 	}
 	if f.count("lms_course_policies", "course_id='7' AND decision='withdrawn'") != 1 || f.count("lms_course_operations", "course_id='7' AND action='suspend'") != 1 {

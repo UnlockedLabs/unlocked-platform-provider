@@ -13,6 +13,7 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 const myLearningPath = "/learning-platforms/my-learning"
@@ -102,7 +103,7 @@ func (s *server) platformStartedSession(r *http.Request, entityID string, chosen
 	if err != nil {
 		return nil, errors.New("platform not enabled")
 	}
-	if _, err := s.store.GetResidentPolicyRole(ctx, sp.ProviderID, c.FacilityID); err != nil {
+	if _, err := rules.RestrictionRole(ctx, s.store, sp.ProviderID, c.FacilityID); err != nil {
 		return nil, err
 	}
 	courses, err := s.residentCourses(r, sp.ProviderID)
@@ -127,7 +128,11 @@ func (s *server) platformStartedSession(r *http.Request, entityID string, chosen
 // residentCourses uses the same rule My Learning lists by.
 func (s *server) residentCourses(r *http.Request, provider uint) ([]string, error) {
 	c := callerClaims(r)
-	return s.store.GetResidentCourses(r.Context(), provider, c.FacilityID, c.UserID)
+	today, err := rules.FacilityToday(r.Context(), s.store, c.FacilityID)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.GetResidentCourses(r.Context(), provider, c.FacilityID, c.UserID, today)
 }
 
 // launchFresh is how long a course chosen in UnlockEd is remembered for the

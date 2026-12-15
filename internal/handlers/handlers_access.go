@@ -11,6 +11,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // workflowFacility is the facility a request acts on: the caller's own, or
@@ -131,7 +132,7 @@ func (s *server) handleDecision(w http.ResponseWriter, r *http.Request) error {
 			return fail("Published course not found")
 		}
 	}
-	if e = s.store.SaveCourseDecision(r.Context(), p.ID, f, claims.UserID, course, in.Decision); e != nil {
+	if e = rules.SaveCourseDecision(r.Context(), s.store, p.ID, f, claims.UserID, course, in.Decision); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "saved"})
@@ -202,7 +203,7 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return fail("Invalid resident")
 	}
-	if e = s.store.ResumeCourseAccess(r.Context(), p.ID, f, claims.UserID, user, r.PathValue("course")); e != nil {
+	if e = rules.ResumeCourseAccess(r.Context(), s.store, p.ID, f, claims.UserID, user, r.PathValue("course")); e != nil {
 		switch {
 		case errors.Is(e, database.ErrCourseNotApproved):
 			return fail("course must be approved before resuming")
@@ -224,7 +225,7 @@ func (s *server) handleDismiss(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return fail("Invalid operation")
 	}
-	if e = s.store.DismissCourseOperation(r.Context(), p.ID, f, claims.UserID, id, msgOperationDismissed); e != nil {
+	if e = rules.DismissCourseOperation(r.Context(), s.store, p.ID, f, claims.UserID, id, msgOperationDismissed); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "cancelled"})

@@ -6,7 +6,6 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -27,46 +26,19 @@ func NewDB(db *gorm.DB, locks *sql.DB) *DB {
 	return &DB{DB: db, locks: locks}
 }
 
-// facilityToday is the day it is now at the facility, in its timezone, by
-// the service's clock. Agreement and seat terms are read against it.
-func facilityToday(tx *gorm.DB, facility uint) (models.Date, error) {
-	var tz string
-	if err := tx.Model(&models.Facility{}).Unscoped().Where("id=?", facility).Select("timezone").Scan(&tz).Error; err != nil {
-		return models.Date{}, newGetRecordsDBError(err, "facility timezone")
-	}
-	return models.TodayIn(models.Location(tz), time.Now()), nil
-}
-
-// FacilityToday is facilityToday outside a transaction.
-func (db *DB) FacilityToday(ctx context.Context, facility uint) (models.Date, error) {
-	return facilityToday(db.WithContext(ctx), facility)
-}
-
-// TodayAcross is the earliest and the latest day it is now across the
-// facilities, for an agreement that covers them all: it has started
-// somewhere once it starts by the latest, and ended everywhere once it ends
-// by the earliest. With no facilities both are today in UTC.
-func (db *DB) TodayAcross(ctx context.Context, facilities []uint) (earliest, latest models.Date, err error) {
-	now := time.Now()
-	earliest = models.TodayIn(time.UTC, now)
-	latest = earliest
-	if len(facilities) == 0 {
-		return earliest, latest, nil
-	}
+// facilityTimezones are the timezones of the facilities, deleted ones too,
+// once each.
+func facilityTimezones(tx *gorm.DB, facilities []uint) ([]string, error) {
 	var zones []string
-	if err := db.WithContext(ctx).Model(&models.Facility{}).Unscoped().Where("id IN ?", facilities).Distinct().Pluck("timezone", &zones).Error; err != nil {
-		return earliest, latest, newGetRecordsDBError(err, "facility timezones")
+	if err := tx.Model(&models.Facility{}).Unscoped().Where("id IN ?", facilities).Distinct().Pluck("timezone", &zones).Error; err != nil {
+		return nil, newGetRecordsDBError(err, "facility timezones")
 	}
-	for i, tz := range zones {
-		day := models.TodayIn(models.Location(tz), now)
-		if i == 0 || day.Before(earliest.Time) {
-			earliest = day
-		}
-		if i == 0 || day.After(latest.Time) {
-			latest = day
-		}
-	}
-	return earliest, latest, nil
+	return zones, nil
+}
+
+// FacilityTimezones is facilityTimezones outside a transaction.
+func (db *DB) FacilityTimezones(ctx context.Context, facilities []uint) ([]string, error) {
+	return facilityTimezones(db.WithContext(ctx), facilities)
 }
 
 // WithResidentLock runs fn holding a lock on one resident's account at one

@@ -3,9 +3,6 @@ package database
 import (
 	"context"
 	"errors"
-	"slices"
-	"strings"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -15,22 +12,6 @@ import (
 // lockSubscriptions serializes subscription and allocation quantity changes.
 func lockSubscriptions(tx *gorm.DB) error {
 	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('lms-subscriptions',0))").Error
-}
-
-// HistoryLocked reports whether editing an agreement from saved to in
-// changes what its seat history depends on: a recorded customer or contract
-// reference, the product, or a verified policy and its term. Save and Test
-// setup both use it, on input trimmed and defaulted as save does.
-func HistoryLocked(saved, in models.Subscription) bool {
-	policy := in.Policy
-	if policy == "" {
-		policy = "unverified"
-	}
-	changed := func(old, next string) bool { return old != strings.TrimSpace(next) }
-	return (saved.CustomerReference != "" && changed(saved.CustomerReference, in.CustomerReference)) ||
-		(saved.ContractReference != "" && changed(saved.ContractReference, in.ContractReference)) ||
-		changed(saved.Product, in.Product) ||
-		(saved.Policy != "unverified" && (saved.Policy != policy || !models.SameDate(saved.StartsAt, in.StartsAt) || !models.SameDate(saved.EndsAt, in.EndsAt)))
 }
 
 // GetSubscriptions lists the agreements, for one platform when provider is
@@ -98,116 +79,4 @@ func (db *DB) CountAllocationSeats(ctx context.Context, allocation uint) (int64,
 		return 0, newGetRecordsDBError(err, "seats")
 	}
 	return count, nil
-}
-
-// SaveSubscription saves an agreement, validated and normalized by the
-// caller, with its covered facilities, and carries its policy and term to
-// its allocations. in.Allocated is set to their total.
-func (db *DB) SaveSubscription(ctx context.Context, in *models.Subscription, actor uint) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockSubscriptions(tx); err != nil {
-			return err
-		}
-		if len(in.CoveredFacilityIDs) > 0 {
-			count, err := countFacilities(tx, in.CoveredFacilityIDs)
-			if err != nil {
-				return err
-			}
-			if count != int64(len(in.CoveredFacilityIDs)) {
-				return newBadRequestDBError(ErrCoveredFacilityGone, ErrCoveredFacilityGone.Error())
-			}
-		}
-		var old models.Subscription
-		allocations := []models.Allocation{}
-		if in.ID != 0 {
-			if err := tx.First(&old, in.ID).Error; err != nil {
-				return newNotFoundDBError(err, "agreement")
-			}
-			if old.ProviderID != in.ProviderID {
-				return newBadRequestDBError(ErrAgreementMoved, ErrAgreementMoved.Error())
-			}
-			if err := tx.Where("subscription_id=?", in.ID).Order("facility_id,id").Find(&allocations).Error; err != nil {
-				return newGetRecordsDBError(err, "allocations")
-			}
-		}
-		var total int64
-		for _, a := range allocations {
-			if err := lockScope(tx, a.ProviderID, a.FacilityID); err != nil {
-				return err
-			}
-			total += int64(a.Quantity)
-			if !slices.Contains(in.CoveredFacilityIDs, a.FacilityID) {
-				return newBadRequestDBError(ErrCoveredFacilityAllocated, ErrCoveredFacilityAllocated.Error())
-			}
-			var used int64
-			if err := tx.Model(&models.Seat{}).Where("allocation_id=?", a.ID).Count(&used).Error; err != nil {
-				return newGetRecordsDBError(err, "seats")
-			}
-			if used > 0 && HistoryLocked(old, *in) {
-				return newBadRequestDBError(ErrAgreementHistoryLocked, ErrAgreementHistoryLocked.Error())
-			}
-		}
-		if total > int64(in.Quantity) {
-			return newBadRequestDBError(ErrAgreementBelowAllocated, ErrAgreementBelowAllocated.Error())
-		}
-		in.ActorID = actor
-		in.UpdatedAt = time.Now()
-		if in.Policy != "unverified" {
-			in.VerifiedBy = &actor
-		} else {
-			in.VerifiedBy = nil
-		}
-		if err := tx.Save(in).Error; err != nil {
-			return newUpdateDBError(err, "agreement")
-		}
-		if err := tx.Where("subscription_id=?", in.ID).Delete(&models.SubscriptionFacility{}).Error; err != nil {
-			return newDeleteDBError(err, "covered facilities")
-		}
-		for _, id := range in.CoveredFacilityIDs {
-			if err := tx.Create(&models.SubscriptionFacility{SubscriptionID: in.ID, FacilityID: id}).Error; err != nil {
-				return newCreateDBError(err, "covered facility")
-			}
-		}
-		for _, a := range allocations {
-			a.Policy = in.Policy
-			a.StartsAt = nil
-			a.EndsAt = nil
-			if in.Policy == "term_reusable" {
-				a.StartsAt = in.StartsAt
-				a.EndsAt = in.EndsAt
-			}
-			a.ActorID = actor
-			a.UpdatedAt = time.Now()
-			if err := tx.Save(&a).Error; err != nil {
-				return newUpdateDBError(err, "allocation")
-			}
-		}
-		in.Allocated = total
-		return nil
-	})
-}
-
-// checkSubscription checks an allocation's subscription record as central
-// office entered and attested it: scope, policy and dates, against today at
-// the allocation's facility. Nothing here validates the vendor entitlement
-// itself. It takes the caller's transaction (or *gorm.DB).
-func checkSubscription(tx *gorm.DB, a models.Allocation, today models.Date) error {
-	if a.SubscriptionID == nil {
-		return nil
-	}
-	var sub models.Subscription
-	if err := tx.First(&sub, *a.SubscriptionID).Error; err != nil {
-		return refuseIfNotFound(err, ErrAgreementMissing, "agreement")
-	}
-	var covered int64
-	if err := tx.Model(&models.SubscriptionFacility{}).Where("subscription_id=? AND facility_id=?", sub.ID, a.FacilityID).Count(&covered).Error; err != nil {
-		return newGetRecordsDBError(err, "covered facilities")
-	}
-	if sub.ProviderID != a.ProviderID || covered != 1 || sub.Policy != a.Policy {
-		return newBadRequestDBError(ErrAgreementMismatch, ErrAgreementMismatch.Error())
-	}
-	if !models.InTerm(sub.StartsAt, sub.EndsAt, today) {
-		return newBadRequestDBError(ErrAgreementTermInactive, ErrAgreementTermInactive.Error())
-	}
-	return nil
 }

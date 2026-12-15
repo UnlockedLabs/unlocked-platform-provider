@@ -15,6 +15,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error {
@@ -43,7 +44,7 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 	if e != nil {
 		return e
 	}
-	today, e := s.store.FacilityToday(ctx, f)
+	today, e := rules.FacilityToday(ctx, s.store, f)
 	if e != nil {
 		return e
 	}
@@ -55,13 +56,13 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 		}
 		row := platformRow{AllocationUse: use, Name: p.Name, Type: string(p.Type)}
 		row.Available = row.Quantity - row.Used
-		if _, err := s.store.GetResidentPolicyRole(ctx, row.ProviderID, f); err != nil {
+		if _, err := rules.RestrictionRole(ctx, s.store, row.ProviderID, f); err != nil {
 			if _, _, ok := pageMessage(err); !ok {
 				return err
 			}
 			row.EnrollmentPaused = true
 		}
-		if err := s.store.CheckAllocationSubscription(ctx, models.Allocation(row.AllocationFields)); err != nil {
+		if err := rules.CheckAllocationSubscription(ctx, s.store, models.Allocation(row.AllocationFields)); err != nil {
 			if _, _, ok := pageMessage(err); !ok {
 				return err
 			}
@@ -230,7 +231,7 @@ func (s *server) enroll(ctx context.Context, p models.Platform, conn providers.C
 	user, course := req.UserID, req.CourseID
 	// priorSeat is the resident's seat status before this request reserved
 	// one, so a failed enrollment can give the seat back.
-	priorSeat, e := s.store.ReserveEnrollmentSeat(ctx, p.ID, f, user, actor, course)
+	priorSeat, e := rules.ReserveEnrollmentSeat(ctx, s.store, p.ID, f, user, actor, course)
 	if e != nil {
 		return e
 	}
@@ -252,7 +253,7 @@ func (s *server) enroll(ctx context.Context, p models.Platform, conn providers.C
 	if e != nil {
 		return e
 	}
-	plan, e := s.store.PrepareEnrollment(ctx, p.ID, f, user, actor, course)
+	plan, e := rules.PrepareEnrollment(ctx, s.store, p.ID, f, user, actor, course)
 	if e != nil {
 		return e
 	}
@@ -274,13 +275,13 @@ func (s *server) enroll(ctx context.Context, p models.Platform, conn providers.C
 	}
 	// The platform has enrolled the resident: a client that has gone mustn't
 	// lose the record.
-	return s.store.RecordEnrollment(context.WithoutCancel(ctx), req, actor, plan.Role, result.ID, result.State, message)
+	return rules.RecordEnrollment(context.WithoutCancel(ctx), s.store, req, actor, plan.Role, result.ID, result.State, message)
 }
 
 // giveBackSeat returns the seat a failed enrollment reserved, as
-// database.GiveBackSeat does; a failure is logged.
+// rules.GiveBackSeat does; a failure is logged.
 func (s *server) giveBackSeat(ctx context.Context, provider, f, user uint, prior string) {
-	if err := s.store.GiveBackSeat(ctx, provider, f, user, prior); err != nil {
+	if err := rules.GiveBackSeat(ctx, s.store, provider, f, user, prior); err != nil {
 		slog.Warn("give back an unused seat", "provider_id", provider, "facility_id", f, "user_id", user, "error", err)
 	}
 }
@@ -291,7 +292,7 @@ func (s *server) giveBackSeat(ctx context.Context, provider, f, user uint, prior
 // resume does, under the current restriction role: one under another role is
 // replaced and the result has the new enrollment's ID. Kolibri, which removes
 // them, and sign-in provisioning platforms enroll as for a first enrollment.
-func reenrollAtPlatform(ctx context.Context, conn providers.Connector, plan database.EnrollmentPlan, user uint) (providers.Enrollment, error) {
+func reenrollAtPlatform(ctx context.Context, conn providers.Connector, plan rules.EnrollmentPlan, user uint) (providers.Enrollment, error) {
 	existing := plan.Existing
 	_, removes := conn.(providers.SuspendRemoves)
 	_, signIn := conn.(providers.SignInProvisioning)
@@ -333,7 +334,7 @@ func (s *server) handleEndAccess(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return fail("Choose an existing resident")
 	}
-	status, e := s.endAccess(r.Context(), p, f, user, c.UserID, database.EndByAdmin)
+	status, e := s.endAccess(r.Context(), p, f, user, c.UserID, rules.EndByAdmin)
 	if e != nil {
 		return e
 	}
@@ -348,7 +349,7 @@ func (s *server) handleEndAccess(w http.ResponseWriter, r *http.Request) error {
 // records why. It holds the resident's lock, so the platform is read and
 // changed with no transaction open and nothing else changes their access
 // meanwhile.
-func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, actor uint, why database.EndReason) (string, error) {
+func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, actor uint, why rules.EndReason) (string, error) {
 	var status string
 	err := s.store.WithResidentLock(ctx, p.ID, user, func() error {
 		var e error
@@ -358,8 +359,8 @@ func (s *server) endAccess(ctx context.Context, p models.Platform, f, user, acto
 	return status, err
 }
 
-func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user, actor uint, why database.EndReason) (string, error) {
-	status, e := s.store.StartEndAccess(ctx, p.ID, f, user, actor, why)
+func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user, actor uint, why rules.EndReason) (string, error) {
+	status, e := rules.StartEndAccess(ctx, s.store, p.ID, f, user, actor, why)
 	if e != nil {
 		return "", e
 	}
@@ -388,12 +389,12 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 		}
 	}
 	// A reserved seat without a recorded link may have an unknown remote
-	// outcome; FinishEndAccess decides what a missing link means.
+	// outcome; rules.FinishEndAccess decides what a missing link means.
 	account, found, e := s.store.GetResidentAccount(ctx, p.ID, user)
 	if e != nil {
 		return "", e
 	}
-	ended := database.EndedAccess{Complete: true, Note: accessEndedNote}
+	ended := rules.EndedAccess{Complete: true, Note: accessEndedNote}
 	var failed error
 	if found {
 		ended.Account = account.ExternalUserID
@@ -410,7 +411,7 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 		if e != nil {
 			return "", e
 		}
-		elsewhere, e := s.store.CheckEndAccess(ctx, p.ID, f, user, why, account.ExternalUserID)
+		elsewhere, e := rules.CheckEndAccess(ctx, s.store, p.ID, f, user, why, account.ExternalUserID)
 		if e != nil {
 			return "", e
 		}
@@ -452,7 +453,7 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 			ended.Closed = append(ended.Closed, row.ID)
 		}
 	}
-	status, e = s.store.FinishEndAccess(context.WithoutCancel(ctx), p.ID, f, user, why, ended)
+	status, e = rules.FinishEndAccess(context.WithoutCancel(ctx), s.store, p.ID, f, user, why, ended)
 	if e != nil {
 		return "", e
 	}
@@ -508,7 +509,11 @@ func (s *server) handleMyLearning(w http.ResponseWriter, r *http.Request) error 
 		RestrictionMessage string `json:"restriction_message,omitempty"`
 		CourseName         string `json:"course_name"`
 	}
-	all, e := s.store.GetMyLearningCourses(ctx, c.UserID, c.FacilityID)
+	today, e := rules.FacilityToday(ctx, s.store, c.FacilityID)
+	if e != nil {
+		return e
+	}
+	all, e := s.store.GetMyLearningCourses(ctx, c.UserID, c.FacilityID, today)
 	if e != nil {
 		return e
 	}
@@ -539,7 +544,7 @@ func (s *server) handleMyLearning(w http.ResponseWriter, r *http.Request) error 
 				_, row.SignInLaunch = c.(providers.PasswordSignIn)
 			}
 		}
-		if _, err := s.store.GetResidentPolicyRole(ctx, row.ProviderID, c.FacilityID); err != nil {
+		if _, err := rules.RestrictionRole(ctx, s.store, row.ProviderID, c.FacilityID); err != nil {
 			if _, _, ok := pageMessage(err); !ok {
 				return err
 			}
@@ -597,7 +602,11 @@ type availableCourse struct {
 }
 
 func (s *server) approvedCatalog(ctx context.Context, facilityID uint, active map[uint]models.Platform) ([]availableCourse, error) {
-	all, e := s.store.GetApprovedCourses(ctx, facilityID)
+	today, e := rules.FacilityToday(ctx, s.store, facilityID)
+	if e != nil {
+		return nil, e
+	}
+	all, e := s.store.GetApprovedCourses(ctx, facilityID, today)
 	if e != nil {
 		return nil, e
 	}

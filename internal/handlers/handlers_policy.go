@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 func (s *server) policyAllocation(r *http.Request) (models.Allocation, error) {
@@ -74,14 +74,14 @@ func (s *server) handleResidentPolicyApply(w http.ResponseWriter, r *http.Reques
 	actor := callerClaims(r).UserID
 	p := models.ResidentPolicy{AllocationID: a.ID, Discussions: input.Discussions, Messaging: input.Messaging, Roster: input.Roster, Collaborations: input.Collaborations, Conferences: input.Conferences, ActorID: actor, UpdatedAt: time.Now(), Status: "applying", Message: "Applying resident restrictions. Enrollment and launch are blocked until verification completes."}
 	e = s.store.WithPolicyLock(ctx, a.ID, func() error {
-		if e := s.store.StartResidentPolicy(ctx, a, &p); e != nil {
+		if e := rules.StartResidentPolicy(ctx, s.store, a, &p); e != nil {
 			return e
 		}
 		result, e := s.applyRestrictions(ctx, a, p)
 		if e != nil {
 			return e
 		}
-		return s.store.FinishResidentPolicy(context.WithoutCancel(ctx), a, &p, result, restrictionsMessage)
+		return rules.FinishResidentPolicy(context.WithoutCancel(ctx), s.store, a, &p, result, restrictionsMessage)
 	})
 	if e != nil {
 		return e
@@ -92,8 +92,8 @@ func (s *server) handleResidentPolicyApply(w http.ResponseWriter, r *http.Reques
 
 // applyRestrictions asks the platform to apply p and reports what it found.
 // A platform that can't be reached is an issue to show, not a failure.
-func (s *server) applyRestrictions(ctx context.Context, a models.Allocation, p models.ResidentPolicy) (database.AppliedRestrictions, error) {
-	out := database.AppliedRestrictions{Issues: []string{}, Reference: p.RoleID}
+func (s *server) applyRestrictions(ctx context.Context, a models.Allocation, p models.ResidentPolicy) (rules.AppliedRestrictions, error) {
+	out := rules.AppliedRestrictions{Issues: []string{}, Reference: p.RoleID}
 	pl, err := s.enabledPlatform(ctx, a.ProviderID)
 	if err != nil {
 		if _, _, ok := pageMessage(err); !ok {

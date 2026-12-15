@@ -70,40 +70,27 @@ func (db *DB) SaveLaunchConfig(ctx context.Context, config *models.LaunchConfig)
 }
 
 // residentCourseAssignments are a resident's current assignments at the
-// platform, by the rule My Learning lists by.
-func (db *DB) residentCourseAssignments(ctx context.Context, provider, facility, user uint) (*gorm.DB, error) {
-	tx := db.WithContext(ctx)
-	today, err := facilityToday(tx, facility)
-	if err != nil {
-		return nil, err
-	}
-	return tx.Table("lms_course_assignments a").Joins(currentAccessJoins).
+// platform on today, the facility's day, by the rule My Learning lists by.
+func (db *DB) residentCourseAssignments(ctx context.Context, provider, facility, user uint, today models.Date) *gorm.DB {
+	return db.WithContext(ctx).Table("lms_course_assignments a").Joins(currentAccessJoins).
 		Joins("JOIN users u ON u.id=a.user_id AND u.deleted_at IS NULL AND u.deactivated_at IS NULL").
 		Where("a.provider_id=? AND a.facility_id=? AND a.user_id=?", provider, facility, user).
-		Where(currentAccessWhere, termArgs(today)...), nil
+		Where(currentAccessWhere, termArgs(today)...)
 }
 
 // ResidentHasCourse reports whether the resident has current, approved,
 // seated access to the course.
-func (db *DB) ResidentHasCourse(ctx context.Context, provider, facility, user uint, course string) (bool, error) {
-	q, err := db.residentCourseAssignments(ctx, provider, facility, user)
-	if err != nil {
-		return false, err
-	}
+func (db *DB) ResidentHasCourse(ctx context.Context, provider, facility, user uint, course string, today models.Date) (bool, error) {
 	var count int64
-	if err := q.Where("a.course_id=?", course).Count(&count).Error; err != nil {
+	if err := db.residentCourseAssignments(ctx, provider, facility, user, today).Where("a.course_id=?", course).Count(&count).Error; err != nil {
 		return false, newGetRecordsDBError(err, "course assignments")
 	}
 	return count > 0, nil
 }
 
-func (db *DB) GetResidentCourses(ctx context.Context, provider, facility, user uint) ([]string, error) {
-	q, err := db.residentCourseAssignments(ctx, provider, facility, user)
-	if err != nil {
-		return nil, err
-	}
+func (db *DB) GetResidentCourses(ctx context.Context, provider, facility, user uint, today models.Date) ([]string, error) {
 	courses := []string{}
-	if err := q.Order("a.course_id").Pluck("a.course_id", &courses).Error; err != nil {
+	if err := db.residentCourseAssignments(ctx, provider, facility, user, today).Order("a.course_id").Pluck("a.course_id", &courses).Error; err != nil {
 		return nil, newGetRecordsDBError(err, "course assignments")
 	}
 	return courses, nil

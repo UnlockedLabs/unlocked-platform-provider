@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 )
@@ -103,49 +102,6 @@ func (db *DB) FinishCourseOperation(ctx context.Context, o models.CourseOperatio
 	return nil
 }
 
-// resumeAllowed reports whether a queued resume still applies: the seat,
-// the course's approval at the resume's revision and the resident's access
-// are unchanged. A database error is returned, so the resume is retried
-// rather than cancelled.
-func resumeAllowed(tx *gorm.DB, o models.CourseOperation) (bool, error) {
-	if err := checkResumeSeat(tx, o.ProviderID, o.FacilityID, o.UserID); err != nil {
-		if errors.Is(err, ErrNoActiveSeat) || errors.Is(err, ErrSeatOutsideTerm) {
-			return false, nil
-		}
-		return false, err
-	}
-	var p models.CoursePolicy
-	if err := tx.Where("provider_id=? AND facility_id=? AND course_id=? AND decision='approved' AND revision=?", o.ProviderID, o.FacilityID, o.CourseID, o.Revision).First(&p).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return false, nil
-		}
-		return false, newGetRecordsDBError(err, "course decision")
-	}
-	var n int64
-	if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND desired='active'", o.ProviderID, o.FacilityID, o.CourseID, o.UserID).Count(&n).Error; err != nil {
-		return false, newGetRecordsDBError(err, "course assignments")
-	}
-	return n > 0, nil
-}
-
-// stillResuming refuses with ErrSuperseded when a queued resume no longer
-// applies, or the error that stopped resumeAllowed checking.
-func stillResuming(tx *gorm.DB, o models.CourseOperation) error {
-	ok, err := resumeAllowed(tx, o)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return newBadRequestDBError(ErrSuperseded, ErrSuperseded.Error())
-	}
-	return nil
-}
-
-// CheckResumeStillApplies is stillResuming outside a transaction.
-func (db *DB) CheckResumeStillApplies(ctx context.Context, o models.CourseOperation) error {
-	return stillResuming(db.WithContext(ctx), o)
-}
-
 // GetAwaitingSignInForCourse returns those of users whose assignment to the
 // operation's course awaits their first sign-in.
 func (db *DB) GetAwaitingSignInForCourse(ctx context.Context, o models.CourseOperation, users []uint) ([]uint, error) {
@@ -178,147 +134,6 @@ func (db *DB) EndAwaitingSignIn(ctx context.Context, o models.CourseOperation, u
 	})
 }
 
-// EnrollmentChange is one resident's enrollment an operation suspends or
-// resumes: the resident and their platform account, the enrollment and its
-// state as the platform listed it, and the state the operation wants.
-type EnrollmentChange struct {
-	User         uint
-	StudentID    string
-	EnrollmentID string
-	Observed     string
-	Desired      string
-}
-
-// PrepareEnrollmentChange checks, before the platform call, that the
-// operation still applies to the enrollment and records the assignment the
-// operation wants. apply is false when a later approval keeps the resident's
-// access, so the platform is left as it is, or when the platform already has
-// the enrollment as wanted and it's recorded so, so nothing is written. Platform changes are serialized
-// with policy changes: a withdrawal acknowledged after an in-flight resume
-// always queues a later suspension, never a stale activation.
-func (db *DB) PrepareEnrollmentChange(ctx context.Context, o models.CourseOperation, ch EnrollmentChange) (apply bool, err error) {
-	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockScope(tx, o.ProviderID, o.FacilityID); err != nil {
-			return err
-		}
-		m, err := accountMappings(tx, o.ProviderID, ch.StudentID)
-		if err != nil {
-			return newGetRecordsDBError(err, "account links")
-		}
-		if len(m) != 1 || m[0].UserID != ch.User || m[0].FacilityID != o.FacilityID {
-			return newBadRequestDBError(ErrMappingChanged, ErrMappingChanged.Error())
-		}
-		if o.Action == "resume" {
-			if err := stillResuming(tx, o); err != nil {
-				return err
-			}
-		}
-		if o.Action == "suspend" {
-			var policy models.CoursePolicy
-			if err := tx.Where("provider_id=? AND facility_id=? AND course_id=?", o.ProviderID, o.FacilityID, o.CourseID).First(&policy).Error; err != nil {
-				return newNotFoundDBError(err, "course decision")
-			}
-			if policy.Decision == "approved" && policy.Revision > o.Revision {
-				var n int64
-				if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND enrollment_id=? AND desired='active'", o.ProviderID, o.FacilityID, ch.EnrollmentID).Count(&n).Error; err != nil {
-					return newGetRecordsDBError(err, "course assignments")
-				}
-				if n > 0 {
-					return nil
-				}
-			}
-		}
-		// Already recorded as the platform has it and as wanted: nothing
-		// to change, record or verify again, as on most re-checks.
-		if ch.Observed == ch.Desired {
-			var n int64
-			if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND enrollment_id=? AND course_id=? AND user_id=? AND desired=? AND observed=?", o.ProviderID, o.FacilityID, ch.EnrollmentID, o.CourseID, ch.User, ch.Desired, ch.Observed).Count(&n).Error; err != nil {
-				return newGetRecordsDBError(err, "course assignments")
-			}
-			if n > 0 {
-				return nil
-			}
-		}
-		row := models.CourseAssignment{ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: ch.User, EnrollmentID: ch.EnrollmentID, Desired: ch.Desired, Observed: ch.Observed, UpdatedAt: time.Now()}
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "provider_id"}, {Name: "facility_id"}, {Name: "enrollment_id"}}, DoUpdates: clause.AssignmentColumns([]string{"desired", "observed", "updated_at"})}).Create(&row).Error; err != nil {
-			return newUpdateDBError(err, "requested course assignment")
-		}
-		apply = true
-		return nil
-	})
-	return apply, err
-}
-
-// RecordEnrollmentChange records the enrollment's state as the platform
-// now has it, after the platform call, with its verified event. When the
-// platform replaced the enrollment (Canvas converting one under another
-// role), the assignment moves from previousID to enrollmentID, so the old
-// enrollment, concluded there, isn't left recorded as wanted. A resume
-// that stopped applying while the call ran is recorded all the same, since
-// the platform has made the change, as no longer wanted with a suspension
-// queued to close it, and ErrSuperseded is returned.
-func (db *DB) RecordEnrollmentChange(ctx context.Context, o models.CourseOperation, user uint, previousID, enrollmentID, observed string) error {
-	superseded := false
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockScope(tx, o.ProviderID, o.FacilityID); err != nil {
-			return err
-		}
-		if o.Action == "resume" {
-			ok, err := resumeAllowed(tx, o)
-			if err != nil {
-				return err
-			}
-			superseded = !ok
-		}
-		if previousID != enrollmentID {
-			if err := replaceAssignment(tx, o, user, previousID, enrollmentID); err != nil {
-				return err
-			}
-		}
-		if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND enrollment_id=?", o.ProviderID, o.FacilityID, enrollmentID).Updates(map[string]any{"observed": observed, "updated_at": time.Now()}).Error; err != nil {
-			return newUpdateDBError(err, "course assignment")
-		}
-		if err := tx.Create(&models.CourseEvent{ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: user, ActorID: o.ActorID, Action: observed + "_verified"}).Error; err != nil {
-			return newCreateDBError(err, "course event")
-		}
-		if !superseded {
-			return nil
-		}
-		if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND enrollment_id=?", o.ProviderID, o.FacilityID, enrollmentID).Updates(map[string]any{"desired": "inactive", "updated_at": time.Now()}).Error; err != nil {
-			return newUpdateDBError(err, "course assignment")
-		}
-		return enqueueResidentSuspend(tx, o.ProviderID, o.FacilityID, o.ActorID, user, o.CourseID)
-	})
-	if err != nil {
-		return err
-	}
-	if superseded {
-		return newBadRequestDBError(ErrSuperseded, ErrSuperseded.Error())
-	}
-	return nil
-}
-
-// replaceAssignment moves the resident's assignment from enrollment previous
-// to its replacement, keeping what's wanted of it. An assignment already
-// recorded under the replacement is stale and goes.
-func replaceAssignment(tx *gorm.DB, o models.CourseOperation, user uint, previous, replacement string) error {
-	if err := tx.Where("provider_id=? AND facility_id=? AND enrollment_id=?", o.ProviderID, o.FacilityID, replacement).Delete(&models.CourseAssignment{}).Error; err != nil {
-		return newDeleteDBError(err, "course assignment")
-	}
-	r := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND enrollment_id=?", o.ProviderID, o.FacilityID, previous).Updates(map[string]any{"enrollment_id": replacement, "updated_at": time.Now()})
-	if r.Error != nil {
-		return newUpdateDBError(r.Error, "course assignment")
-	}
-	if r.RowsAffected > 0 {
-		return nil
-	}
-	row := models.CourseAssignment{ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: user, EnrollmentID: replacement, Desired: "active", UpdatedAt: time.Now()}
-	if err := tx.Create(&row).Error; err != nil {
-		return newCreateDBError(err, "course assignment")
-	}
-	return nil
-}
-
 // GetResumingEnrollmentID returns the enrollment ID recorded for the resident
 // a resume is for, which the platform may no longer list.
 func (db *DB) GetResumingEnrollmentID(ctx context.Context, o models.CourseOperation) (string, bool, error) {
@@ -330,30 +145,6 @@ func (db *DB) GetResumingEnrollmentID(ctx context.Context, o models.CourseOperat
 		return "", false, nil
 	}
 	return ids[0], true, nil
-}
-
-// ResumeAwaitingSignIn returns a resident without a platform account to
-// awaiting their first sign-in, which gives them the course again.
-func (db *DB) ResumeAwaitingSignIn(ctx context.Context, o models.CourseOperation) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockScope(tx, o.ProviderID, o.FacilityID); err != nil {
-			return err
-		}
-		if err := stillResuming(tx, o); err != nil {
-			return err
-		}
-		r := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND enrollment_id=?", o.ProviderID, o.FacilityID, o.CourseID, o.UserID, AwaitingEnrollmentID(o.CourseID, o.UserID)).Updates(map[string]any{"observed": ObservedAwaitingSignIn, "updated_at": time.Now()})
-		if r.Error != nil {
-			return newUpdateDBError(r.Error, "course assignment")
-		}
-		if r.RowsAffected == 0 {
-			return newBadRequestDBError(ErrAssignmentGone, ErrAssignmentGone.Error())
-		}
-		if err := tx.Create(&models.CourseEvent{ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: o.UserID, ActorID: o.ActorID, Action: "resumed_awaiting_sign_in"}).Error; err != nil {
-			return newCreateDBError(err, "course event")
-		}
-		return nil
-	})
 }
 
 // ResidentKeepsOtherAccess reports whether switching the resident's platform
