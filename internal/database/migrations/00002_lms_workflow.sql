@@ -52,6 +52,15 @@ CREATE TABLE lms_course_operations (
  recheck boolean NOT NULL DEFAULT false
 );
 CREATE INDEX lms_course_operations_pending ON lms_course_operations(status,next_at);
+-- The institution page's newest operations at a facility.
+CREATE INDEX lms_course_operations_facility ON lms_course_operations(provider_id,facility_id,id);
+-- A resident's unfinished operations, looked up before ending their access
+-- or closing their account.
+CREATE INDEX lms_course_operations_unfinished ON lms_course_operations(provider_id,user_id,facility_id)
+ WHERE status IN ('pending','running','failed');
+-- The withdrawn courses' confirmed suspensions the sweep queues again.
+CREATE INDEX lms_course_operations_confirmed_suspensions ON lms_course_operations(provider_id,facility_id,course_id,revision)
+ WHERE action='suspend' AND user_id=0 AND status='confirmed';
 CREATE TABLE lms_course_events (
  id bigserial PRIMARY KEY, provider_id bigint NOT NULL REFERENCES provider.provider_platforms(id),
  facility_id bigint NOT NULL REFERENCES public.facilities(id), course_id text NOT NULL,
@@ -69,8 +78,7 @@ CREATE TABLE lms_subscriptions (
  counting_rules text NOT NULL DEFAULT '', reassignment_rules text NOT NULL DEFAULT '',
  evidence_reference text NOT NULL DEFAULT '', verified_on date, vendor_confirmed boolean NOT NULL DEFAULT false,
  verified_by bigint REFERENCES public.users(id), actor_id bigint NOT NULL REFERENCES public.users(id),
- updated_at timestamptz NOT NULL DEFAULT now(),
- CHECK(ends_at IS NULL OR (starts_at IS NOT NULL AND ends_at>starts_at))
+ updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE lms_subscription_facilities (
  subscription_id bigint NOT NULL REFERENCES lms_subscriptions(id),
@@ -203,6 +211,17 @@ CREATE TABLE lms_saml_request_replays (
  expires_at timestamptz NOT NULL
 );
 
+-- The last connection test of each platform, run by the worker after its
+-- settings are saved (requested_at), once a day, or from Platform Setup.
+CREATE TABLE lms_platform_checks (
+ provider_id bigint PRIMARY KEY REFERENCES provider.provider_platforms(id),
+ status text NOT NULL DEFAULT 'not_checked' CHECK(status IN ('not_checked','checks_passed','checks_passed_with_warnings','needs_attention')),
+ checks jsonb NOT NULL DEFAULT '[]',
+ trigger text NOT NULL DEFAULT '' CHECK(trigger IN ('','saved','daily','manual')),
+ checked_at timestamptz,
+ requested_at timestamptz
+);
+
 -- +goose Down
 -- Rollback is refused: approvals, seats, subscription evidence, restriction
 -- policy and their history must not be silently discarded. Only a
@@ -217,7 +236,7 @@ END $$;
 -- +goose StatementEnd
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = provider;
-DROP TABLE lms_saml_request_replays, lms_saml_launches, lms_saml_signing_keys,
+DROP TABLE lms_platform_checks, lms_saml_request_replays, lms_saml_launches, lms_saml_signing_keys,
  lms_saml_service_providers, lms_facility_org_units,
  lms_resident_policy_events, lms_resident_policies, lms_launch_configs,
  lms_enrollment_requests, lms_seat_assignments, lms_allocations,

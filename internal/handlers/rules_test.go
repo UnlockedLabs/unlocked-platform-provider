@@ -51,13 +51,20 @@ func TestConfirmedAgreementNeedsEveryDetail(t *testing.T) {
 			}
 		}
 	}
-	s := verifiedAgreement()
-	s.EndsAt, s.StartsAt = s.StartsAt, s.EndsAt
-	if err := validateSubscription(&s, models.DateOf(time.Now())); err == nil || !strings.Contains(err.Error(), "expiration must follow") {
-		t.Error("term ending before it starts:", err)
+	// The term's dates have no database check either.
+	for name, dates := range map[string]func(*models.Subscription){
+		"ending before it starts":  func(s *models.Subscription) { s.EndsAt, s.StartsAt = s.StartsAt, s.EndsAt },
+		"ending the day it starts": func(s *models.Subscription) { s.EndsAt = s.StartsAt },
+		"ending with no start":     func(s *models.Subscription) { s.Policy, s.StartsAt = "unverified", nil },
+	} {
+		s := verifiedAgreement()
+		dates(&s)
+		if err := validateSubscription(&s, models.DateOf(time.Now())); err == nil || !strings.Contains(err.Error(), "expiration must follow") {
+			t.Errorf("term %s: %v", name, err)
+		}
 	}
 	// An unverified agreement keeps no confirmation.
-	s = verifiedAgreement()
+	s := verifiedAgreement()
 	s.Policy = "unverified"
 	verifier := uint(9)
 	s.VerifiedBy = &verifier
