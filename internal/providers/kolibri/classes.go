@@ -132,6 +132,9 @@ func (c *Client) Enroll(ctx context.Context, class, user string) (providers.Enro
 	return enrollment(class, user, "active"), nil
 }
 
+// Unenroll removes the resident from the class. Removing their last class
+// signs them out first (signOutBeforeLastClass), so a failure leaves the
+// membership in place and a retry, which still lists it, signs them out.
 func (c *Client) Unenroll(ctx context.Context, class, user string) (providers.Enrollment, error) {
 	if err := c.class(ctx, class); err != nil {
 		return providers.Enrollment{}, err
@@ -141,6 +144,9 @@ func (c *Client) Unenroll(ctx context.Context, class, user string) (providers.En
 	}
 	list, err := c.memberships(ctx, class, user)
 	if err != nil {
+		return providers.Enrollment{}, err
+	}
+	if err := c.signOutBeforeLastClass(ctx, class, user); err != nil {
 		return providers.Enrollment{}, err
 	}
 	for _, m := range list {
@@ -158,17 +164,14 @@ func (c *Client) Unenroll(ctx context.Context, class, user string) (providers.En
 	if len(list) != 0 {
 		return providers.Enrollment{}, errors.New("Kolibri class removal was not confirmed")
 	}
-	if err := c.signOutWithoutClasses(ctx, user); err != nil {
-		return providers.Enrollment{}, err
-	}
 	return enrollment(class, user, "inactive"), nil
 }
 
-// signOutWithoutClasses replaces the password of a resident left in no
-// class, which signs them out of Kolibri. A launch's password otherwise
-// works until their next launch, and Kolibri's content API answers any
-// signed-in learner.
-func (c *Client) signOutWithoutClasses(ctx context.Context, user string) error {
+// signOutBeforeLastClass replaces the password of a resident whose only
+// class in the facility is class, which signs them out of Kolibri. A
+// launch's password otherwise works until their next launch, and Kolibri's
+// content API answers any signed-in learner.
+func (c *Client) signOutBeforeLastClass(ctx context.Context, class, user string) error {
 	var list []membership
 	found, err := c.getJSON(ctx, "/api/auth/membership/?user="+user, &list)
 	if err != nil {
@@ -182,7 +185,7 @@ func (c *Client) signOutWithoutClasses(ctx context.Context, user string) error {
 		return err
 	}
 	for _, m := range list {
-		if m.User == user && slices.ContainsFunc(classes, func(k providers.Course) bool { return k.ID == m.Collection }) {
+		if m.User == user && m.Collection != class && slices.ContainsFunc(classes, func(k providers.Course) bool { return k.ID == m.Collection }) {
 			return nil
 		}
 	}

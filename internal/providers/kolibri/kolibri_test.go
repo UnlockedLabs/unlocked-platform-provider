@@ -49,6 +49,8 @@ type fake struct {
 	adminKind                    []string
 	canManage                    bool
 	summaries                    map[string]map[string]any
+	// failPassword refuses password changes.
+	failPassword bool
 }
 
 func newFake() *fake {
@@ -175,6 +177,10 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		id := strings.Trim(strings.TrimPrefix(p, "/api/auth/facilityuser/"), "/")
 		for _, u := range f.users {
 			if u.ID == id {
+				if _, ok := body["password"]; ok && f.failPassword {
+					write(500, nil)
+					return
+				}
 				if pw, ok := body["password"].(string); ok {
 					u.Password = pw
 				}
@@ -850,10 +856,23 @@ func TestSuspendingTheLastClassSignsTheResidentOut(t *testing.T) {
 	if _, err := c.Unenroll(ctx, class1, u.ID); err != nil || password() != launch.SignIn.Fields["password"] {
 		t.Fatal("signed out while still in a class", err)
 	}
+	// When the sign-out fails, the last class stays, so the retry still
+	// lists it and signs them out.
+	f.failPassword = true
+	if _, err := c.Unenroll(ctx, class3, u.ID); err == nil || password() != launch.SignIn.Fields["password"] {
+		t.Fatal("removal succeeded without signing out", err)
+	}
+	if list, err := c.Enrollments(ctx, class3); err != nil || len(list) != 1 {
+		t.Fatal("last class removed before the sign-out", list, err)
+	}
+	f.failPassword = false
 	if _, err := c.Unenroll(ctx, class3, u.ID); err != nil || password() == launch.SignIn.Fields["password"] {
 		t.Fatal("launch password still works with no class left", err)
 	}
-	// A retry finds no membership and still leaves them signed out.
+	if list, err := c.Enrollments(ctx, class3); err != nil || len(list) != 0 {
+		t.Fatal("last class not removed", list, err)
+	}
+	// A retry finds no membership and leaves them signed out.
 	if _, err := c.Unenroll(ctx, class3, u.ID); err != nil {
 		t.Fatal(err)
 	}

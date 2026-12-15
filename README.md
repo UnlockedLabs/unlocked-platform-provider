@@ -128,7 +128,8 @@ Settings, all from the environment:
   the resident's next launch sets another; changing it sooner would sign them
   out, since Kolibri ends a user's sessions when their password changes.
   Removing a resident from their last class (End access, a withdrawal, or
-  their deletion in UnlockEd) replaces it, which signs them out.
+  their deletion in UnlockEd) replaces it first, which signs them out; if
+  that fails, the class stays and the retry tries both again.
   UnlockEd stores no Kolibri passwords. A resident's account is created as
   `ue<user ID>`, with Identifier `unlocked:<login identity>`, and the
   service changes only learner accounts carrying that Identifier. An
