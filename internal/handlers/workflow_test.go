@@ -1331,6 +1331,89 @@ func TestFailedOperationCanBeDismissed(t *testing.T) {
 	}
 }
 
+// TestDismissedSuspensionKeepsTheEnrollment: dismissing a failed suspension
+// of one resident's enrollment records it as the platform kept it, wanted
+// and active, so the resident can be enrolled again and the worker leaves
+// it alone.
+func TestDismissedSuspensionKeepsTheEnrollment(t *testing.T) {
+	f := newFixture(t)
+	allocation := f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.lms.duringCall = func(op providers.Operation) {
+		if op == providers.OpCreateEnrollment {
+			f.lms.duringCall = nil
+			f.setAllocationEnabled(allocation, false)
+		}
+	}
+	if code, _, _ := f.enroll(101, "5"); code != http.StatusBadRequest {
+		t.Fatal("enrollment not refused", code)
+	}
+	f.lms.failChange = true
+	w := f.worker()
+	w.ProcessOne(context.Background())
+	var op models.CourseOperation
+	f.db.Where("action='suspend' AND user_id=101").Take(&op)
+	if op.Status != "failed" {
+		t.Fatalf("%+v", op)
+	}
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/operations/"+itoa(op.ID)+"/dismiss", nil)
+	a := f.lmsAssignment(101, "5")
+	if a.Desired != "active" || a.Observed != "active" || f.lms.state(a.EnrollmentID) != "active" {
+		t.Fatalf("a dismissed suspension left %+v, lms=%q", a, f.lms.state(a.EnrollmentID))
+	}
+	f.lms.failChange = false
+	changes := f.lms.changes
+	f.db.Exec("UPDATE lms_course_operations SET next_at=now()-interval '1 hour'")
+	if w.ProcessOne(context.Background()) || f.lms.changes != changes {
+		t.Fatal("the worker tried a dismissed suspension again")
+	}
+	f.setAllocationEnabled(allocation, true)
+	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
+		t.Fatal("resident can't be enrolled again after a dismissed suspension:", msg)
+	}
+	if a := f.lmsAssignment(101, "5"); a.Desired != "active" || a.Observed != "active" {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// TestFailedWithdrawalIsRecheckedLater: a withdrawn course's suspension
+// that ran out of retries is queued again by the sweep's re-check, and
+// closes the enrollment once the platform takes the change.
+func TestFailedWithdrawalIsRecheckedLater(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
+		t.Fatal(msg)
+	}
+	f.lms.failChange = true
+	f.withdraw("5")
+	w := f.worker()
+	for range 5 {
+		f.db.Exec("UPDATE lms_course_operations SET next_at=now()-interval '1 hour'")
+		w.ProcessOne(context.Background())
+	}
+	spent := "action='suspend' AND user_id=0 AND status='failed' AND attempts=5"
+	if f.count("lms_course_operations", spent) != 1 {
+		t.Fatal("suspension didn't run out of retries")
+	}
+	w.Sweep(context.Background())
+	if f.count("lms_course_operations", spent) != 1 {
+		t.Fatal("re-checked before the interval")
+	}
+	f.lms.failChange = false
+	f.db.Exec("UPDATE lms_course_operations SET updated_at=now()-interval '1 hour'")
+	w.Sweep(context.Background())
+	if f.count("lms_course_operations", "action='suspend' AND user_id=0 AND status='pending' AND recheck AND attempts=0") != 1 {
+		t.Fatal("failed suspension not queued for a re-check")
+	}
+	w.ProcessOne(context.Background())
+	a := f.lmsAssignment(101, "5")
+	if f.count("lms_course_operations", "action='suspend' AND user_id=0 AND status='confirmed'") != 1 || a.Observed != "inactive" || f.lms.state(a.EnrollmentID) != "inactive" {
+		t.Fatalf("re-check didn't close the enrollment: %+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	}
+}
+
 // TestDismissKeepsAnotherQueuedResume checks dismissing an older failed
 // resume doesn't undo a newer one still queued.
 func TestDismissKeepsAnotherQueuedResume(t *testing.T) {

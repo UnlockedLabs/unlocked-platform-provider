@@ -100,11 +100,13 @@ func ResumeCourseAccess(ctx context.Context, db *database.DB, provider, facility
 
 // DismissCourseOperation stops a failed operation for one resident that
 // staff have given up on. note says why on its row; the platform is left as
-// it is. A dismissed resume returns the resident's course to suspended, so
-// it can be resumed again, unless another resume of it is queued. A
-// course-wide suspension can't be dismissed: the sweep re-checks a withdrawn
-// course only through it. Nor can a move to the restriction role, which
-// would leave the resident's enrollment unrestricted.
+// it is, and so is the record of it, unless another operation of the same
+// kind is queued: a dismissed resume returns the resident's course to
+// suspended, so it can be resumed again, and a dismissed suspension to
+// wanted, so it can be enrolled or suspended again. A course-wide
+// suspension can't be dismissed: the sweep re-checks a withdrawn course
+// only through it. Nor can a move to the restriction role, which would
+// leave the resident's enrollment unrestricted.
 func DismissCourseOperation(ctx context.Context, db *database.DB, provider, facility, actor, id uint, note string) error {
 	return db.InScope(ctx, provider, facility, func(q *database.Queries) error {
 		o, found, err := q.FailedOperation(provider, facility, id)
@@ -129,14 +131,27 @@ func DismissCourseOperation(ctx context.Context, db *database.DB, provider, faci
 		} else if !cancelled {
 			return database.Refuse(database.ErrOperationRetrying)
 		}
-		if o.Action != "resume" {
+		if o.Action != "resume" && o.Action != "suspend" {
 			return nil
 		}
-		queued, err := q.CountOpenOperations(provider, facility, o.UserID, o.CourseID, "resume", o.ID)
+		queued, err := q.CountOpenOperations(provider, facility, o.UserID, o.CourseID, o.Action, o.ID)
 		if err != nil || queued > 0 {
 			return err
 		}
-		return q.SetAssignments(database.AssignmentSel{Provider: provider, Facility: facility, Course: o.CourseID, User: o.UserID, Desired: "active", Observed: "inactive"}, "inactive", "")
+		mine := database.AssignmentSel{Provider: provider, Facility: facility, Course: o.CourseID, User: o.UserID}
+		if o.Action == "resume" {
+			mine.Desired, mine.Observed = "active", "inactive"
+			return q.SetAssignments(mine, "inactive", "")
+		}
+		// The platform kept the enrollment the suspension was to close.
+		mine.Desired = "inactive"
+		for _, kept := range []string{"active", "invited"} {
+			mine.Observed = kept
+			if err := q.SetAssignments(mine, "active", ""); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
