@@ -15,7 +15,7 @@ type SetupCheck = providers.SetupCheck
 
 // CheckSetup only issues GET requests. Role permission reports don't prove
 // token write scopes or resident SSO.
-func (c *Client) CheckSetup(ctx context.Context, authProvider string) []SetupCheck {
+func (c *Client) CheckSetup(ctx context.Context, authProvider, idpEntityID string) []SetupCheck {
 	checks := []SetupCheck{}
 	add := func(id, label, status, message string) {
 		checks = append(checks, SetupCheck{ID: id, Label: label, Status: status, Message: message})
@@ -72,11 +72,17 @@ func (c *Client) CheckSetup(ctx context.Context, authProvider string) []SetupChe
 	} else {
 		raw, code, e = c.requestJSON(ctx, "GET", "/api/v1/accounts/"+c.account+"/authentication_providers/"+authProvider, nil)
 		var provider struct {
-			ID   json.Number `json:"id"`
-			Type string      `json:"auth_type"`
+			ID     json.Number `json:"id"`
+			Type   string      `json:"auth_type"`
+			Entity string      `json:"idp_entity_id"`
 		}
 		if e != nil || code != 200 || json.Unmarshal(raw, &provider) != nil || provider.ID.String() != authProvider || provider.Type != "saml" {
 			add("sign_in_provider", "Canvas sign-in provider", "fail", "UnlockEd's SAML sign-in provider wasn't found in this Canvas account. Set up resident sign-in again on this platform's Platform Setup page.")
+		} else if idpEntityID != "" && provider.Entity != idpEntityID {
+			// UnlockEd's entity ID follows its address unless
+			// SAML_IDP_ENTITY_ID fixes it, so a move to a new address
+			// leaves Canvas expecting the old name.
+			add("sign_in_provider", "Canvas sign-in provider", "fail", "Canvas's sign-in provider expects UnlockEd as "+provider.Entity+", but UnlockEd now signs in as "+idpEntityID+". Set up resident sign-in again on this platform's Platform Setup page.")
 		} else {
 			add("sign_in_provider", "Canvas sign-in provider", "pass", "UnlockEd's SAML sign-in provider is set up in Canvas. Resident sign-in has not been exercised.")
 		}

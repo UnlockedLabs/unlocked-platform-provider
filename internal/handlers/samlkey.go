@@ -51,6 +51,10 @@ func LoadOrCreateSAMLKey(ctx context.Context, store *database.DB, appKey string)
 // key changed, or the row was altered.
 var errSAMLKeyUnreadable = errors.New("the stored SAML signing key can't be read with this deployment's APP_KEY")
 
+// SAMLKeyUnreadable reports whether LoadOrCreateSAMLKey failed because the
+// stored key doesn't open with APP_KEY.
+func SAMLKeyUnreadable(err error) bool { return errors.Is(err, errSAMLKeyUnreadable) }
+
 func loadOrCreateSAMLKey(ctx context.Context, store *database.DB, appKey string) (SAMLConfig, error) {
 	if appKey == "" {
 		return SAMLConfig{}, errors.New("APP_KEY is required to protect the SAML signing key")

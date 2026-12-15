@@ -11,12 +11,20 @@ import (
 )
 
 func TestSetupCheckIsReadOnlyAndDoesNotClaimWriteOrSSOProof(t *testing.T) {
+	const idp = "https://unlocked.test/saml"
 	for _, tc := range []struct {
 		name       string
 		code       int
 		permission bool
 		tools      string
-	}{{"valid", 200, true, "[]"}, {"denied credential", 401, true, "[]"}, {"missing permission", 200, false, "[]"}, {"invite tool installed", 200, true, `[{"name":"Zoom"}]`}} {
+		entity     string
+	}{
+		{"valid", 200, true, "[]", idp},
+		{"denied credential", 401, true, "[]", idp},
+		{"missing permission", 200, false, "[]", idp},
+		{"invite tool installed", 200, true, `[{"name":"Zoom"}]`, idp},
+		{"UnlockEd's entity ID changed", 200, true, "[]", "https://old.unlocked.test/saml"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +53,7 @@ func TestSetupCheckIsReadOnlyAndDoesNotClaimWriteOrSSOProof(t *testing.T) {
 						_, _ = fmt.Fprint(w, `[]`)
 					}
 				case "/api/v1/accounts/1/authentication_providers/3":
-					_, _ = fmt.Fprint(w, `{"id":3,"auth_type":"saml"}`)
+					_, _ = fmt.Fprintf(w, `{"id":3,"auth_type":"saml","idp_entity_id":%q}`, tc.entity)
 				default:
 					t.Error("unexpected setup request", r.URL.Path)
 					w.WriteHeader(404)
@@ -53,7 +61,7 @@ func TestSetupCheckIsReadOnlyAndDoesNotClaimWriteOrSSOProof(t *testing.T) {
 			}))
 			defer server.Close()
 			client, _ := NewClient(server.URL, "secret-fixture", "1", server.Client().Transport)
-			checks := client.CheckSetup(context.Background(), "3")
+			checks := client.CheckSetup(context.Background(), "3", idp)
 			raw, _ := json.Marshal(checks)
 			if strings.Contains(string(raw), "secret-fixture") {
 				t.Fatal("setup results leaked a credential")
@@ -70,7 +78,7 @@ func TestSetupCheckIsReadOnlyAndDoesNotClaimWriteOrSSOProof(t *testing.T) {
 				}
 			}
 			wantFailures := 0
-			if !tc.permission || tc.tools != "[]" {
+			if !tc.permission || tc.tools != "[]" || tc.entity != idp {
 				wantFailures = 1
 			}
 			if tc.code == 401 {
@@ -79,6 +87,9 @@ func TestSetupCheckIsReadOnlyAndDoesNotClaimWriteOrSSOProof(t *testing.T) {
 				}
 			} else if untested != 2 || manual != 1 || failures != wantFailures {
 				t.Fatal(checks)
+			}
+			if tc.entity != idp && !strings.Contains(string(raw), "expects UnlockEd as "+tc.entity) {
+				t.Fatal("old entity ID not named", string(raw))
 			}
 			if tc.tools != "[]" && !strings.Contains(string(raw), "Zoom (conference)") {
 				t.Fatal("installed tool not named", string(raw))

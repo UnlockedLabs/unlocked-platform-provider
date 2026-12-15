@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"encoding/xml"
@@ -211,6 +212,20 @@ func TestPlatformStartedLaunch(t *testing.T) {
 	impostor := signingSP(t)
 	impostor.IDPMetadata = idpMeta
 	refusedSignIn(impostor)
+	// With the right key but only an expired copy of its certificate on
+	// file, the request is refused too: crewjam doesn't check the dates.
+	var current string
+	if err := f.owner.QueryRow(`SELECT signing_certificates FROM provider.lms_saml_service_providers WHERE provider_id=2`).Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	lapsed := &x509.Certificate{SerialNumber: big.NewInt(3), Subject: pkix.Name{CommonName: "platform"}, NotBefore: time.Now().Add(-48 * time.Hour), NotAfter: time.Now().Add(-time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, lapsed, lapsed, platform.Key.Public(), platform.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET signing_certificates=$1 WHERE provider_id=2`, base64.StdEncoding.EncodeToString(der))
+	refusedSignIn(platform)
+	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET signing_certificates=$1 WHERE provider_id=2`, current)
 
 	all := []string{"GED_ACADEMY", "MATH_ACADEMY"}
 	if got := signIn(); got.Course != "MATH_ACADEMY" || !slices.Equal(got.Courses, all) {

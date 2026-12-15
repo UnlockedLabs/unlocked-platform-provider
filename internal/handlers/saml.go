@@ -102,6 +102,7 @@ func (s *server) identityProvider() (*saml.IdentityProvider, error) {
 		// Essential Ed, a login name for Canvas.
 		NameIDFormats:           []saml.NameIDFormat{saml.EmailAddressNameIDFormat, saml.UnspecifiedNameIDFormat},
 		ServiceProviderProvider: spDirectory{store: s.store},
+		AssertionMaker:          noAddressAssertions{},
 		// SAML's bindings limit relay state to 80 bytes; a longer one is
 		// refused here rather than truncated by a platform.
 		LimitRelayStateLength: true,
@@ -115,6 +116,30 @@ func (s *server) identityProvider() (*saml.IdentityProvider, error) {
 			http.Error(w, http.StatusText(status), status)
 		},
 	}, nil
+}
+
+// noAddressAssertions makes crewjam's assertion without the client address
+// it copies from the request: behind core that's core's own internal
+// address, which platforms and the resident's browser have no use for.
+type noAddressAssertions struct{}
+
+func (noAddressAssertions) MakeAssertion(req *saml.IdpAuthnRequest, session *saml.Session) error {
+	if err := (saml.DefaultAssertionMaker{}).MakeAssertion(req, session); err != nil {
+		return err
+	}
+	if a := req.Assertion; a != nil {
+		if a.Subject != nil {
+			for i := range a.Subject.SubjectConfirmations {
+				if d := a.Subject.SubjectConfirmations[i].SubjectConfirmationData; d != nil {
+					d.Address = ""
+				}
+			}
+		}
+		for i := range a.AuthnStatements {
+			a.AuthnStatements[i].SubjectLocality = nil
+		}
+	}
+	return nil
 }
 
 // samlReplayCache records answered sign-in requests in
@@ -144,10 +169,14 @@ func (d spDirectory) GetServiceProvider(r *http.Request, entityID string) (*saml
 		return nil, os.ErrNotExist
 	}
 	yes := true
-	// A platform whose signing certificate is known must sign its requests.
+	// A platform whose signing certificate is known must sign its requests,
+	// with a certificate that hasn't expired.
 	var signed *bool
-	keys := spKeyDescriptors(sp)
-	if len(keys) > 0 {
+	keys := spKeyDescriptors(sp, time.Now())
+	if sp.SigningCertificates != "" {
+		if len(keys) == 0 {
+			return nil, errors.New(sp.EntityID + "'s signing certificates have expired")
+		}
 		signed = &yes
 	}
 	return &saml.EntityDescriptor{

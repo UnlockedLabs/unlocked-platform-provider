@@ -85,8 +85,15 @@ func TestSAMLSigningKeyIsTheDeploymentsOwn(t *testing.T) {
 
 	// Another APP_KEY can't open it, and nothing is replaced.
 	wrong, err := LoadOrCreateSAMLKey(ctx, database.NewDB(db, locks), "another-app-key")
-	if err == nil || wrong.Key != nil || !strings.Contains(wrong.Problem, "APP_KEY") {
+	if err == nil || wrong.Key != nil || !strings.Contains(wrong.Problem, "APP_KEY") || !SAMLKeyUnreadable(err) {
 		t.Fatal("opened with the wrong APP_KEY", wrong, err)
+	}
+	// Only that keeps the service starting without SAML; a database that
+	// can't be read stops it.
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := LoadOrCreateSAMLKey(gone, database.NewDB(db, locks), testAppKey); err == nil || SAMLKeyUnreadable(err) {
+		t.Fatal("a database failure read as the wrong APP_KEY", err)
 	}
 	_ = owner.QueryRow(`SELECT count(*) FROM provider.lms_saml_signing_keys`).Scan(&rows)
 	if rows != 1 {
@@ -180,6 +187,10 @@ func TestResidentLaunchPostsASignedAssertion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// It doesn't carry the resident's network address.
+	if bytes.Contains(raw, []byte("Address=")) || bytes.Contains(raw, []byte("SubjectLocality")) {
+		t.Fatal("assertion names the client address", string(raw))
+	}
 
 	// The platform accepts it: signed by the published key, for its entity
 	// ID and ACS, about Resident One.
@@ -244,6 +255,16 @@ func TestResidentLaunchPostsASignedAssertion(t *testing.T) {
 	f.refused(&residentTwo, "GET", launch, nil, "This course has not been approved and assigned to you")
 
 	f.refused(warden, "GET", launch, nil, "Resident launch only")
+
+	// When sign-in is off, the resident isn't shown the deployment settings
+	// staff are.
+	f.cfg.SAML = SAMLConfig{Problem: "UnlockEd's stored SAML signing key can't be read with this deployment's APP_KEY."}
+	f.h = Handler(f.cfg)
+	f.refused(residentOne, "GET", launch, nil, "Sign-in to this platform isn't available right now. Ask staff to check its setup.")
+	f.cfg.SAML, f.cfg.AppURL = keys, ""
+	f.h = Handler(f.cfg)
+	f.refused(residentOne, "GET", launch, nil, "Sign-in to this platform isn't available right now. Ask staff to check its setup.")
+	f.refused(central, "GET", "/api/platform-provider/saml/metadata", nil, "SAML sign-in needs UnlockEd's public address (APP_URL)")
 }
 
 func xmlUnmarshal(s string, v any) error { return xml.Unmarshal([]byte(s), v) }

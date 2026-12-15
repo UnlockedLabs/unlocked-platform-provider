@@ -155,9 +155,19 @@ func (s *server) refreshSPMetadata(ctx context.Context) {
 	}
 }
 
-func spKeyDescriptors(sp models.SAMLServiceProvider) []saml.KeyDescriptor {
+// spKeyDescriptors are the platform's signing certificates not expired at
+// now. crewjam doesn't check a certificate's dates on a redirect-signed
+// request, so an expired one is left out here.
+func spKeyDescriptors(sp models.SAMLServiceProvider, now time.Time) []saml.KeyDescriptor {
 	keys := []saml.KeyDescriptor{}
 	for _, c := range strings.Fields(sp.SigningCertificates) {
+		der, err := base64.StdEncoding.DecodeString(c)
+		if err != nil {
+			continue
+		}
+		if cert, err := x509.ParseCertificate(der); err != nil || !now.Before(cert.NotAfter) {
+			continue
+		}
 		keys = append(keys, saml.KeyDescriptor{Use: "signing", KeyInfo: saml.KeyInfo{X509Data: saml.X509Data{X509Certificates: []saml.X509Certificate{{Data: c}}}}})
 	}
 	return keys

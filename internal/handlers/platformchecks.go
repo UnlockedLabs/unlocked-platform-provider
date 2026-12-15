@@ -15,6 +15,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
 )
 
 const (
@@ -94,6 +95,11 @@ func (s *server) platformChecks(ctx context.Context, p models.Platform) ([]provi
 			return nil, err
 		}
 		options[providers.MappedOrgUnitsOption] = strings.Join(units, ",")
+	}
+	if registrar {
+		if idp, err := s.identityProvider(); err == nil {
+			options[canvas.OptionIdPEntityID] = idp.MetadataURL.String()
+		}
 	}
 	result, err := c.CheckConfiguration(ctx, providers.SetupRequest{Options: options})
 	if err != nil {

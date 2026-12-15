@@ -21,6 +21,7 @@ var ruleMessages = map[error]string{
 	database.ErrAccountLinkedElsewhere:    "LMS account link is ambiguous; review resident account links before enrolling",
 	database.ErrAccountLinkChanged:        "LMS account link changed; retry ending access",
 	database.ErrAccountLinkUnreconciled:   "LMS account link must be reconciled before releasing this seat",
+	database.ErrAccountShared:             "Your account on this platform is also linked to another resident. Ask staff to fix the account links.",
 	database.ErrAgreementRequired:         "Select the agreement that funds this allocation",
 	database.ErrAgreementOtherPlatform:    "Choose an agreement for this platform",
 	database.ErrAgreementMoved:            "An existing agreement cannot be moved to another platform",

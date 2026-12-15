@@ -181,8 +181,10 @@ func (s *server) launchChoice(r *http.Request, provider uint, courses []string) 
 // samlReady reports why residents at facility f can't yet open courses on p
 // through sp, or nil when they can.
 func (s *server) samlReady(ctx context.Context, p models.Platform, sp models.SAMLServiceProvider, f uint) error {
+	// Why sign-in is off names the deployment's settings (APP_KEY, APP_URL),
+	// which are for staff: Platform Setup shows it, a resident gets this.
 	if _, err := s.identityProvider(); err != nil {
-		return err
+		return fail("Sign-in to this platform isn't available right now. Ask staff to check its setup.")
 	}
 	conn, err := s.connector(p, providers.OpListCourses)
 	if err != nil {

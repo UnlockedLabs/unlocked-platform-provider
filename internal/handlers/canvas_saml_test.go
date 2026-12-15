@@ -336,6 +336,11 @@ func TestCanvasSAMLSignIn(t *testing.T) {
 	if moves != 1 {
 		t.Fatal("moved again:", moves)
 	}
+
+	// An old link gives Resident Two the same Canvas account: neither is
+	// signed in as it until staff fix the links.
+	coreExec(t, f.owner, `INSERT INTO provider.provider_user_mappings(user_id,provider_platform_id,external_user_id,external_username,external_login_id) VALUES (102,1,'500','residenttwo','600')`)
+	f.refused(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch", nil, "Your account on this platform is also linked to another resident. Ask staff to fix the account links.")
 }
 
 // TestCanvasLaunchWaitsForSignInSetup checks a Canvas resident is told staff

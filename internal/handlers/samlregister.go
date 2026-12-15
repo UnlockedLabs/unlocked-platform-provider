@@ -183,7 +183,7 @@ func (s *server) bindSAMLLogin(ctx context.Context, p models.Platform, conn prov
 	if !ok {
 		return "", nil
 	}
-	account, found, err := s.store.GetResidentAccount(ctx, p.ID, res.ID)
+	account, found, err := s.store.GetSignInAccount(ctx, p.ID, res.ID)
 	if err != nil {
 		return "", err
 	}

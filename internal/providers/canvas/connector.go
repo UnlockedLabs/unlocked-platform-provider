@@ -21,6 +21,9 @@ const (
 	// Reference, that CreateEnrollment enrolls under and that
 	// ChangeEnrollmentState makes an enrollment active under.
 	OptionRestrictionReference = "restriction_reference"
+	// OptionIdPEntityID is UnlockEd's SAML entity ID now, which the setup
+	// check compares with the one Canvas's sign-in provider expects.
+	OptionIdPEntityID = "idp_entity_id"
 )
 
 var operations = []providers.Operation{
@@ -68,7 +71,7 @@ func (a *Adapter) CheckConfiguration(ctx context.Context, r providers.SetupReque
 	if a.client == nil {
 		return nil, a.UnimplementedError(providers.OpCheckConfiguration)
 	}
-	return a.client.CheckSetup(ctx, r.Options[OptionAuthenticationProviderID]), nil
+	return a.client.CheckSetup(ctx, r.Options[OptionAuthenticationProviderID], r.Options[OptionIdPEntityID]), nil
 }
 
 func (a *Adapter) CreateStudent(ctx context.Context, r providers.StudentRequest) (providers.ProvisionedUser, error) {

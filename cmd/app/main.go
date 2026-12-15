@@ -173,8 +173,15 @@ func platformConfig(ctx context.Context, token, dsn string, origins []string, re
 	if os.Getenv("SAML_IDP_KEY_FILE") != "" || os.Getenv("SAML_IDP_CERT_FILE") != "" {
 		slog.Warn("SAML_IDP_KEY_FILE and SAML_IDP_CERT_FILE are ignored; the SAML signing key is generated and stored in the database")
 	}
+	// Only a key APP_KEY can't open leaves SAML off and the service up, for
+	// staff to see why; any other failure stops startup, so the pod restarts
+	// rather than serving without sign-in.
 	samlKeys, err := handlers.LoadOrCreateSAMLKey(ctx, database.NewDB(gdb, locks), appKey)
 	if err != nil {
+		if !handlers.SAMLKeyUnreadable(err) {
+			closeDB()
+			return handlers.Config{}, nil, fmt.Errorf("SAML signing key: %w", err)
+		}
 		slog.Warn("SAML sign-in is disabled", "error", err)
 	}
 	// SAML_IDP_ENTITY_ID gives the identity provider a permanent name when
