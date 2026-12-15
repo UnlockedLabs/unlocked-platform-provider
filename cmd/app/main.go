@@ -145,6 +145,9 @@ func platformConfig(ctx context.Context, token, dsn string, origins []string, re
 		_ = db.Close()
 		return handlers.Config{}, nil, err
 	}
+	// From here only the status check uses it. With the provider role's
+	// pool and the lock pool, 10 each, a process opens up to 21.
+	db.SetMaxOpenConns(1)
 	gdb, err := database.OpenAs(ctx, dsn, database.Role)
 	if err != nil {
 		_ = db.Close()
