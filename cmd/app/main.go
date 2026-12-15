@@ -112,8 +112,8 @@ func serve(ctx context.Context) error {
 	return server.Serve(ctx, server.Listener{Name: "/api/platform-provider", Server: s})
 }
 
-// work runs the worker: queued suspensions and resumes, the sweeps and
-// sign-in password rotation.
+// work runs the worker: queued suspensions and resumes, the sweeps and the
+// platforms' connection tests.
 func work(ctx context.Context) error {
 	dsn := os.Getenv("PLATFORM_PROVIDER_DSN")
 	if dsn == "" {

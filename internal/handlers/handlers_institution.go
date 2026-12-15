@@ -274,7 +274,9 @@ func (s *server) enroll(ctx context.Context, p models.Platform, conn providers.C
 		message = "Enrolled. The platform adds this course to the resident's account the next time they open a course on it from UnlockEd."
 	}
 	// The platform has enrolled the resident: a client that has gone mustn't
-	// lose the record.
+	// lose the record. If the process stops before this, the request stays
+	// pending and the seat reserved, and nothing finishes it on its own;
+	// enrolling the resident again records it, reusing the reserved seat.
 	return rules.RecordEnrollment(context.WithoutCancel(ctx), s.store, req, actor, plan.Role, result.ID, result.State, message)
 }
 
