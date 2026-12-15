@@ -38,14 +38,17 @@ func (db *DB) CourseHasDecision(ctx context.Context, provider, facility uint, co
 }
 
 // RequeueWithdrawnCourseSuspensions queues again, as a re-check, each
-// withdrawn course's suspension at its current revision confirmed before
-// before, so enrollments made at the platform since are found. Older
-// revisions' suspensions are left alone: the current one covers the course.
+// withdrawn course's suspension at its current revision last finished
+// before before, so enrollments made at the platform since are found. One
+// that failed with no retries left is queued again too: it still closes
+// the enrollments it can. Older revisions' suspensions are left alone: the
+// current one covers the course.
 func (db *DB) RequeueWithdrawnCourseSuspensions(ctx context.Context, before time.Time) error {
 	err := db.WithContext(ctx).Exec(`UPDATE lms_course_operations o SET status='pending', attempts=0, next_at=now(), recheck=true
 		FROM lms_course_policies p
 		WHERE p.decision='withdrawn' AND o.provider_id=p.provider_id AND o.facility_id=p.facility_id AND o.course_id=p.course_id
-		AND o.revision=p.revision AND o.action='suspend' AND o.user_id=0 AND o.status='confirmed' AND o.updated_at < ?`, before).Error
+		AND o.revision=p.revision AND o.action='suspend' AND o.user_id=0
+		AND (o.status='confirmed' OR (o.status='failed' AND o.attempts >= ?)) AND o.updated_at < ?`, maxOperationAttempts, before).Error
 	if err != nil {
 		return newUpdateDBError(err, "course operations")
 	}
