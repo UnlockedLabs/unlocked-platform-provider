@@ -505,3 +505,49 @@ func TestPlatformReadFailureIsNotAUserMessage(t *testing.T) {
 		t.Fatalf("progress got %d %q, want a 500", code, msg)
 	}
 }
+
+// TestAddressChangeClearsSignIn checks a new address for a platform with
+// resident sign-in set up is warned about first, and clears sign-in once
+// confirmed.
+func TestAddressChangeClearsSignIn(t *testing.T) {
+	f := newFixture(t)
+	// Platform 1 is Canvas account 1 at lmsOrigin.
+	f.canvasAccounts(`[{"id":1,"name":"Root","parent_account_id":null}]`)
+	const path = "/api/platform-provider/platforms/1"
+	coreExec(t, f.owner, `INSERT INTO provider.lms_saml_service_providers(provider_id,entity_id,acs_url,actor_id) VALUES (1,'https://lms.example/saml2','https://lms.example/login/saml',9)`)
+	f.setPlatform(1, map[string]any{"external_auth_provider_id": "77"})
+	signIn := func() (int, string, string) {
+		t.Helper()
+		var rows int
+		var auth, base string
+		_ = f.owner.QueryRow(`SELECT count(*) FROM provider.lms_saml_service_providers WHERE provider_id=1`).Scan(&rows)
+		_ = f.owner.QueryRow(`SELECT external_auth_provider_id, base_url FROM provider.provider_platforms WHERE id=1`).Scan(&auth, &base)
+		return rows, auth, base
+	}
+
+	// The same address written another way isn't a change.
+	f.ok(central, "PATCH", path, map[string]any{"name": "Renamed", "base_url": strings.ToUpper(lmsOrigin[:8]) + lmsOrigin[8:] + "/"})
+	if rows, auth, _ := signIn(); rows != 1 || auth != "77" {
+		t.Fatal("sign-in cleared without an address change", rows, auth)
+	}
+
+	// A new one is refused with the warning, and nothing changes.
+	moved := map[string]any{"base_url": "https://ee.example.org"}
+	code, msg, _ := f.call(central, "PATCH", path, moved)
+	want := `Changing the platform address clears resident sign-in for "Renamed". Residents can't open its courses until you enter its new SAML settings and signing certificate in Platform Setup. Get them from the platform's vendor first.`
+	if code != http.StatusConflict || msg != want {
+		t.Fatalf("%d %q", code, msg)
+	}
+	if rows, auth, base := signIn(); rows != 1 || auth != "77" || base != lmsOrigin {
+		t.Fatal("changed before confirming", rows, auth, base)
+	}
+
+	// Confirmed, the address is saved and sign-in cleared together.
+	moved["clear_sign_in"] = true
+	f.ok(central, "PATCH", path, moved)
+	if rows, auth, base := signIn(); rows != 0 || auth != "" || base != "https://ee.example.org" {
+		t.Fatal("not cleared", rows, auth, base)
+	}
+	// With nothing set up, the address changes without a warning.
+	f.ok(central, "PATCH", path, map[string]any{"base_url": lmsOrigin})
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/kolibri"
 )
@@ -38,6 +39,8 @@ type platformInput struct {
 	AccessKey string                         `json:"access_key"`
 	BaseURL   string                         `json:"base_url"`
 	State     string                         `json:"state"`
+	// ClearSignIn confirms a new address may clear resident sign-in.
+	ClearSignIn bool `json:"clear_sign_in"`
 }
 
 func (in *platformInput) clean() {
@@ -367,6 +370,11 @@ func (s *server) handlePlatformUpdate(w http.ResponseWriter, r *http.Request) er
 	if in.AccountID != "" && in.AccountID != existing.AccountID {
 		return fail("A platform's account ID can't be changed")
 	}
+	// Warned before Canvas is asked anything.
+	clearSignIn, err := s.addressClearsSignIn(r.Context(), existing, in)
+	if err != nil {
+		return err
+	}
 	if err := s.recheckAccount(r.Context(), existing, in); err != nil {
 		return err
 	}
@@ -377,7 +385,14 @@ func (s *server) handlePlatformUpdate(w http.ResponseWriter, r *http.Request) er
 		}
 		changes["access_key"] = key
 	}
-	if err := s.store.UpdatePlatform(r.Context(), existing, in.BaseURL, changes); err != nil {
+	update := func() error { return s.store.UpdatePlatform(r.Context(), existing, in.BaseURL, changes, clearSignIn) }
+	if clearSignIn {
+		// Not while sign-in is being set up, which would save it again.
+		err = s.store.TryWithSignOnLock(r.Context(), existing.ID, update)
+	} else {
+		err = update()
+	}
+	if err != nil {
 		return err
 	}
 	s.requestPlatformCheck(r.Context(), existing.ID)
@@ -387,6 +402,33 @@ func (s *server) handlePlatformUpdate(w http.ResponseWriter, r *http.Request) er
 	}
 	writeData(w, http.StatusOK, updated)
 	return nil
+}
+
+// addressClearsSignIn reports whether saving in clears p's resident sign-in.
+// A new address does when sign-in is set up: its SAML settings name the old
+// one. That needs the person's confirmation first, so a save without it is
+// refused with the warning, which the page shows to confirm.
+func (s *server) addressClearsSignIn(ctx context.Context, p models.Platform, in platformInput) (bool, error) {
+	if in.BaseURL == "" || in.BaseURL == normalizeBaseURL(p.BaseURL) {
+		return false, nil
+	}
+	_, found, err := s.store.GetSAMLServiceProvider(ctx, p.ID)
+	if err != nil {
+		return false, err
+	}
+	if !found && p.ExternalAuthProviderID == "" {
+		return false, nil
+	}
+	if in.ClearSignIn {
+		return true, nil
+	}
+	again := "you enter its new SAML settings and signing certificate in Platform Setup. Get them from the platform's vendor first."
+	if c, err := s.connector(p, providers.OpCheckConfiguration); err == nil {
+		if _, registrar := c.(providers.SAMLRegistrar); registrar {
+			again = "you set up resident sign-in again in Platform Setup."
+		}
+	}
+	return false, confirmFirst("Changing the platform address clears resident sign-in for \"" + p.Name + "\". Residents can't open its courses until " + again)
 }
 
 func (s *server) handlePlatformDelete(w http.ResponseWriter, r *http.Request) error {

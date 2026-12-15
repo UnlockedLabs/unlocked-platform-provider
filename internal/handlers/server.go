@@ -211,6 +211,12 @@ func (e userError) Error() string { return string(e) }
 
 func fail(msg string) error { return userError(msg) }
 
+// confirmFirst is a warning the person must confirm before the request is
+// sent again with their confirmation; it is answered as a 409.
+type confirmFirst string
+
+func (e confirmFirst) Error() string { return string(e) }
+
 // pageOr is msg for the page in place of err when err is one for the page,
 // and err itself otherwise, so a database error isn't shown as a refusal.
 func pageOr(err error, msg string) error {
@@ -228,6 +234,10 @@ func pageMessage(err error) (string, int, bool) {
 	var ue userError
 	if errors.As(err, &ue) {
 		return string(ue), http.StatusBadRequest, true
+	}
+	var cf confirmFirst
+	if errors.As(err, &cf) {
+		return string(cf), http.StatusConflict, true
 	}
 	for refusal, msg := range providerMessages {
 		if errors.Is(err, refusal) {

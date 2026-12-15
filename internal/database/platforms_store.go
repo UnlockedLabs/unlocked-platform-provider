@@ -93,12 +93,21 @@ func (db *DB) CreatePlatform(ctx context.Context, p *models.Platform) error {
 
 // UpdatePlatform writes changes to platform p. A new baseURL is checked
 // against the other platforms first; empty leaves the address alone.
-func (db *DB) UpdatePlatform(ctx context.Context, p models.Platform, baseURL string, changes map[string]any) error {
+// UpdatePlatform saves changes to p. With clearSignIn its resident sign-in
+// settings go too, as when its address changes: its SAML settings and the
+// sign-on provider recorded in the LMS.
+func (db *DB) UpdatePlatform(ctx context.Context, p models.Platform, baseURL string, changes map[string]any, clearSignIn bool) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if baseURL != "" {
 			if err := refuseDuplicate(tx, p.ID, baseURL, p.AccountID); err != nil {
 				return err
 			}
+		}
+		if clearSignIn {
+			if err := tx.Where("provider_id = ?", p.ID).Delete(&models.SAMLServiceProvider{}).Error; err != nil {
+				return newDeleteDBError(err, "SAML settings")
+			}
+			changes["external_auth_provider_id"] = ""
 		}
 		if err := tx.Model(&models.Platform{}).Where("id = ?", p.ID).Updates(changes).Error; err != nil {
 			return newUpdateDBError(err, "platform")

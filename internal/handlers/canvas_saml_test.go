@@ -424,3 +424,14 @@ func TestDeletedPlatformReleasesItsSignIn(t *testing.T) {
 	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 50, "public_origin": "https://canvas.state.example"})
 	f.ok(central, "POST", "/api/platform-provider/providers/50/saml/register", nil)
 }
+
+// TestCanvasAddressChangeWarning checks Canvas's warning says to set up
+// resident sign-in again, and comes before Canvas is asked anything.
+func TestCanvasAddressChangeWarning(t *testing.T) {
+	f, _ := canvasSAMLFixture(t)
+	coreExec(t, f.owner, `INSERT INTO provider.lms_saml_service_providers(provider_id,entity_id,acs_url,actor_id) VALUES (1,'http://canvas.state.example/saml2','https://canvas.state.example/login/saml',9)`)
+	code, msg, _ := f.call(central, "PATCH", "/api/platform-provider/platforms/1", map[string]any{"base_url": "https://ee.example.org"})
+	if code != http.StatusConflict || msg != `Changing the platform address clears resident sign-in for "Demo LMS". Residents can't open its courses until you set up resident sign-in again in Platform Setup.` {
+		t.Fatalf("%d %q", code, msg)
+	}
+}
