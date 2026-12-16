@@ -35,7 +35,9 @@ func (db *DB) GetInstitution(ctx context.Context, facility uint) (Institution, e
 	if err := tx.Where("facility_id=? AND role=? AND deactivated_at IS NULL", facility, users.Student).Order("name_last,name_first").Find(&out.Residents).Error; err != nil {
 		return out, newGetRecordsDBError(err, "residents")
 	}
-	if err := tx.Table("lms_seat_assignments s").Select("s.user_id,a.provider_id,s.status,s.end_error,s.end_retry_at").Joins("JOIN lms_allocations a ON a.id=s.allocation_id").Where("a.facility_id=?", facility).Scan(&out.Seats).Error; err != nil {
+	// Only seats that still give access: released ones, and ones used up
+	// under a one-resident-per-seat agreement, are history.
+	if err := tx.Table("lms_seat_assignments s").Select("s.user_id,a.provider_id,s.status,s.end_error,s.end_retry_at").Joins("JOIN lms_allocations a ON a.id=s.allocation_id").Where("a.facility_id=? AND s.status NOT IN ?", facility, []string{"released", "consumed"}).Scan(&out.Seats).Error; err != nil {
 		return out, newGetRecordsDBError(err, "seats")
 	}
 	if err := tx.Where("facility_id=?", facility).Order("id DESC").Limit(100).Find(&out.Requests).Error; err != nil {

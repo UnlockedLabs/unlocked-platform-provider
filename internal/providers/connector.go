@@ -57,6 +57,13 @@ func Operations() []Operation {
 	}
 }
 
+// ReadinessChecks is implemented by connectors that name the setup checks a
+// platform must pass before it's ready for residents, including the
+// service's own (such as "enabled"). A test missing one needs attention.
+type ReadinessChecks interface {
+	RequiredChecks() []string
+}
+
 // Connector is the provider contract. SupportedOperations reports implemented
 // methods only; implementing an interface is not proof of capability.
 type Connector interface {

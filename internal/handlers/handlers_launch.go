@@ -58,10 +58,12 @@ func (s *server) handleLaunchConfigSave(w http.ResponseWriter, r *http.Request) 
 	s.requestPlatformCheck(r.Context(), p.ID)
 	// Canvas receives sign-ins at its browser address, so a platform whose
 	// sign-in is already set up is registered again with the new one. The
-	// answer then says how many residents' logins were left to move.
+	// answer then says how many residents' logins were left to move. The
+	// address stays saved when that fails, and Warning says so.
 	view := struct {
 		models.LaunchConfig
-		Logins *providers.SAMLLoginsBound `json:"logins,omitempty"`
+		Logins  *providers.SAMLLoginsBound `json:"logins,omitempty"`
+		Warning string                     `json:"warning,omitempty"`
 	}{LaunchConfig: in}
 	if _, found, e := s.store.GetSAMLServiceProvider(r.Context(), p.ID); e != nil {
 		return e
@@ -71,13 +73,14 @@ func (s *server) handleLaunchConfigSave(w http.ResponseWriter, r *http.Request) 
 				_, logins, e := s.registerSAML(r.Context(), p, in.ActorID)
 				if e != nil {
 					slog.Warn("SAML registration after a browser address change failed", "platform", p.ID, "error", e)
+					view.Warning = "Browser address saved, but resident sign-in couldn't be updated with it. Set up resident sign-in again."
 					var ue userError
 					if errors.As(e, &ue) {
-						return fail("Browser address saved, but resident sign-in couldn't be updated with it: " + string(ue))
+						view.Warning = "Browser address saved, but resident sign-in couldn't be updated with it: " + string(ue)
 					}
-					return fail("Browser address saved, but resident sign-in couldn't be updated with it. Set up resident sign-in again.")
+				} else {
+					view.Logins = &logins
 				}
-				view.Logins = &logins
 			}
 		}
 	}

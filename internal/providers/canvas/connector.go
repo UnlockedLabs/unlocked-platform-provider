@@ -67,6 +67,12 @@ func (a *Adapter) SupportedOperations() []providers.Operation {
 	return append([]providers.Operation{}, operations...)
 }
 
+// RequiredChecks are the setup checks the platform must pass before it's
+// ready for residents.
+func (a *Adapter) RequiredChecks() []string {
+	return []string{"enabled", "sso_registration", "browser_origin", "account", "courses", "permissions", "sign_in_provider", "invite_tools"}
+}
+
 func (a *Adapter) CheckConfiguration(ctx context.Context, r providers.SetupRequest) ([]providers.SetupCheck, error) {
 	if a.client == nil {
 		return nil, a.UnimplementedError(providers.OpCheckConfiguration)

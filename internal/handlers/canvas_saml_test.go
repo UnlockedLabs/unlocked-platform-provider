@@ -214,13 +214,19 @@ func TestCanvasSAMLSignIn(t *testing.T) {
 		t.Fatal("sign-in check after setup:", got)
 	}
 
-	// An address Canvas doesn't take sign-ins at, such as a typo, is refused
-	// before Canvas is changed: residents' signed sign-ins would go there.
+	// An address Canvas doesn't take sign-ins at, such as a typo, is saved
+	// with a warning, but Canvas isn't changed: residents' signed sign-ins
+	// would go there.
 	cv.mu.Lock()
 	before := cv.updates
 	cv.mu.Unlock()
-	f.refused(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://canvas.stat.example"},
-		"Browser address saved, but resident sign-in couldn't be updated with it: Canvas's SAML settings send residents' sign-ins to https://canvas.state.example/login/saml, not https://canvas.stat.example/login/saml. Save the resident browser address Canvas uses, then set up resident sign-in again")
+	var warned struct {
+		Warning string `json:"warning"`
+	}
+	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://canvas.stat.example"}), &warned)
+	if want := "Browser address saved, but resident sign-in couldn't be updated with it: Canvas's SAML settings send residents' sign-ins to https://canvas.state.example/login/saml, not https://canvas.stat.example/login/saml. Save the resident browser address Canvas uses, then set up resident sign-in again"; warned.Warning != want {
+		t.Fatalf("warning %q, want %q", warned.Warning, want)
+	}
 	cv.mu.Lock()
 	after := cv.updates
 	cv.mu.Unlock()

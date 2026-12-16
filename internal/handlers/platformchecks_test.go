@@ -181,6 +181,39 @@ func TestWarningIsInTheOverallStatus(t *testing.T) {
 	}
 }
 
+// readyLMS is a connector that names its required checks.
+type readyLMS struct {
+	fakeLMS
+	required []string
+}
+
+func (r *readyLMS) RequiredChecks() []string { return r.required }
+
+// TestRequiredChecksMustPass checks a platform isn't ready when one of its
+// connector's required checks is missing or didn't pass, and that a test
+// that already failed is left as it is.
+func TestRequiredChecksMustPass(t *testing.T) {
+	c := &readyLMS{required: []string{"enabled", "users"}}
+	check := func(id, status string) providers.SetupCheck { return providers.SetupCheck{ID: id, Status: status} }
+	if got := checksStatus(withRequiredChecks(c, []providers.SetupCheck{check("enabled", "pass"), check("users", "pass")})); got != "checks_passed" {
+		t.Fatalf("every required check passed: %s", got)
+	}
+	missing := withRequiredChecks(c, []providers.SetupCheck{check("enabled", "pass")})
+	if checksStatus(missing) != "needs_attention" || missing[len(missing)-1].ID != "users" {
+		t.Fatalf("a required check missing: %+v", missing)
+	}
+	if got := checksStatus(withRequiredChecks(c, []providers.SetupCheck{check("enabled", "pass"), check("users", "warn")})); got != "needs_attention" {
+		t.Fatalf("a required check warned: %s", got)
+	}
+	failed := []providers.SetupCheck{check("connector", "fail")}
+	if got := withRequiredChecks(c, failed); len(got) != 1 {
+		t.Fatalf("an already failed test changed: %+v", got)
+	}
+	if got := checksStatus(withRequiredChecks(&fakeLMS{}, nil)); got != "checks_passed" {
+		t.Fatalf("a connector without required checks: %s", got)
+	}
+}
+
 // TestOneCheckOfAPlatformAtATime checks a platform being tested isn't tested
 // again at the same moment, by a second worker or from the page, and that a
 // worker that listed it before another's test finished doesn't repeat it.

@@ -480,6 +480,25 @@ func (f *fixture) refused(claims *identity.Claims, method, path string, body any
 	}
 }
 
+// fieldRefused checks a form is refused with want as the error of each named
+// field.
+func (f *fixture) fieldRefused(claims *identity.Claims, method, path string, body any, want string, fields ...string) {
+	f.t.Helper()
+	code, _, data := f.call(claims, method, path, body)
+	var out struct {
+		FieldErrors map[string]string `json:"field_errors"`
+	}
+	_ = json.Unmarshal(data, &out)
+	if code != http.StatusBadRequest {
+		f.t.Fatalf("%s %s: got %d, want 400 with field errors", method, path, code)
+	}
+	for _, field := range fields {
+		if out.FieldErrors[field] != want {
+			f.t.Errorf("%s %s: %s error %q, want %q", method, path, field, out.FieldErrors[field], want)
+		}
+	}
+}
+
 func day(offset int) *time.Time {
 	t := time.Now().UTC().Truncate(time.Second).AddDate(0, 0, offset)
 	return &t

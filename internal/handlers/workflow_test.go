@@ -66,8 +66,8 @@ func TestSubscriptionSharesPurchasedLimitAcrossInstitutions(t *testing.T) {
 
 func TestSubscriptionVerificationRequiresTermCoverageAndConfirmation(t *testing.T) {
 	f := newFixture(t)
-	f.refused(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 1, "product": "Courses", "quantity": 1, "policy": "non_reusable"},
-		"Confirm the vendor terms and provide agreement dates and covered facilities before selecting a verified policy")
+	f.fieldRefused(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 1, "product": "Courses", "quantity": 1, "policy": "non_reusable"},
+		"Confirm that the rules were checked against vendor evidence.", "vendor_confirmed")
 	f.refused(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 99, "product": "Courses", "quantity": 1}, "Platform not found")
 	f.ok(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 1, "product": "Courses", "quantity": 1})
 }
@@ -902,6 +902,13 @@ func TestInstitutionView(t *testing.T) {
 	}
 	if _, leaked := out.Residents[0]["kratos_id"]; leaked {
 		t.Fatal("login identity exposed")
+	}
+	// A seat that no longer gives access isn't listed.
+	coreExec(t, f.owner, "UPDATE provider.lms_seat_assignments SET status='consumed' WHERE user_id=101")
+	out.Seats = nil
+	_ = json.Unmarshal(f.ok(warden, "GET", "/api/platform-provider/institution", nil), &out)
+	if len(out.Seats) != 0 {
+		t.Fatalf("used-up seat listed: %+v", out.Seats)
 	}
 	var access struct {
 		Assignments []map[string]any `json:"assignments"`

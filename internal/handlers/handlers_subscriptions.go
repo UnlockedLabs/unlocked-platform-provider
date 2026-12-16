@@ -119,6 +119,13 @@ func (s *server) handleSubscriptionSave(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return err
 	}
+	// The form shows each field's error where it's entered; validation
+	// below still refuses anything these miss.
+	normalizeSubscription(&in)
+	if fields := subscriptionInputErrors(in, latest); len(fields) > 0 {
+		writeFieldErrors(w, fields)
+		return nil
+	}
 	if e := validateSubscription(&in, latest); e != nil {
 		return e
 	}

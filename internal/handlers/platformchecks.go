@@ -106,7 +106,7 @@ func (s *server) platformChecks(ctx context.Context, p models.Platform) ([]provi
 		add("connector", "Connector and LMS checks", "fail", providerFailed(providers.OpCheckConfiguration, err, "The connector could not complete the setup test. Check the platform's address, credentials and permissions.").Error())
 		return checks, nil
 	}
-	return append(checks, result...), nil
+	return withRequiredChecks(c, append(checks, result...)), nil
 }
 
 // certificateCheck reports on the newest of the platform's saved signing
@@ -163,6 +163,27 @@ func checksStatus(checks []providers.SetupCheck) string {
 		}
 	}
 	return status
+}
+
+// withRequiredChecks fails each of the connector's required checks that
+// didn't pass, so the test needs attention and says why. A test that already
+// failed is left alone, since a required check is often skipped after a
+// failure.
+func withRequiredChecks(c providers.Connector, checks []providers.SetupCheck) []providers.SetupCheck {
+	r, ok := c.(providers.ReadinessChecks)
+	if !ok || checksStatus(checks) == "needs_attention" {
+		return checks
+	}
+	for _, id := range r.RequiredChecks() {
+		i := slices.IndexFunc(checks, func(c providers.SetupCheck) bool { return c.ID == id })
+		switch {
+		case i < 0:
+			checks = append(checks, providers.SetupCheck{ID: id, Label: "Required check", Status: "fail", Message: "This required check didn't run. Test again, and contact support if it continues."})
+		case checks[i].Status != "pass":
+			checks[i].Status = "fail"
+		}
+	}
+	return checks
 }
 
 // errCheckNotDue is a worker's test that another test, run since the

@@ -75,7 +75,7 @@ func TestVerificationDateIsTodayWhereTheAgreementApplies(t *testing.T) {
 		}
 	}
 	f.ok(central, "PUT", "/api/platform-provider/subscriptions", agreement(1))
-	f.refused(central, "PUT", "/api/platform-provider/subscriptions", agreement(2), "Verification date cannot be in the future")
+	f.fieldRefused(central, "PUT", "/api/platform-provider/subscriptions", agreement(2), "Verification date cannot be in the future.", "verified_on")
 }
 
 // TestDatesAreCalendarDays checks agreement dates are saved and returned as

@@ -307,6 +307,15 @@ func writeError(w http.ResponseWriter, code int, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"message": message, "data": nil})
 }
 
+// writeFieldErrors refuses a form with an error for each field that needs
+// correcting, keyed by the field's JSON name.
+func writeFieldErrors(w http.ResponseWriter, fields map[string]string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusBadRequest)
+	_ = json.NewEncoder(w).Encode(map[string]any{"message": "Correct the highlighted fields.", "data": map[string]any{"field_errors": fields}})
+}
+
 func decode(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
 	return json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v) == nil
 }

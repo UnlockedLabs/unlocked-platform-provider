@@ -381,8 +381,8 @@ func TestVerifiedAgreementNeedsItsDetails(t *testing.T) {
 		"vendor_confirmed": true, "starts_at": day(-30), "ends_at": day(300), "covered_facility_ids": []uint{1},
 		"customer_reference": "CUST-1",
 	}
-	f.refused(central, "PUT", "/api/platform-provider/subscriptions", sub,
-		"A confirmed seat policy needs its agreement details. Fill in: Contract or order number, Vendor counting rules, Vendor reassignment rules, Contract evidence, Vendor rules verified on")
+	f.fieldRefused(central, "PUT", "/api/platform-provider/subscriptions", sub, "Required for a confirmed seat policy.",
+		"contract_reference", "counting_rules", "reassignment_rules", "evidence_reference", "verified_on")
 	var out struct {
 		FieldErrors map[string]string `json:"field_errors"`
 	}
@@ -437,7 +437,7 @@ func TestSetupCheckReadsTheFormAsSaveDoes(t *testing.T) {
 // allocation's.
 func TestHugeSeatQuantityIsRefused(t *testing.T) {
 	f := newFixture(t)
-	f.refused(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 1, "product": "Courses", "quantity": 3000000000, "policy": "unverified"}, "Choose a platform and a seat quantity from 0 to 1,000,000")
+	f.fieldRefused(central, "PUT", "/api/platform-provider/subscriptions", map[string]any{"provider_id": 1, "product": "Courses", "quantity": 3000000000, "policy": "unverified"}, "Purchased seats must be 1,000,000 or fewer.", "quantity")
 }
 
 // TestFailedLaunchShowsAPage checks Open course, which the browser opens as
