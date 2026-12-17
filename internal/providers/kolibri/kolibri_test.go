@@ -676,7 +676,7 @@ func TestSignInLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := a.LaunchStudent(ctx, providers.LaunchRequest{StudentID: created.ID, CourseID: class1, Options: providers.ProviderOptions{OptionBrowserOrigin: "http://127.0.0.1:8000/"}})
+	got, err := a.LaunchStudent(ctx, providers.LaunchRequest{StudentID: created.ID, CourseID: class1, Options: providers.ProviderOptions{providers.BrowserOriginOption: "http://127.0.0.1:8000/"}})
 	if err != nil || got.SignIn == nil {
 		t.Fatal(got, err)
 	}
@@ -696,29 +696,19 @@ func TestSignInLaunch(t *testing.T) {
 	// The next launch replaces the password; until then the session the
 	// form started keeps working.
 	used := fields["password"]
-	again, err := a.LaunchStudent(ctx, providers.LaunchRequest{StudentID: created.ID, Options: providers.ProviderOptions{OptionBrowserOrigin: "https://kolibri.example"}})
+	again, err := a.LaunchStudent(ctx, providers.LaunchRequest{StudentID: created.ID, Options: providers.ProviderOptions{providers.BrowserOriginOption: "https://kolibri.example"}})
 	if err != nil || again.SignIn.Fields["password"] == used || mine.Password != again.SignIn.Fields["password"] || again.URL != "https://kolibri.example/learn/#/home" {
 		t.Fatal(again, err)
 	}
 	// The service's own account, a bad address and bad IDs are refused.
 	for _, bad := range []providers.LaunchRequest{
-		{StudentID: f.users[0].ID, Options: providers.ProviderOptions{OptionBrowserOrigin: "https://kolibri.example"}},
-		{StudentID: created.ID, Options: providers.ProviderOptions{OptionBrowserOrigin: "https://kolibri.example/sub"}},
-		{StudentID: created.ID, CourseID: "../x", Options: providers.ProviderOptions{OptionBrowserOrigin: "https://kolibri.example"}},
+		{StudentID: f.users[0].ID, Options: providers.ProviderOptions{providers.BrowserOriginOption: "https://kolibri.example"}},
+		{StudentID: created.ID, Options: providers.ProviderOptions{providers.BrowserOriginOption: "https://kolibri.example/sub"}},
+		{StudentID: created.ID, CourseID: "../x", Options: providers.ProviderOptions{providers.BrowserOriginOption: "https://kolibri.example"}},
 	} {
 		if _, err := a.LaunchStudent(ctx, bad); err == nil {
 			t.Fatal("accepted", bad)
 		}
-	}
-}
-
-func TestAdapterUnconfigured(t *testing.T) {
-	a := NewAdapter(nil)
-	if len(a.SupportedOperations()) != 0 {
-		t.Fatal("unconfigured adapter advertises operations")
-	}
-	if _, err := a.CreateStudent(context.Background(), student); !errors.Is(err, providers.ErrNotImplemented) {
-		t.Fatal(err)
 	}
 }
 
@@ -750,7 +740,7 @@ func TestAdoptStudent(t *testing.T) {
 	if _, err := c.Enroll(ctx, class1, old.ID); err != nil {
 		t.Fatal(err)
 	}
-	launch, err := NewAdapter(c).LaunchStudent(ctx, providers.LaunchRequest{StudentID: old.ID, Options: providers.ProviderOptions{OptionBrowserOrigin: "https://kolibri.example"}})
+	launch, err := NewAdapter(c).LaunchStudent(ctx, providers.LaunchRequest{StudentID: old.ID, Options: providers.ProviderOptions{providers.BrowserOriginOption: "https://kolibri.example"}})
 	if err != nil || launch.SignIn.Fields["username"] != "lilly.gislason" || launch.SignIn.Fields["password"] != old.Password {
 		t.Fatal(launch, err)
 	}
@@ -841,7 +831,7 @@ func TestSuspendingTheLastClassSignsTheResidentOut(t *testing.T) {
 	}
 	// A learner group isn't a class.
 	f.members[f.id()] = [2]string{u.ID, "g1g1g1g1g1g1g1g1g1g1g1g1g1g1g1g1"}
-	launch, err := NewAdapter(c).LaunchStudent(ctx, providers.LaunchRequest{StudentID: u.ID, CourseID: class1, Options: providers.ProviderOptions{OptionBrowserOrigin: "https://kolibri.example"}})
+	launch, err := NewAdapter(c).LaunchStudent(ctx, providers.LaunchRequest{StudentID: u.ID, CourseID: class1, Options: providers.ProviderOptions{providers.BrowserOriginOption: "https://kolibri.example"}})
 	if err != nil {
 		t.Fatal(err)
 	}

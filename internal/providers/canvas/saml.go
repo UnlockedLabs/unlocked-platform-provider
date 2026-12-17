@@ -57,10 +57,7 @@ func (a *Adapter) SAMLSubject(s providers.SAMLStudent) (providers.SAMLSubject, e
 // as the OpenID Connect provider it replaces, is left alone and a new one is
 // created.
 func (a *Adapter) RegisterSAML(ctx context.Context, r providers.SAMLRegistration) (providers.SAMLRegistered, error) {
-	if a.client == nil {
-		return providers.SAMLRegistered{}, a.UnimplementedError(providers.OpCheckConfiguration)
-	}
-	acs, err := acsURL(r.Options[OptionBrowserOrigin])
+	acs, err := acsURL(r.Options[providers.BrowserOriginOption])
 	if err != nil {
 		return providers.SAMLRegistered{}, err
 	}
@@ -86,9 +83,6 @@ func (a *Adapter) RegisterSAML(ctx context.Context, r providers.SAMLRegistration
 // login created for the OpenID Connect provider it replaces, and returns the
 // login's unique ID.
 func (a *Adapter) BindSAMLLogin(ctx context.Context, l providers.SAMLLogin) (string, error) {
-	if a.client == nil {
-		return "", a.UnimplementedError(providers.OpCreateStudent)
-	}
 	_, unique, err := a.client.moveLogin(ctx, l.StudentID, l.LoginID, l.Username, l.Options[OptionAuthenticationProviderID])
 	return unique, err
 }
@@ -99,9 +93,6 @@ func (a *Adapter) BindSAMLLogin(ctx context.Context, l providers.SAMLLogin) (str
 // user at a time, so it works through students a few at a time. A login it
 // couldn't move, or didn't reach before ctx ended, counts as Left.
 func (a *Adapter) BindSAMLLogins(ctx context.Context, logins []providers.SAMLLogin, options providers.ProviderOptions) (providers.SAMLLoginsBound, error) {
-	if a.client == nil {
-		return providers.SAMLLoginsBound{}, a.UnimplementedError(providers.OpCreateStudent)
-	}
 	authProvider := options[OptionAuthenticationProviderID]
 	if !numeric.MatchString(authProvider) {
 		return providers.SAMLLoginsBound{}, errors.New("Set up resident sign-in before moving residents' logins")

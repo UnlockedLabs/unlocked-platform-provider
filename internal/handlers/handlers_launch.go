@@ -12,7 +12,6 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
@@ -168,7 +167,7 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 			return fail("Your LMS account link is not ready")
 		}
 		options := platformOptions(p)
-		options[canvas.OptionBrowserOrigin] = config.PublicOrigin
+		options[providers.BrowserOriginOption] = config.PublicOrigin
 		if target, e = conn.LaunchStudent(ctx, providers.LaunchRequest{StudentID: account.ExternalUserID, CourseID: course, Options: options}); e != nil {
 			return providerFailed(providers.OpLaunchStudent, e, "Platform launch could not be prepared")
 		}
@@ -199,7 +198,7 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 		return fail("Invalid platform launch destination")
 	}
 	if target.SignIn != nil {
-		return s.writeSignInLaunch(w, r, p, account.ExternalUserID, config.PublicOrigin, target)
+		return s.writeSignInLaunch(w, config.PublicOrigin, target)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, actual.String(), http.StatusSeeOther)

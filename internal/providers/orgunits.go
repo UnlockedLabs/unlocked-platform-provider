@@ -9,6 +9,10 @@ import (
 // facility's residents belong to, set from the facility's mapping.
 const OrgUnitOption = "org_unit_id"
 
+// BrowserOriginOption is the resident-facing platform address, which may
+// differ from the API address. The platform receives sign-ins there.
+const BrowserOriginOption = "browser_origin"
+
 // MappedOrgUnitsOption is the SetupRequest option listing, comma-separated,
 // the org units the platform's facilities are mapped to, so a connection
 // test can check those instead of reading the whole directory.

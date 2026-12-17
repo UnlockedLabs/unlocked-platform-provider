@@ -12,14 +12,6 @@ import (
 // The platforms read here keep their access keys as stored (encrypted); the
 // handlers open them with APP_KEY.
 
-func (db *DB) GetPlatforms(ctx context.Context) ([]models.Platform, error) {
-	var list []models.Platform
-	if err := db.WithContext(ctx).Find(&list).Error; err != nil {
-		return nil, newGetRecordsDBError(err, "platforms")
-	}
-	return list, nil
-}
-
 func (db *DB) GetPlatformsByState(ctx context.Context, state string) ([]models.Platform, error) {
 	var list []models.Platform
 	if err := db.WithContext(ctx).Where("state = ?", state).Find(&list).Error; err != nil {

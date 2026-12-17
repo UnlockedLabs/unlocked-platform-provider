@@ -175,23 +175,6 @@ func (c *Client) accountsWhere(ctx context.Context, query url.Values) ([]account
 	return result, nil
 }
 
-func (c *Client) Users(ctx context.Context) ([]providers.User, error) {
-	list, err := c.accounts(ctx, "STUDENT")
-	if err != nil {
-		return nil, err
-	}
-	result := []providers.User{}
-	for _, a := range list {
-		active, _ := activeFlag(a.Active)
-		username := a.Username
-		if username == "" {
-			username = a.Email
-		}
-		result = append(result, providers.User{ID: a.ID.String(), Username: username, FirstName: a.First, LastName: a.Last, Active: active})
-	}
-	return result, nil
-}
-
 // maxCheckedSchools bounds the schools a connection test reads.
 const maxCheckedSchools = 25
 

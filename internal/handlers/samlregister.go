@@ -12,7 +12,6 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
 )
 
 // idpMetadata is the identity provider's metadata as platforms are given
@@ -114,7 +113,7 @@ func (s *server) saveSAMLRegistration(ctx context.Context, p models.Platform, ac
 		return models.SAMLServiceProvider{}, "", err
 	}
 	options := platformOptions(p)
-	options[canvas.OptionBrowserOrigin] = origin
+	options[providers.BrowserOriginOption] = origin
 	got, err := reg.RegisterSAML(ctx, providers.SAMLRegistration{IdPMetadata: metadata, IdPEntityID: idp.MetadataURL.String(), ExistingID: p.ExternalAuthProviderID, Options: options})
 	if err != nil {
 		// The connector's messages are written for the system admins who

@@ -50,9 +50,6 @@ func NewAdapter(client *Client) *Adapter {
 func (*Adapter) Descriptor() providers.Descriptor { return Descriptor() }
 
 func (a *Adapter) SupportedOperations() []providers.Operation {
-	if a.client == nil {
-		return nil
-	}
 	return append([]providers.Operation{}, operations...)
 }
 
@@ -63,9 +60,6 @@ func (a *Adapter) RequiredChecks() []string {
 }
 
 func (a *Adapter) CheckConfiguration(ctx context.Context, r providers.SetupRequest) ([]providers.SetupCheck, error) {
-	if a.client == nil {
-		return nil, a.UnimplementedError(providers.OpCheckConfiguration)
-	}
 	schools := []string{}
 	for _, id := range strings.Split(r.Options[providers.MappedOrgUnitsOption], ",") {
 		if positiveID.MatchString(id) {
@@ -76,9 +70,6 @@ func (a *Adapter) CheckConfiguration(ctx context.Context, r providers.SetupReque
 }
 
 func (a *Adapter) ListCourses(ctx context.Context, r providers.CourseQuery) ([]providers.Course, error) {
-	if a.client == nil {
-		return nil, a.UnimplementedError(providers.OpListCourses)
-	}
 	if school := r.Options[providers.OrgUnitOption]; school != "" {
 		return a.client.SchoolProducts(ctx, school)
 	}
@@ -86,16 +77,10 @@ func (a *Adapter) ListCourses(ctx context.Context, r providers.CourseQuery) ([]p
 }
 
 func (a *Adapter) ListEnrollments(ctx context.Context, r providers.EnrollmentQuery) ([]providers.Enrollment, error) {
-	if a.client == nil {
-		return nil, a.UnimplementedError(providers.OpListEnrollments)
-	}
 	return a.client.ProductEnrollments(ctx, r.CourseID, r.Options[providers.OrgUnitOption])
 }
 
 func (a *Adapter) RosterEnrollments(ctx context.Context, r providers.EnrollmentQuery) (map[string][]providers.Enrollment, error) {
-	if a.client == nil {
-		return nil, a.UnimplementedError(providers.OpListEnrollments)
-	}
 	return a.client.Roster(ctx, r.Options[providers.OrgUnitOption])
 }
 
@@ -109,9 +94,6 @@ func (a *Adapter) CheckOrgUnit(ctx context.Context, id string) error {
 }
 
 func (a *Adapter) ChangeEnrollmentState(ctx context.Context, r providers.EnrollmentStateRequest) (providers.Enrollment, error) {
-	if a.client == nil {
-		return providers.Enrollment{}, a.UnimplementedError(providers.OpChangeEnrollmentState)
-	}
 	if r.EnrollmentID != "" && r.EnrollmentID != enrollmentID(r.StudentID, r.CourseID) {
 		return providers.Enrollment{}, errors.New("Essential Education enrollment doesn't match its student and product")
 	}
@@ -119,17 +101,11 @@ func (a *Adapter) ChangeEnrollmentState(ctx context.Context, r providers.Enrollm
 }
 
 func (a *Adapter) DeactivateStudent(ctx context.Context, r providers.StudentRef) (providers.OperationResult, error) {
-	if a.client == nil {
-		return providers.OperationResult{}, a.UnimplementedError(providers.OpDeactivateStudent)
-	}
 	off, err := a.client.Deactivate(ctx, r.StudentID)
 	return providers.OperationResult{Confirmed: off}, err
 }
 
 func (a *Adapter) ReadProgress(ctx context.Context, r providers.LearningRecordQuery) (providers.LearningProgress, error) {
-	if a.client == nil {
-		return providers.LearningProgress{}, a.UnimplementedError(providers.OpReadProgress)
-	}
 	return a.client.Progress(ctx, r.StudentID, r.CourseID)
 }
 

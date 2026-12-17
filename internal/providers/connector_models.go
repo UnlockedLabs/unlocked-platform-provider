@@ -1,7 +1,5 @@
 package providers
 
-import "time"
-
 // ProviderOptions carries vendor-specific settings such as a tenant or role,
 // read only by the provider package that defines them. They never carry
 // credentials.
@@ -64,8 +62,7 @@ type LaunchRequest struct {
 // LaunchResult is where a launch sends the student. A URL is not proof that a
 // browser session has been authenticated.
 type LaunchResult struct {
-	URL       string     `json:"url"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	URL string `json:"url"`
 	// SignIn is a form the browser posts to sign the student in, with a
 	// one-time password, before opening URL (see PasswordSignIn).
 	SignIn *SignInForm `json:"sign_in,omitempty"`

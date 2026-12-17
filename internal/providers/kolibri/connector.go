@@ -12,10 +12,6 @@ import (
 
 const ID = "kolibri"
 
-const (
-	OptionBrowserOrigin = "browser_origin"
-)
-
 var operations = []providers.Operation{
 	providers.OpCheckConfiguration,
 	providers.OpCreateStudent,
@@ -91,9 +87,6 @@ func NewAdapter(client *Client) *Adapter {
 func (*Adapter) Descriptor() providers.Descriptor { return Descriptor() }
 
 func (a *Adapter) SupportedOperations() []providers.Operation {
-	if a.client == nil {
-		return nil
-	}
 	return append([]providers.Operation{}, operations...)
 }
 
@@ -104,65 +97,38 @@ func (a *Adapter) RequiredChecks() []string {
 }
 
 func (a *Adapter) CheckConfiguration(ctx context.Context, r providers.SetupRequest) ([]providers.SetupCheck, error) {
-	if a.client == nil {
-		return nil, a.UnimplementedError(providers.OpCheckConfiguration)
-	}
 	return a.client.CheckSetup(ctx), nil
 }
 
 func (a *Adapter) CreateStudent(ctx context.Context, r providers.StudentRequest) (providers.ProvisionedUser, error) {
-	if a.client == nil {
-		return providers.ProvisionedUser{}, a.UnimplementedError(providers.OpCreateStudent)
-	}
 	return a.client.CreateStudent(ctx, r)
 }
 
 func (a *Adapter) AdoptStudent(ctx context.Context, stored string, r providers.StudentRequest) (providers.ProvisionedUser, error) {
-	if a.client == nil {
-		return providers.ProvisionedUser{}, a.UnimplementedError(providers.OpCreateStudent)
-	}
 	return a.client.AdoptStudent(ctx, stored, r)
 }
 
 func (a *Adapter) ListCourses(ctx context.Context, _ providers.CourseQuery) ([]providers.Course, error) {
-	if a.client == nil {
-		return nil, a.UnimplementedError(providers.OpListCourses)
-	}
 	return a.client.Classes(ctx)
 }
 
 func (a *Adapter) ListEnrollments(ctx context.Context, r providers.EnrollmentQuery) ([]providers.Enrollment, error) {
-	if a.client == nil {
-		return nil, a.UnimplementedError(providers.OpListEnrollments)
-	}
 	return a.client.Enrollments(ctx, r.CourseID)
 }
 
 func (a *Adapter) StudentEnrollments(ctx context.Context, student string) ([]providers.Enrollment, error) {
-	if a.client == nil {
-		return nil, a.UnimplementedError(providers.OpListEnrollments)
-	}
 	return a.client.StudentEnrollments(ctx, student)
 }
 
 func (a *Adapter) CreateEnrollment(ctx context.Context, r providers.EnrollmentRequest) (providers.Enrollment, error) {
-	if a.client == nil {
-		return providers.Enrollment{}, a.UnimplementedError(providers.OpCreateEnrollment)
-	}
 	return a.client.Enroll(ctx, r.CourseID, r.StudentID)
 }
 
 func (a *Adapter) ChangeEnrollmentState(ctx context.Context, r providers.EnrollmentStateRequest) (providers.Enrollment, error) {
-	if a.client == nil {
-		return providers.Enrollment{}, a.UnimplementedError(providers.OpChangeEnrollmentState)
-	}
 	return a.client.SetEnrollmentState(ctx, r)
 }
 
 func (a *Adapter) ReadProgress(ctx context.Context, r providers.LearningRecordQuery) (providers.LearningProgress, error) {
-	if a.client == nil {
-		return providers.LearningProgress{}, a.UnimplementedError(providers.OpReadProgress)
-	}
 	return a.client.Progress(ctx, r.CourseID, r.StudentID)
 }
 
@@ -171,16 +137,10 @@ func (a *Adapter) SuspendedEnrollment(studentID, courseID string) providers.Enro
 }
 
 func (a *Adapter) ApplyRestrictions(ctx context.Context, r providers.RestrictionRequest) (providers.RestrictionResult, error) {
-	if a.client == nil {
-		return providers.RestrictionResult{}, a.UnimplementedError(providers.OpApplyRestrictions)
-	}
 	return a.client.ApplyRestrictions(ctx, r)
 }
 
 func (a *Adapter) RestrictionsChanged(ctx context.Context) ([]string, error) {
-	if a.client == nil {
-		return nil, a.UnimplementedError(providers.OpApplyRestrictions)
-	}
 	s, err := a.client.readSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -189,10 +149,7 @@ func (a *Adapter) RestrictionsChanged(ctx context.Context) ([]string, error) {
 }
 
 func (a *Adapter) LaunchStudent(ctx context.Context, r providers.LaunchRequest) (providers.LaunchResult, error) {
-	if a.client == nil {
-		return providers.LaunchResult{}, a.UnimplementedError(providers.OpLaunchStudent)
-	}
-	return a.client.SignInLaunch(ctx, r.Options[OptionBrowserOrigin], r.StudentID, r.CourseID)
+	return a.client.SignInLaunch(ctx, r.Options[providers.BrowserOriginOption], r.StudentID, r.CourseID)
 }
 
 // SignsInWithPassword marks Kolibri launches as signing the resident in

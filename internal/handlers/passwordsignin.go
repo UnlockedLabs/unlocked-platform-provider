@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
@@ -35,7 +34,7 @@ var signInPage = template.Must(template.New("signin").Parse(`<!doctype html>
 // changing it sooner would end the session the form started, since Kolibri
 // signs a user out when their password changes. The form and the course must
 // both be on origin.
-func (s *server) writeSignInLaunch(w http.ResponseWriter, r *http.Request, p models.Platform, student, origin string, target providers.LaunchResult) error {
+func (s *server) writeSignInLaunch(w http.ResponseWriter, origin string, target providers.LaunchResult) error {
 	expected, err := url.Parse(origin)
 	if err != nil {
 		return fail("Invalid platform launch destination")

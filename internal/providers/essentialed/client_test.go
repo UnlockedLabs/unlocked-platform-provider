@@ -264,15 +264,9 @@ func TestEnrollmentsRejectUnverifiedDetails(t *testing.T) {
 	}
 }
 
-func TestUsersReadTheLiveEmailField(t *testing.T) {
-	c := client(t, district(t, func(string) (int, string) { return 200, licensed }))
-	users, err := c.Users(context.Background())
-	if err != nil || len(users) != 3 || users[0].ID != "4810011" || !users[0].Active || users[1].Username != "s12@example.test" || users[1].Active {
-		t.Fatalf("%v %v", users, err)
-	}
-}
-
-func TestUsersRejectAmbiguousIdentityAndPartialResults(t *testing.T) {
+// TestAccountsRejectAmbiguousIdentityAndPartialResults checks a repeated
+// account, an unreadable active flag or a failed page fails the whole read.
+func TestAccountsRejectAmbiguousIdentityAndPartialResults(t *testing.T) {
 	for _, mode := range []string{"duplicate", "invalid_active", "upstream_error"} {
 		t.Run(mode, func(t *testing.T) {
 			calls := 0
@@ -292,9 +286,9 @@ func TestUsersRejectAmbiguousIdentityAndPartialResults(t *testing.T) {
 					_, _ = fmt.Fprint(w, "private-token")
 				}
 			})
-			users, err := c.Users(context.Background())
+			users, err := c.accounts(context.Background(), "STUDENT")
 			if err == nil || users != nil || strings.Contains(err.Error(), "private-token") {
-				t.Fatalf("unverified or partial users: %v %v", users, err)
+				t.Fatalf("unverified or partial accounts: %v %v", users, err)
 			}
 		})
 	}
