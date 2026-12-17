@@ -20,7 +20,7 @@ func TestEnrollmentListIsReadOnlyPagedAndStudentOnly(t *testing.T) {
 			return
 		}
 		w.Header().Set("Link", `</api/v1/courses/5/enrollments?page=2>; rel="next"`)
-		_, _ = fmt.Fprint(w, `[{"id":11,"user_id":21,"course_id":5,"enrollment_state":"active","type":"StudentEnrollment"},{"id":12,"user_id":22,"course_id":5,"enrollment_state":"active","type":"TeacherEnrollment"}]`)
+		_, _ = fmt.Fprint(w, `[{"id":11,"user_id":21,"course_id":5,"enrollment_state":"active","type":"StudentEnrollment","user":{"name":"Vendor Test"}},{"id":12,"user_id":22,"course_id":5,"enrollment_state":"active","type":"TeacherEnrollment"}]`)
 	}))
 	defer s.Close()
 	c, _ := NewClient(s.URL, "fixture-key", "1", s.Client().Transport)
@@ -28,7 +28,7 @@ func TestEnrollmentListIsReadOnlyPagedAndStudentOnly(t *testing.T) {
 	if err != nil || calls != 2 || len(rows) != 2 {
 		t.Fatal(rows, err, calls)
 	}
-	if rows[0].ID != "11" || rows[0].StudentID != "21" || rows[0].State != "active" || rows[1].StudentID != "23" || rows[1].State != "inactive" {
+	if rows[0].ID != "11" || rows[0].StudentID != "21" || rows[0].State != "active" || rows[0].StudentName != "Vendor Test" || rows[1].StudentID != "23" || rows[1].State != "inactive" {
 		t.Fatalf("%+v", rows)
 	}
 	if _, err := c.Enrollments(context.Background(), "../5"); err == nil || calls != 2 {

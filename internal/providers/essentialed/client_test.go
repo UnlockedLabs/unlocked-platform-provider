@@ -210,7 +210,7 @@ func TestEnrollmentsAreStudentsWithTheProduct(t *testing.T) {
 	c := client(t, district(t, func(string) (int, string) { return 200, licensed }))
 	a := NewAdapter(c)
 	school, err := a.ListEnrollments(context.Background(), providers.EnrollmentQuery{CourseID: "GED_ACADEMY", Options: providers.ProviderOptions{providers.OrgUnitOption: "6592"}})
-	if err != nil || len(school) != 2 || school[0] != (providers.Enrollment{ID: "GED_ACADEMY:4810011", StudentID: "4810011", CourseID: "GED_ACADEMY", State: "active"}) || school[1].State != "inactive" {
+	if err != nil || len(school) != 2 || school[0] != (providers.Enrollment{ID: "GED_ACADEMY:4810011", StudentID: "4810011", CourseID: "GED_ACADEMY", State: "active", StudentName: "A B"}) || school[1].State != "inactive" {
 		t.Fatalf("%v %v", school, err)
 	}
 	all, err := a.ListEnrollments(context.Background(), providers.EnrollmentQuery{CourseID: "WORK_ESSENTIALS"})

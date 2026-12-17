@@ -10,6 +10,9 @@ type Enrollment struct {
 	StudentID string `json:"student_id"`
 	CourseID  string `json:"course_id"`
 	State     string `json:"state"`
+	// StudentName is the account's name at the platform, where its listing
+	// gives one, so staff can tell unmatched accounts apart.
+	StudentName string `json:"student_name,omitempty"`
 }
 
 // ProvisionedUser is an account created in the provider. LoginID is its

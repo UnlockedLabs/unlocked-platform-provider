@@ -163,15 +163,6 @@ func (s *server) reviewAccess(r *http.Request) (models.Platform, uint, *identity
 	return p, f, claims, rv, e
 }
 
-func (s *server) handleReview(w http.ResponseWriter, r *http.Request) error {
-	_, _, _, rv, e := s.reviewAccess(r)
-	if e != nil {
-		return e
-	}
-	writeData(w, http.StatusOK, rv)
-	return nil
-}
-
 func (s *server) handleEnable(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Token   string `json:"token"`

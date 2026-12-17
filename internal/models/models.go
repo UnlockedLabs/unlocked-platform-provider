@@ -311,3 +311,16 @@ type ApprovedCourse struct {
 	ProviderID uint
 	CourseID   string
 }
+
+// NonResidentAccount is a platform account staff marked as not a resident's,
+// such as a vendor's test student. ExternalUserID is keyed as account links
+// compare. FacilityID is where it was marked.
+type NonResidentAccount struct {
+	ProviderID     uint      `json:"provider_id"`
+	ExternalUserID string    `json:"external_user_id"`
+	FacilityID     uint      `json:"facility_id"`
+	ActorID        uint      `json:"actor_id"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+func (NonResidentAccount) TableName() string { return "lms_non_resident_accounts" }

@@ -48,6 +48,9 @@ func (c *Client) Enrollments(ctx context.Context, course string) ([]Enrollment, 
 			CourseID json.Number `json:"course_id"`
 			State    string      `json:"enrollment_state"`
 			Type     string      `json:"type"`
+			User     struct {
+				Name string `json:"name"`
+			} `json:"user"`
 		}
 		if json.Unmarshal(raw, &batch) != nil || batch == nil {
 			return nil, errors.New("invalid enrollment collection")
@@ -59,7 +62,7 @@ func (c *Client) Enrollments(ctx context.Context, course string) ([]Enrollment, 
 			if !numeric.MatchString(r.ID.String()) || !numeric.MatchString(r.UserID.String()) || r.CourseID.String() != course {
 				return nil, errors.New("invalid enrollment identity")
 			}
-			rows = append(rows, Enrollment{ID: r.ID.String(), StudentID: r.UserID.String(), CourseID: course, State: r.State})
+			rows = append(rows, Enrollment{ID: r.ID.String(), StudentID: r.UserID.String(), CourseID: course, State: r.State, StudentName: r.User.Name})
 		}
 		match := nextLink.FindStringSubmatch(resp.Header.Get("Link"))
 		if len(match) == 0 {

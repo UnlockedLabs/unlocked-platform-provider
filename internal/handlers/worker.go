@@ -260,6 +260,10 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 		}
 		elsewhere = approved[o.CourseID]
 	}
+	marked, e := w.s.store.GetNonResidentAccounts(ctx, o.ProviderID)
+	if e != nil {
+		return 0, e
+	}
 	unresolved, matched := 0, 0
 	var failed error
 	for _, enrollment := range list {
@@ -267,6 +271,9 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 			return unresolved, fail("Operation interrupted; retry required")
 		}
 		m := mapping[enrollment.StudentID]
+		if _, ok := marked[enrollment.StudentID]; ok && len(m) == 0 {
+			continue
+		}
 		if len(m) != 1 {
 			// An unmapped or ambiguous enrollment blocks only an operation
 			// it could belong to: one for the whole course, by the rule

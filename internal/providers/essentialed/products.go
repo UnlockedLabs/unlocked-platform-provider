@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
@@ -230,7 +231,7 @@ func (c *Client) Roster(ctx context.Context, school string) (map[string][]provid
 				continue
 			}
 			seen[p] = true
-			result[p] = append(result[p], providers.Enrollment{ID: enrollmentID(s.ID.String(), p), StudentID: s.ID.String(), CourseID: p, State: state})
+			result[p] = append(result[p], providers.Enrollment{ID: enrollmentID(s.ID.String(), p), StudentID: s.ID.String(), CourseID: p, State: state, StudentName: strings.TrimSpace(s.First + " " + s.Last)})
 		}
 	}
 	return result, nil

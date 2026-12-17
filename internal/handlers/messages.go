@@ -22,6 +22,13 @@ var ruleMessages = map[error]string{
 	database.ErrAccountLinkChanged:        "LMS account link changed; retry ending access",
 	database.ErrAccountLinkUnreconciled:   "LMS account link must be reconciled before releasing this seat",
 	database.ErrAccountShared:             "Your account on this platform is also linked to another resident. Ask staff to fix the account links.",
+	database.ErrAccountAlreadyLinked:      "This account is already linked to a resident. Review again to see it.",
+	database.ErrAccountNotCandidate:       "Choose one of the residents this account is linked to",
+	database.ErrResidentHasAccount:        "This resident already has an account on this platform",
+	database.ErrLinkedResidentInUse:       "Another resident linked to this account still has a seat or a course change on this platform. End their access first, or finish or dismiss the change.",
+	database.ErrNonResidentIsLinked:       "This account is linked to a resident, so it can't be marked as not a resident",
+	database.ErrResidentNotLinkable:       "Choose an active resident at this facility",
+	database.ErrNonResidentMarkAbsent:     "This account isn't marked as not a resident",
 	database.ErrAgreementRequired:         "Select the agreement that funds this allocation",
 	database.ErrAgreementOtherPlatform:    "Choose an agreement for this platform",
 	database.ErrAgreementMoved:            "An existing agreement cannot be moved to another platform",
@@ -79,6 +86,7 @@ var ruleMessages = map[error]string{
 var providerMessages = map[error]string{
 	providers.ErrPlatformRefusedWithdrawal: "Essential Education won't remove this course while the resident has a course only a sign-in can add. End the resident's access, or ask Essential Education to remove the course.",
 	providers.ErrAccountNotResidents:       "The Kolibri account linked to this resident by Provider Platforms isn't theirs: its Identifier isn't their UnlockEd user ID, or its username isn't their UnlockEd username. UnlockEd won't use it. Review the account in Kolibri and the resident's account link.",
+	providers.ErrAccountNotLinkable:        "This platform account doesn't have exactly one login in the platform's account, so UnlockEd can't sign a resident in as it. Fix its logins on the platform, or mark it as not a resident.",
 	providers.ErrAccountNotLearner:         "The Kolibri account linked to this resident by Provider Platforms is an admin, a coach or the service's own account. UnlockEd won't use it. Review the account in Kolibri and the resident's account link.",
 }
 

@@ -19,6 +19,10 @@ var ErrEnrollmentNotFound = errors.New("enrollment not found")
 // student enrollment isn't converted to the resident role (see CONNECTORS.md).
 var ErrStaffEnrollment = errors.New("student also has a staff enrollment in the course")
 
+// ErrAccountNotLinkable is CheckLinkableAccount's answer for an account
+// without exactly one login the resident could sign in with.
+var ErrAccountNotLinkable = errors.New("account has no single login to link")
+
 // ErrPlatformRefusedWithdrawal is ChangeEnrollmentState's answer when the
 // platform won't take one course away from an account on its own, because
 // what the account keeps would hold a course only a sign-in can add.
@@ -210,4 +214,18 @@ func (u Unimplemented) ReadProgress(context.Context, LearningRecordQuery) (Learn
 }
 func (u Unimplemented) ApplyRestrictions(context.Context, RestrictionRequest) (RestrictionResult, error) {
 	return RestrictionResult{}, u.missing(OpApplyRestrictions)
+}
+
+// AccountLinker is implemented by connectors whose accounts staff may link
+// to a resident by hand, such as a student account made at the platform
+// before UnlockEd. CheckLinkableAccount refuses an account that isn't only a
+// student's, and returns the login a sign-in names.
+type AccountLinker interface {
+	CheckLinkableAccount(ctx context.Context, studentID string) (LinkableAccount, error)
+}
+
+// LinkableAccount is the login of an account AccountLinker accepted.
+type LinkableAccount struct {
+	LoginID   string
+	LoginName string
 }
