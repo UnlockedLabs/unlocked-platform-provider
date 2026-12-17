@@ -1461,3 +1461,29 @@ func TestOldFailedOperationStaysOnTheAccessPage(t *testing.T) {
 		t.Fatalf("%d operations, last %+v", n, access.Operations[n-1])
 	}
 }
+
+// TestSaveAndTestSetupAgreeOnARepeatedFacility checks an agreement covering
+// one facility twice passes Test setup, as save stores it covering it once.
+func TestSaveAndTestSetupAgreeOnARepeatedFacility(t *testing.T) {
+	f := newFixture(t)
+	sub := map[string]any{"provider_id": 1, "product": "Courses", "quantity": 1, "policy": "unverified", "covered_facility_ids": []uint{2, 2}}
+	var tested struct {
+		Fields map[string]string      `json:"field_errors"`
+		Checks []providers.SetupCheck `json:"checks"`
+	}
+	_ = json.Unmarshal(f.ok(central, "POST", "/api/platform-provider/subscriptions/test", sub), &tested)
+	facilities := ""
+	for _, c := range tested.Checks {
+		if c.ID == "facilities" {
+			facilities = c.Status
+		}
+	}
+	if len(tested.Fields) > 0 || facilities != "pass" {
+		t.Fatalf("Test setup: %+v", tested)
+	}
+	var saved models.Subscription
+	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/subscriptions", sub), &saved)
+	if len(saved.CoveredFacilityIDs) != 1 || saved.CoveredFacilityIDs[0] != 2 {
+		t.Fatalf("saved %+v", saved)
+	}
+}

@@ -28,9 +28,11 @@ func providerFilter(r *http.Request) (uint, error) {
 	return uint(id), nil
 }
 
-// normalizeSubscription trims an agreement's text and defaults its policy
-// to "unverified", as save stores it. Save and Test setup both check the
-// normalized form, so they agree.
+// normalizeSubscription puts an agreement in the form save stores: text
+// trimmed, the policy "unverified" when none is given, covered facilities
+// sorted without repeats, and no confirmation kept on an unverified one.
+// Save and Test setup both check the normalized form with
+// subscriptionInputErrors, so they agree.
 func normalizeSubscription(s *models.Subscription) {
 	for _, v := range []*string{&s.CustomerReference, &s.ContractReference, &s.Product, &s.RenewalNotes, &s.CountingRules, &s.ReassignmentRules, &s.EvidenceReference} {
 		*v = strings.TrimSpace(*v)
@@ -38,40 +40,13 @@ func normalizeSubscription(s *models.Subscription) {
 	if s.Policy == "" {
 		s.Policy = "unverified"
 	}
-}
-
-// validateSubscription checks an agreement before it's saved. latest is the
-// latest day it is now across the facilities it covers, so a verification
-// date that's today anywhere it applies is allowed.
-func validateSubscription(s *models.Subscription, latest models.Date) error {
-	normalizeSubscription(s)
-	for _, v := range []string{s.CustomerReference, s.ContractReference, s.Product, s.RenewalNotes, s.CountingRules, s.ReassignmentRules, s.EvidenceReference} {
-		if len(v) > 4000 {
-			return fail("Agreement text fields must be 4000 characters or fewer")
-		}
-	}
-	// Product is the agreement's name as the contract gives it, and optional.
-	if s.ProviderID == 0 || s.Quantity < 0 || s.Quantity > rules.MaxSeats {
-		return fail("Choose a platform and a seat quantity from 0 to 1,000,000")
-	}
-	if s.Policy != "unverified" && s.Policy != "non_reusable" && s.Policy != "term_reusable" {
-		return fail("Choose a valid license policy")
-	}
-	if s.EndsAt != nil && (s.StartsAt == nil || !s.EndsAt.After(s.StartsAt.Time)) {
-		return fail("Agreement expiration must follow its start date")
-	}
-	if s.VerifiedOn != nil && s.VerifiedOn.After(latest.Time) {
-		return fail("Verification date cannot be in the future")
-	}
-	if len(s.CoveredFacilityIDs) > 1000 {
-		return fail("Too many covered facilities")
+	if s.Policy == "unverified" {
+		s.VendorConfirmed = false
+		s.VerifiedBy = nil
 	}
 	seen := map[uint]bool{}
 	ids := []uint{}
 	for _, f := range s.CoveredFacilityIDs {
-		if f == 0 {
-			return fail("Choose valid covered facilities")
-		}
 		if !seen[f] {
 			ids = append(ids, f)
 			seen[f] = true
@@ -79,22 +54,6 @@ func validateSubscription(s *models.Subscription, latest models.Date) error {
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	s.CoveredFacilityIDs = ids
-	if s.Policy != "unverified" {
-		if !s.VendorConfirmed || s.StartsAt == nil || s.EndsAt == nil || len(ids) == 0 {
-			return fail("Confirm the vendor terms and provide agreement dates and covered facilities before selecting a verified policy")
-		}
-		if missing := missingVerifiedDetails(*s); len(missing) > 0 {
-			labels := make([]string, len(missing))
-			for i, m := range missing {
-				labels[i] = m.label
-			}
-			return fail("A confirmed seat policy needs its agreement details. Fill in: " + strings.Join(labels, ", "))
-		}
-	} else {
-		s.VendorConfirmed = false
-		s.VerifiedBy = nil
-	}
-	return nil
 }
 
 func (s *server) handleSubscriptions(w http.ResponseWriter, r *http.Request) error {
@@ -119,15 +78,10 @@ func (s *server) handleSubscriptionSave(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return err
 	}
-	// The form shows each field's error where it's entered; validation
-	// below still refuses anything these miss.
 	normalizeSubscription(&in)
 	if fields := subscriptionInputErrors(in, latest); len(fields) > 0 {
 		writeFieldErrors(w, fields)
 		return nil
-	}
-	if e := validateSubscription(&in, latest); e != nil {
-		return e
 	}
 	if _, found, err := s.anyPlatform(r.Context(), in.ProviderID); err != nil {
 		return err
@@ -173,36 +127,30 @@ func (s *server) handleAllocationSave(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
-// verifiedDetail is an agreement detail a confirmed (verified) seat policy
-// must record; label is the field's name on the agreement form.
-type verifiedDetail struct{ key, label string }
-
-// missingVerifiedDetails lists the details s, with a confirmed seat policy,
+// missingVerifiedDetails lists the fields s, with a confirmed seat policy,
 // hasn't filled in.
-func missingVerifiedDetails(s models.Subscription) []verifiedDetail {
-	var out []verifiedDetail
-	for _, d := range []struct {
-		verifiedDetail
-		value string
-	}{
-		{verifiedDetail{"customer_reference", "Vendor customer / account reference"}, s.CustomerReference},
-		{verifiedDetail{"contract_reference", "Contract or order number"}, s.ContractReference},
-		{verifiedDetail{"counting_rules", "Vendor counting rules"}, s.CountingRules},
-		{verifiedDetail{"reassignment_rules", "Vendor reassignment rules"}, s.ReassignmentRules},
-		{verifiedDetail{"evidence_reference", "Contract evidence"}, s.EvidenceReference},
+func missingVerifiedDetails(s models.Subscription) []string {
+	var out []string
+	for key, value := range map[string]string{
+		"customer_reference": s.CustomerReference,
+		"contract_reference": s.ContractReference,
+		"counting_rules":     s.CountingRules,
+		"reassignment_rules": s.ReassignmentRules,
+		"evidence_reference": s.EvidenceReference,
 	} {
-		if strings.TrimSpace(d.value) == "" {
-			out = append(out, d.verifiedDetail)
+		if strings.TrimSpace(value) == "" {
+			out = append(out, key)
 		}
 	}
 	if s.VerifiedOn == nil {
-		out = append(out, verifiedDetail{"verified_on", "Vendor rules verified on"})
+		out = append(out, "verified_on")
 	}
 	return out
 }
 
-// subscriptionInputErrors are the agreement form's field errors, with latest
-// as validateSubscription takes it.
+// subscriptionInputErrors are a normalized agreement's field errors, keyed
+// by field. latest is the latest day it is now across the facilities it
+// covers, so a verification date that's today anywhere it applies is allowed.
 func subscriptionInputErrors(s models.Subscription, latest models.Date) map[string]string {
 	out := map[string]string{}
 	if s.ProviderID == 0 {
@@ -241,9 +189,9 @@ func subscriptionInputErrors(s models.Subscription, latest models.Date) map[stri
 		if !s.VendorConfirmed {
 			out["vendor_confirmed"] = "Confirm that the rules were checked against vendor evidence."
 		}
-		for _, d := range missingVerifiedDetails(s) {
-			if _, set := out[d.key]; !set {
-				out[d.key] = "Required for a confirmed seat policy."
+		for _, key := range missingVerifiedDetails(s) {
+			if _, set := out[key]; !set {
+				out[key] = "Required for a confirmed seat policy."
 			}
 		}
 	}
@@ -311,7 +259,7 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 					return err
 				}
 				if count != int64(len(in.CoveredFacilityIDs)) {
-					add("facilities", "Covered facilities", "fail", "A selected facility is invalid or duplicated; review the facility choices.")
+					add("facilities", "Covered facilities", "fail", "A selected facility does not exist in UnlockEd; review the facility choices.")
 				} else {
 					add("facilities", "Covered facilities", "pass", "All selected facilities exist in UnlockEd. Contract coverage still requires confirmation against the vendor agreement.")
 				}

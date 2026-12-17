@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -21,33 +22,39 @@ func verifiedAgreement() models.Subscription {
 	}
 }
 
-// TestConfirmedAgreementNeedsEveryDetail checks validateSubscription refuses
-// a confirmed seat policy missing any one detail, blank text included, so the
-// rule needs no database check.
+// agreementErrors is what save and Test setup both refuse s for.
+func agreementErrors(s *models.Subscription) map[string]string {
+	normalizeSubscription(s)
+	return subscriptionInputErrors(*s, models.DateOf(time.Now()))
+}
+
+// TestConfirmedAgreementNeedsEveryDetail checks a confirmed seat policy
+// missing any one detail, blank text included, is refused on that field, so
+// the rule needs no database check.
 func TestConfirmedAgreementNeedsEveryDetail(t *testing.T) {
 	for _, policy := range []string{"non_reusable", "term_reusable"} {
 		s := verifiedAgreement()
 		s.Policy = policy
-		if err := validateSubscription(&s, models.DateOf(time.Now())); err != nil {
-			t.Fatalf("%s: complete agreement refused: %v", policy, err)
+		if errs := agreementErrors(&s); len(errs) > 0 {
+			t.Fatalf("%s: complete agreement refused: %v", policy, errs)
 		}
-		for name, strip := range map[string]func(*models.Subscription){
-			"vendor_confirmed":   func(s *models.Subscription) { s.VendorConfirmed = false },
-			"starts_at":          func(s *models.Subscription) { s.StartsAt = nil },
-			"ends_at":            func(s *models.Subscription) { s.EndsAt = nil },
-			"covered":            func(s *models.Subscription) { s.CoveredFacilityIDs = nil },
-			"verified_on":        func(s *models.Subscription) { s.VerifiedOn = nil },
-			"customer_reference": func(s *models.Subscription) { s.CustomerReference = "  " },
-			"contract_reference": func(s *models.Subscription) { s.ContractReference = "" },
-			"counting_rules":     func(s *models.Subscription) { s.CountingRules = "\t" },
-			"reassignment_rules": func(s *models.Subscription) { s.ReassignmentRules = "" },
-			"evidence_reference": func(s *models.Subscription) { s.EvidenceReference = " " },
+		for field, strip := range map[string]func(*models.Subscription){
+			"vendor_confirmed":     func(s *models.Subscription) { s.VendorConfirmed = false },
+			"starts_at":            func(s *models.Subscription) { s.StartsAt = nil },
+			"ends_at":              func(s *models.Subscription) { s.EndsAt = nil },
+			"covered_facility_ids": func(s *models.Subscription) { s.CoveredFacilityIDs = nil },
+			"verified_on":          func(s *models.Subscription) { s.VerifiedOn = nil },
+			"customer_reference":   func(s *models.Subscription) { s.CustomerReference = "  " },
+			"contract_reference":   func(s *models.Subscription) { s.ContractReference = "" },
+			"counting_rules":       func(s *models.Subscription) { s.CountingRules = "\t" },
+			"reassignment_rules":   func(s *models.Subscription) { s.ReassignmentRules = "" },
+			"evidence_reference":   func(s *models.Subscription) { s.EvidenceReference = " " },
 		} {
 			s := verifiedAgreement()
 			s.Policy = policy
 			strip(&s)
-			if err := validateSubscription(&s, models.DateOf(time.Now())); err == nil {
-				t.Errorf("%s without %s accepted", policy, name)
+			if _, refused := agreementErrors(&s)[field]; !refused {
+				t.Errorf("%s without %s accepted", policy, field)
 			}
 		}
 	}
@@ -59,8 +66,8 @@ func TestConfirmedAgreementNeedsEveryDetail(t *testing.T) {
 	} {
 		s := verifiedAgreement()
 		dates(&s)
-		if err := validateSubscription(&s, models.DateOf(time.Now())); err == nil || !strings.Contains(err.Error(), "expiration must follow") {
-			t.Errorf("term %s: %v", name, err)
+		if errs := agreementErrors(&s); errs["ends_at"] != "Expiration must be after the agreement start." {
+			t.Errorf("term %s: %v", name, errs)
 		}
 	}
 	// An unverified agreement keeps no confirmation.
@@ -68,8 +75,18 @@ func TestConfirmedAgreementNeedsEveryDetail(t *testing.T) {
 	s.Policy = "unverified"
 	verifier := uint(9)
 	s.VerifiedBy = &verifier
-	if err := validateSubscription(&s, models.DateOf(time.Now())); err != nil || s.VendorConfirmed || s.VerifiedBy != nil {
-		t.Errorf("unverified agreement: %v, confirmed %v, verified by %v", err, s.VendorConfirmed, s.VerifiedBy)
+	if errs := agreementErrors(&s); len(errs) > 0 || s.VendorConfirmed || s.VerifiedBy != nil {
+		t.Errorf("unverified agreement: %v, confirmed %v, verified by %v", errs, s.VendorConfirmed, s.VerifiedBy)
+	}
+	// A facility chosen twice is covered once, and facility 0 is refused.
+	s = verifiedAgreement()
+	s.CoveredFacilityIDs = []uint{3, 1, 3}
+	if errs := agreementErrors(&s); len(errs) > 0 || fmt.Sprint(s.CoveredFacilityIDs) != "[1 3]" {
+		t.Errorf("repeated facility: %v, covered %v", errs, s.CoveredFacilityIDs)
+	}
+	s.CoveredFacilityIDs = []uint{1, 0}
+	if _, refused := agreementErrors(&s)["covered_facility_ids"]; !refused {
+		t.Error("facility 0 accepted")
 	}
 }
 
