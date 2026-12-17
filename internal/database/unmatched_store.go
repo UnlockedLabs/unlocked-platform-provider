@@ -132,6 +132,9 @@ func (db *DB) LinkUnmatchedAccount(ctx context.Context, facility uint, m *models
 			if err := linkAccount(tx, m); err != nil {
 				return err
 			}
+			if err := dropAccountAssignments(tx, m.ProviderPlatformID, []uint{m.UserID}); err != nil {
+				return err
+			}
 		}
 		if err := tx.Where("provider_id=? AND external_user_id=?", m.ProviderPlatformID, account).Delete(&models.NonResidentAccount{}).Error; err != nil {
 			return newDeleteDBError(err, "account marked not a resident")
@@ -162,12 +165,30 @@ func keepOneLink(tx *gorm.DB, provider uint, account string, user uint, linked [
 	if busy > 0 {
 		return newBadRequestDBError(ErrLinkedResidentInUse, ErrLinkedResidentInUse.Error())
 	}
-	var ids []uint
-	if err := others.Pluck("m.id", &ids).Error; err != nil {
+	var dropped []models.UserMapping
+	if err := others.Select("m.id, m.user_id").Find(&dropped).Error; err != nil {
 		return newGetRecordsDBError(err, "account links")
+	}
+	ids, residents := make([]uint, len(dropped)), make([]uint, len(dropped))
+	for i, d := range dropped {
+		ids[i], residents[i] = d.ID, d.UserID
 	}
 	if err := tx.Where("id IN ?", ids).Delete(&models.UserMapping{}).Error; err != nil {
 		return newDeleteDBError(err, "account links")
+	}
+	return dropAccountAssignments(tx, provider, residents)
+}
+
+// dropAccountAssignments removes residents' course assignments on the
+// platform, made for an account they no longer have: reactivating one
+// would give the course back to that account, so enrolling them again
+// starts a new enrollment for the account they have now.
+func dropAccountAssignments(tx *gorm.DB, provider uint, residents []uint) error {
+	if len(residents) == 0 {
+		return nil
+	}
+	if err := tx.Where("provider_id=? AND user_id IN ? AND enrollment_id NOT LIKE ?", provider, residents, "%:awaiting-sign-in:%").Delete(&models.CourseAssignment{}).Error; err != nil {
+		return newDeleteDBError(err, "course assignments")
 	}
 	return nil
 }

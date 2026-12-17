@@ -107,6 +107,12 @@ func TestLinkUnmatchedAccount(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	f.ok(warden, "PUT", accounts+"900/not-resident", nil)
+	// 102 and 105 once had another account; its enrollments aren't theirs.
+	for _, a := range []models.CourseAssignment{{ProviderID: 1, FacilityID: 1, CourseID: "5", UserID: 102, EnrollmentID: "old-102", Desired: "inactive", Observed: "inactive"}, {ProviderID: 1, FacilityID: 1, CourseID: "5", UserID: 105, EnrollmentID: "old-105", Desired: "inactive", Observed: "inactive"}} {
+		if err := f.db.Create(&a).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	link := func(account string, _ uint) string { return accounts + account + "/link" }
 	f.refused(warden, "PUT", link("900", 0), map[string]any{"user_id": 101}, "This resident already has an account on this platform")
@@ -118,6 +124,9 @@ func TestLinkUnmatchedAccount(t *testing.T) {
 	f.db.Where("user_id=102 AND provider_platform_id=1").Take(&m)
 	if m.ExternalUserID != "900" || m.ExternalUsername != "login-900" || m.ExternalLoginID == nil || *m.ExternalLoginID != "77" {
 		t.Fatalf("%+v", m)
+	}
+	if f.count("lms_course_assignments", "user_id=102") != 0 {
+		t.Fatal("assignment of the old account kept after linking")
 	}
 	if f.count("lms_non_resident_accounts", "external_user_id='900'") != 0 {
 		t.Fatal("mark kept after linking")
@@ -135,6 +144,9 @@ func TestLinkUnmatchedAccount(t *testing.T) {
 	f.ok(warden, "PUT", link("950", 0), map[string]any{"user_id": 104})
 	if f.count("provider_user_mappings", "external_user_id='950' AND deleted_at IS NULL") != 1 || f.count("provider_user_mappings", "user_id=104 AND external_user_id='950' AND deleted_at IS NULL") != 1 {
 		t.Fatal("ambiguous account not left with the chosen resident")
+	}
+	if f.count("lms_course_assignments", "user_id=105") != 0 {
+		t.Fatal("assignment of the dropped link kept")
 	}
 	if rv = f.review(); rv.Unresolved != 0 || len(rv.Accounts) != 0 {
 		t.Fatalf("%+v", rv)
