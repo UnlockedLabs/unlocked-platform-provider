@@ -20,6 +20,8 @@ type canvasRow struct {
 	Role  int    `json:"role_id"`
 	Type  string `json:"type"`
 	State string `json:"enrollment_state"`
+	// Section is the course section, 0 for the course's default one.
+	Section int `json:"course_section_id"`
 	// Used gives the enrollment activity in Canvas.
 	Used bool `json:"-"`
 }
@@ -65,7 +67,7 @@ func (f *enrollmentCanvas) handle(w http.ResponseWriter, r *http.Request) {
 				if row.Used {
 					last = "2026-12-01T10:00:00Z"
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"id": row.ID, "user_id": row.User, "course_id": 5, "role_id": row.Role, "type": row.Type, "enrollment_state": row.State, "last_activity_at": last, "total_activity_time": 0})
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": row.ID, "user_id": row.User, "course_id": 5, "role_id": row.Role, "type": row.Type, "enrollment_state": row.State, "course_section_id": row.Section, "last_activity_at": last, "total_activity_time": 0})
 				return
 			}
 		}
@@ -76,7 +78,7 @@ func (f *enrollmentCanvas) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = r.ParseForm()
-		row := canvasRow{ID: 99 + len(f.rows), User: atoi(r.Form.Get("enrollment[user_id]")), Role: atoi(r.Form.Get("enrollment[role_id]")), Type: r.Form.Get("enrollment[type]"), State: r.Form.Get("enrollment[enrollment_state]")}
+		row := canvasRow{ID: 99 + len(f.rows), User: atoi(r.Form.Get("enrollment[user_id]")), Role: atoi(r.Form.Get("enrollment[role_id]")), Type: r.Form.Get("enrollment[type]"), State: r.Form.Get("enrollment[enrollment_state]"), Section: atoi(r.Form.Get("enrollment[course_section_id]"))}
 		f.rows = append(f.rows, row)
 		_ = json.NewEncoder(w).Encode(row)
 	case r.Method == "DELETE" || r.Method == "PUT":
@@ -279,5 +281,37 @@ func TestEnrollLeavesAnInvitationForReview(t *testing.T) {
 	f.writes = nil
 	if got, err := c.EnrollResident(context.Background(), "5", "2", "19"); err != nil || got.State != "active" || len(f.writes) != 1 || !strings.HasPrefix(f.writes[0], "POST ") {
 		t.Fatal(got, err, f.writes)
+	}
+}
+
+// TestReplacementKeepsTheSection checks an enrollment that replaces another,
+// by conversion, a retried conversion or a replaced invitation, goes in the
+// old one's course section, not the course's default one.
+func TestReplacementKeepsTheSection(t *testing.T) {
+	enrolled := func(f *enrollmentCanvas) canvasRow { return f.row(100) }
+	f, c := newEnrollmentCanvas(t, canvasRow{ID: 11, User: 2, Role: 3, Type: "StudentEnrollment", State: "active", Section: 7})
+	if _, err := c.EnrollResident(context.Background(), "5", "2", "19"); err != nil || enrolled(f).Section != 7 {
+		t.Fatalf("converted: %v %+v", err, f.rows)
+	}
+	f, c = newEnrollmentCanvas(t, canvasRow{ID: 11, User: 2, Role: 3, Type: "StudentEnrollment", State: "inactive", Section: 7})
+	if _, err := c.SetEnrollmentState(context.Background(), "5", "11", "2", "active", "19"); err != nil || enrolled(f).Section != 7 {
+		t.Fatalf("resumed: %v %+v", err, f.rows)
+	}
+	f, c = newEnrollmentCanvas(t, canvasRow{ID: 11, User: 2, Role: 3, Type: "StudentEnrollment", State: "inactive", Section: 7})
+	f.failCreate = true
+	if _, err := c.SetEnrollmentState(context.Background(), "5", "11", "2", "active", "19"); err == nil {
+		t.Fatal("failed create reported success")
+	}
+	f.failCreate = false
+	if _, err := c.SetEnrollmentState(context.Background(), "5", "11", "2", "active", "19"); err != nil || enrolled(f).Section != 7 {
+		t.Fatalf("retried: %v %+v", err, f.rows)
+	}
+	f, c = newEnrollmentCanvas(t, canvasRow{ID: 11, User: 2, Role: 3, Type: "StudentEnrollment", State: "invited", Section: 7})
+	if _, err := c.EnrollResident(context.Background(), "5", "2", "19"); err != nil || enrolled(f).Section != 7 {
+		t.Fatalf("invited: %v %+v", err, f.rows)
+	}
+	f, c = newEnrollmentCanvas(t)
+	if _, err := c.EnrollResident(context.Background(), "5", "2", "19"); err != nil || enrolled(f).Section != 0 {
+		t.Fatalf("new: %v %+v", err, f.rows)
 	}
 }

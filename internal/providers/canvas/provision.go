@@ -74,8 +74,19 @@ func (c *Client) Provision(ctx context.Context, identity, name, username, authPr
 // an invitation is replaced (replaceInvitation). Without role an inactive or
 // invited enrollment is never resumed implicitly.
 func (c *Client) EnrollResident(ctx context.Context, course, user, role string) (Enrollment, error) {
+	return c.enroll(ctx, course, user, role, "")
+}
+
+// enroll is EnrollResident with the course section a new enrollment goes in:
+// the section of the enrollment it replaces, so the resident keeps that
+// section's assignments, dates and teachers. Without one Canvas uses the
+// course's default section.
+func (c *Client) enroll(ctx context.Context, course, user, role, section string) (Enrollment, error) {
 	if role != "" && !numeric.MatchString(role) {
 		return Enrollment{}, errors.New("Invalid resident role")
+	}
+	if section != "" && !numeric.MatchString(section) {
+		return Enrollment{}, errors.New("Invalid course section")
 	}
 	if !numeric.MatchString(course) || !numeric.MatchString(user) {
 		return Enrollment{}, errors.New("Invalid course or resident")
@@ -118,7 +129,7 @@ func (c *Client) EnrollResident(ctx context.Context, course, user, role string) 
 					return Enrollment{}, e
 				}
 				if d.Role != role {
-					return c.convertEnrollment(ctx, course, match.ID, user, role)
+					return c.convertEnrollment(ctx, course, match.ID, user, role, d.Section)
 				}
 			}
 			return *match, nil
@@ -129,13 +140,16 @@ func (c *Client) EnrollResident(ctx context.Context, course, user, role string) 
 		case match.State == "inactive":
 			return c.SetEnrollmentState(ctx, course, match.ID, user, "active", role)
 		}
-		if e := c.replaceInvitation(ctx, course, match.ID, user); e != nil {
+		if section, e = c.replaceInvitation(ctx, course, match.ID, user); e != nil {
 			return Enrollment{}, e
 		}
 	}
 	values := url.Values{"enrollment[user_id]": {user}, "enrollment[type]": {"StudentEnrollment"}, "enrollment[enrollment_state]": {"active"}, "enrollment[notify]": {"false"}}
 	if role != "" {
 		values.Set("enrollment[role_id]", role)
+	}
+	if section != "" {
+		values.Set("enrollment[course_section_id]", section)
 	}
 	_, code, e := c.requestJSON(ctx, "POST", "/api/v1/courses/"+course+"/enrollments", values)
 	if e != nil {
@@ -170,33 +184,34 @@ func (c *Client) EnrollResident(ctx context.Context, course, user, role string) 
 // too, but it was never accepted, so it has no history to keep and is
 // deleted, as is only ever done to an invitation: one Canvas shows any
 // activity for is left for review. Accepting it would have given the role
-// it was sent with. A retry no longer finds it and only enrolls.
-func (c *Client) replaceInvitation(ctx context.Context, course, id, user string) error {
+// it was sent with. It returns the invitation's section, for the new
+// enrollment. A retry no longer finds it and only enrolls.
+func (c *Client) replaceInvitation(ctx context.Context, course, id, user string) (string, error) {
 	if e := c.refuseStaffEnrollment(ctx, course, user); e != nil {
-		return e
+		return "", e
 	}
 	d, e := c.enrollmentDetail(ctx, id, user, course)
 	if e != nil {
-		return e
+		return "", e
 	}
 	if d.State != "invited" || d.Used {
-		return errors.New("An existing invited enrollment with activity requires explicit review")
+		return "", errors.New("An existing invited enrollment with activity requires explicit review")
 	}
 	_, code, e := c.requestJSON(ctx, "DELETE", "/api/v1/courses/"+course+"/enrollments/"+id+"?task=delete", nil)
 	if e != nil {
-		return errors.New("invitation removal outcome unknown")
+		return "", errors.New("invitation removal outcome unknown")
 	}
 	if code < 200 || code >= 300 {
-		return errors.New("Canvas didn't remove the resident's earlier invitation to this course")
+		return "", errors.New("Canvas didn't remove the resident's earlier invitation to this course")
 	}
 	rows, e := c.Enrollments(ctx, course)
 	if e != nil {
-		return e
+		return "", e
 	}
 	for _, row := range rows {
 		if row.ID == id {
-			return errors.New("Canvas didn't remove the resident's earlier invitation to this course")
+			return "", errors.New("Canvas didn't remove the resident's earlier invitation to this course")
 		}
 	}
-	return nil
+	return d.Section, nil
 }

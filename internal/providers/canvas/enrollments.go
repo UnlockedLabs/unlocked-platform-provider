@@ -100,7 +100,7 @@ func (c *Client) SetEnrollmentState(ctx context.Context, course, enrollment, use
 					return Enrollment{}, e
 				}
 				if d.Role != role {
-					return c.convertEnrollment(ctx, course, enrollment, user, role)
+					return c.convertEnrollment(ctx, course, enrollment, user, role, d.Section)
 				}
 			}
 			if r.State == state {
@@ -153,15 +153,16 @@ func (c *Client) resumeConverted(ctx context.Context, course, enrollment, user, 
 	if d.State != "completed" || d.Role == role {
 		return Enrollment{}, providers.ErrEnrollmentNotFound
 	}
-	return c.EnrollResident(ctx, course, user, role)
+	return c.enroll(ctx, course, user, role, d.Section)
 }
 
 // convertEnrollment gives user an active enrollment under role in place of
 // enrollment, which has another role: Canvas can't change an enrollment's
 // role. The old one is concluded, never deleted, so its history stays;
-// submissions belong to the user, so the new one has them. A retry after the
-// conclude finds the old one concluded (resumeConverted) and only enrolls.
-func (c *Client) convertEnrollment(ctx context.Context, course, enrollment, user, role string) (Enrollment, error) {
+// submissions belong to the user, so the new one has them. The new one goes
+// in the old one's section. A retry after the conclude finds the old one
+// concluded (resumeConverted) and only enrolls.
+func (c *Client) convertEnrollment(ctx context.Context, course, enrollment, user, role, section string) (Enrollment, error) {
 	if e := c.refuseStaffEnrollment(ctx, course, user); e != nil {
 		return Enrollment{}, e
 	}
@@ -172,7 +173,7 @@ func (c *Client) convertEnrollment(ctx context.Context, course, enrollment, user
 	if code < 200 || code >= 300 {
 		return Enrollment{}, errors.New("enrollment conclude rejected")
 	}
-	return c.EnrollResident(ctx, course, user, role)
+	return c.enroll(ctx, course, user, role, section)
 }
 
 // refuseStaffEnrollment returns ErrStaffEnrollment when user has an
@@ -200,8 +201,9 @@ func (c *Client) refuseStaffEnrollment(ctx context.Context, course, user string)
 }
 
 type enrollmentDetail struct {
-	Role  string
-	State string
+	Role    string
+	State   string
+	Section string
 	// Used is true when Canvas has any activity for the enrollment.
 	Used bool
 }
@@ -223,6 +225,7 @@ func (c *Client) enrollmentDetail(ctx context.Context, id, user, course string) 
 		User   json.Number `json:"user_id"`
 		Course json.Number `json:"course_id"`
 		Role   json.Number `json:"role_id"`
+		Sect   json.Number `json:"course_section_id"`
 		Type   string      `json:"type"`
 		State  string      `json:"enrollment_state"`
 		Last   *string     `json:"last_activity_at"`
@@ -238,7 +241,11 @@ func (c *Client) enrollmentDetail(ctx context.Context, id, user, course string) 
 		return enrollmentDetail{}, providers.ErrStaffEnrollment
 	}
 	used := row.Last != nil || (row.Time != "" && row.Time != "0")
-	return enrollmentDetail{Role: row.Role.String(), State: row.State, Used: used}, nil
+	section := row.Sect.String()
+	if !numeric.MatchString(section) {
+		section = ""
+	}
+	return enrollmentDetail{Role: row.Role.String(), State: row.State, Section: section, Used: used}, nil
 }
 
 // StudentEnrollments lists user's active, invited and inactive student
