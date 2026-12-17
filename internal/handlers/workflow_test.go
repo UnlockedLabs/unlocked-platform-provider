@@ -400,6 +400,29 @@ func TestAmbiguousEnrollmentAtAnotherFacility(t *testing.T) {
 	}
 }
 
+// TestAmbiguousEnrollmentWithNoFacility checks a withdrawal counts an
+// enrollment linked to several residents, none of them at a facility, as
+// enabling enforcement does, instead of confirming with it still active.
+func TestAmbiguousEnrollmentWithNoFacility(t *testing.T) {
+	f := newFixture(t)
+	coreExec(t, f.owner, `INSERT INTO public.users(id,username,name_first,name_last,role,kratos_id) VALUES
+		(104,'residentfour','Resident','Four','student','k-104'),
+		(105,'residentfive','Resident','Five','student','k-105')`)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	f.link(1, 104, "999")
+	f.link(1, 105, "999")
+	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("999x", "999", "5", "active"))
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
+	f.worker().ProcessOne(context.Background())
+	var op models.CourseOperation
+	f.db.Where("action='suspend'").Order("id DESC").Take(&op)
+	if op.Status != "failed" || op.Unresolved != 1 {
+		t.Fatalf("an ambiguous enrollment with no facility didn't hold the withdrawal: %+v", op)
+	}
+}
+
 // TestResumeSaysWhyTheSeatCantBeUsed checks a resume on an active seat
 // whose agreement has ended says so, instead of claiming there's no seat.
 func TestResumeSaysWhyTheSeatCantBeUsed(t *testing.T) {

@@ -269,10 +269,10 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 		m := mapping[enrollment.StudentID]
 		if len(m) != 1 {
 			// An unmapped or ambiguous enrollment blocks only an operation
-			// it could belong to: one for the whole course, unless every
-			// resident it may be is at another facility, or one for a
-			// resident among its candidates.
-			mine := (len(m) == 0 && !elsewhere) || slices.ContainsFunc(m, func(r models.ResidentMapping) bool { return r.FacilityID == o.FacilityID })
+			// it could belong to: one for the whole course, by the rule
+			// enabling enforcement uses, or one for a resident among its
+			// candidates.
+			mine := unresolvedHere(m, o.FacilityID, elsewhere)
 			if o.UserID != 0 {
 				mine = slices.ContainsFunc(m, func(r models.ResidentMapping) bool { return r.UserID == o.UserID })
 			}
