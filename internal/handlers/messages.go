@@ -90,6 +90,16 @@ var providerMessages = map[error]string{
 	providers.ErrAccountNotLearner:         "The Kolibri account linked to this resident by Provider Platforms is an admin, a coach or the service's own account. UnlockEd won't use it. Review the account in Kolibri and the resident's account link.",
 }
 
+// msgEndAccessRefused is End access's answer when Essential Education won't
+// remove one of the facility's courses on its own, because the account
+// would keep a course only a sign-in can add, and the account can't be
+// switched off instead. Retrying won't change it until the course is gone.
+const msgEndAccessRefused = "Essential Education won't remove this facility's course from the resident's account on its own while the account keeps a course only a sign-in can add. Ask Essential Education to remove the course, then retry. The seat remains assigned."
+
+// msgEndAccessRefusedElsewhere is msgEndAccessRefused when the account isn't
+// switched off because another facility still has a course on it.
+const msgEndAccessRefusedElsewhere = "Essential Education won't remove this facility's course from the resident's account on its own while the account keeps a course only a sign-in can add, and the account can't be switched off because another facility still has a course on it. Ask Essential Education to remove the course, or end the resident's access at the other facility, then retry. The seat remains assigned."
+
 // accessEndedNote is left on a resident's suspensions and resumes that
 // ending their access cancels.
 const accessEndedNote = "Cancelled because the resident's platform access ended"

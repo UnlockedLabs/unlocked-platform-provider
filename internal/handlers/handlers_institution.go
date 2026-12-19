@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -423,7 +424,8 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 		// while another facility still wants a course on the account.
 		active := func(r providers.Enrollment) bool { return r.State != "inactive" }
 		wanted := func(r providers.Enrollment) bool { return active(r) && elsewhere[r.ID] }
-		if signIn && providers.Supports(conn, providers.OpDeactivateStudent) && slices.ContainsFunc(rows, active) && !slices.ContainsFunc(rows, wanted) {
+		switchesOff := signIn && providers.Supports(conn, providers.OpDeactivateStudent)
+		if switchesOff && slices.ContainsFunc(rows, active) && !slices.ContainsFunc(rows, wanted) {
 			result, e := conn.DeactivateStudent(ctx, providers.StudentRef{StudentID: account.ExternalUserID})
 			if e != nil || !result.Confirmed {
 				if e != nil {
@@ -445,12 +447,21 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 				}
 				verified, e := conn.ChangeEnrollmentState(ctx, providers.EnrollmentStateRequest{StudentID: row.StudentID, CourseID: row.CourseID, EnrollmentID: row.ID, State: "inactive"})
 				if e != nil || verified.State != "inactive" {
-					if e != nil {
-						slog.Warn("platform request failed", "operation", providers.OpChangeEnrollmentState, "error", e)
-					}
 					// What closed so far is recorded below, so a retry
 					// finishes the rest.
-					failed = fail("LMS suspension is not confirmed; the seat remains assigned")
+					switch {
+					case errors.Is(e, providers.ErrPlatformRefusedWithdrawal) && switchesOff:
+						// It wasn't switched off above: another facility
+						// still has a course on it.
+						failed = fail(msgEndAccessRefusedElsewhere)
+					case errors.Is(e, providers.ErrPlatformRefusedWithdrawal):
+						failed = fail(msgEndAccessRefused)
+					case e != nil:
+						slog.Warn("platform request failed", "operation", providers.OpChangeEnrollmentState, "error", e)
+						fallthrough
+					default:
+						failed = fail("LMS suspension is not confirmed; the seat remains assigned")
+					}
 					ended.Complete = false
 					break
 				}

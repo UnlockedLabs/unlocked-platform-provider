@@ -368,9 +368,9 @@ func TestCourseOnlyASignInCanAdd(t *testing.T) {
 
 	// The platform now refuses to remove GED Academy alone (the list left
 	// would hold the practice product). Without account deactivation, ending
-	// access holds the seat; with it, the account is switched off in one
-	// change and access ends.
-	f.refused(warden, "POST", "/api/platform-provider/providers/2/residents/101/end-access", map[string]any{}, "LMS suspension is not confirmed; the seat remains assigned")
+	// access holds the seat and says why; with it, the account is switched
+	// off in one change and access ends.
+	f.refused(warden, "POST", "/api/platform-provider/providers/2/residents/101/end-access", map[string]any{}, msgEndAccessRefused)
 	if f.count("lms_seat_assignments", "user_id=101 AND status='ending'") != 1 || lms.inactive[account] {
 		t.Fatal("access ended without the platform confirming it")
 	}
@@ -489,6 +489,32 @@ func TestEndAccessKeepsAnAccountAnotherFacilityStillUses(t *testing.T) {
 	}
 	if f.count("lms_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
 		t.Fatal("seat not closed")
+	}
+}
+
+// TestEndAccessSaysWhyEssentialEducationKeepsTheCourse checks that when
+// another facility's course on the account is one only a sign-in can add,
+// so Essential Education won't remove this facility's course on its own and
+// the account can't be switched off, End access says so instead of
+// reporting an unconfirmed change, and the seat stays assigned.
+func TestEndAccessSaysWhyEssentialEducationKeepsTheCourse(t *testing.T) {
+	f, lms := signInFixture(t)
+	lms.signInOnly = map[string]bool{"TABE1314_PRACTICE_ACADEMY": true}
+	lms.ops = append(lms.ops, providers.OpDeactivateStudent)
+	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
+	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
+	account := lms.signIn("k-101", "GED_ACADEMY")
+	f.worker().Sweep(context.Background())
+	lms.signIn("k-101", "TABE1314_PRACTICE_ACADEMY")
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (2,2,'TABE1314_PRACTICE_ACADEMY',101,$1,'active','active',now())`, lms.EnrollmentID(account, "TABE1314_PRACTICE_ACADEMY"))
+
+	end := "/api/platform-provider/providers/2/residents/101/end-access"
+	f.refused(warden, "POST", end, map[string]any{}, msgEndAccessRefusedElsewhere)
+	if lms.inactive[account] || !lms.has(account, "GED_ACADEMY") || !lms.has(account, "TABE1314_PRACTICE_ACADEMY") {
+		t.Fatal(lms.inactive[account], lms.products[account])
+	}
+	if f.count("lms_seat_assignments", "user_id=101 AND status='ending' AND end_error=?", msgEndAccessRefusedElsewhere) != 1 {
+		t.Fatal("seat not left ending with the reason")
 	}
 }
 
