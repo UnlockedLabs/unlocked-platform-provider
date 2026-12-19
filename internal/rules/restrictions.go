@@ -58,7 +58,7 @@ func FinishResidentPolicy(ctx context.Context, db *database.DB, a models.Allocat
 			// moved to it. Platform-wide ones, with no reference (Kolibri's
 			// sign-in settings), cover every enrollment at once.
 			if result.Reference != "" && result.Reference != current.RoleID {
-				n, err := queueRoleMoves(q, a.ProviderID, a.FacilityID, p.ActorID, result.Reference, nil)
+				n, err := queueRoleMoves(q, database.AssignmentSel{Provider: a.ProviderID, Facility: a.FacilityID}, p.ActorID, result.Reference, "")
 				if err != nil {
 					return err
 				}
@@ -78,18 +78,24 @@ func FinishResidentPolicy(ctx context.Context, db *database.DB, a models.Allocat
 	})
 }
 
-// queueRoleMoves queues a move to role for each active enrollment at the
-// facility, or for only those listed in only when it isn't nil, and
-// returns how many it queued. A resident with a move unfinished can't open
-// courses there (CheckResidentRestrictions); their enrollment keeps its old,
-// unrestricted role until it's moved. Each is queued once per role.
-func queueRoleMoves(q *database.Queries, provider, facility, actor uint, role string, only []string) (int, error) {
-	rows, err := q.Assignments(database.AssignmentSel{Provider: provider, Facility: facility, Desired: "active", Observed: "active", EnrollmentIDs: only})
+// queueRoleMoves queues a move to role for each enrollment sel picks that is
+// wanted and recorded active, and returns how many it queued. A resident
+// with a move unfinished can't open courses there
+// (CheckResidentRestrictions); their enrollment keeps its old, unrestricted
+// role until it's moved. Each is queued once per role, or once per role and
+// tag when tag isn't empty.
+func queueRoleMoves(q *database.Queries, sel database.AssignmentSel, actor uint, role, tag string) (int, error) {
+	sel.Desired, sel.Observed = "active", "active"
+	rows, err := q.Assignments(sel)
 	if err != nil {
 		return 0, err
 	}
 	for _, a := range rows {
-		o := models.CourseOperation{Key: fmt.Sprintf("%d/%d/%s/move_role/%s/%d", provider, facility, a.CourseID, role, a.UserID), ProviderID: provider, FacilityID: facility, CourseID: a.CourseID, UserID: a.UserID, Action: "move_role", ActorID: actor, Status: "pending", NextAt: time.Now(), UpdatedAt: time.Now(), CreatedAt: time.Now()}
+		key := fmt.Sprintf("%d/%d/%s/move_role/%s/%d", sel.Provider, sel.Facility, a.CourseID, role, a.UserID)
+		if tag != "" {
+			key += "/" + tag
+		}
+		o := models.CourseOperation{Key: key, ProviderID: sel.Provider, FacilityID: sel.Facility, CourseID: a.CourseID, UserID: a.UserID, Action: "move_role", ActorID: actor, Status: "pending", NextAt: time.Now(), UpdatedAt: time.Now(), CreatedAt: time.Now()}
 		if err := q.QueueOperation(&o); err != nil {
 			return 0, err
 		}

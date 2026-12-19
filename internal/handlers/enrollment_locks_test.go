@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
@@ -386,6 +387,61 @@ func TestEnrollmentUnderAStaleRestrictionRoleIsClosed(t *testing.T) {
 	f.worker().ProcessOne(context.Background())
 	if f.lms.state(a.EnrollmentID) != "inactive" {
 		t.Fatal("stale enrollment not closed")
+	}
+}
+
+// TestDismissedSuspensionOfAStaleRoleEnrollmentMovesIt checks that when
+// staff dismiss the failed suspension of an enrollment made under a
+// restriction role replaced during the platform call, the enrollment they
+// keep is moved to the current role, and the resident, whose seat another
+// course holds, can't open it until it is.
+func TestDismissedSuspensionOfAStaleRoleEnrollmentMovesIt(t *testing.T) {
+	f := newFixture(t)
+	allocation := f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.approve("6")
+	if code, msg, _ := f.enroll(101, "6"); code != http.StatusOK {
+		t.Fatal(code, msg)
+	}
+	f.lms.duringCall = func(op providers.Operation) {
+		if op == providers.OpCreateEnrollment {
+			f.lms.duringCall = nil
+			if err := f.db.Model(&models.ResidentPolicy{}).Where("allocation_id=?", allocation).Updates(map[string]any{"role_id": "student-restricted-2", "revision": 2}).Error; err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if code, _, _ := f.enroll(101, "5"); code != http.StatusBadRequest {
+		t.Fatal("enrollment not refused", code)
+	}
+	f.lms.failChange = true
+	f.worker().ProcessOne(context.Background())
+	var op models.CourseOperation
+	f.db.Where("action='suspend' AND user_id=101").Take(&op)
+	if op.Status != "failed" {
+		t.Fatalf("%+v", op)
+	}
+	f.ok(warden, "POST", "/api/platform-provider/providers/1/operations/"+itoa(op.ID)+"/dismiss", nil)
+	a := f.lmsAssignment(101, "5")
+	if a.Desired != "active" || a.Observed != "active" {
+		t.Fatalf("%+v", a)
+	}
+	if f.count("lms_course_operations", "action='move_role' AND user_id=101 AND course_id='5' AND status='pending'") != 1 {
+		t.Fatal("no move to the current role queued")
+	}
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": lmsOrigin})
+	launch := "/api/platform-provider/providers/1/courses/5/launch"
+	if w := f.raw(residentOne, "GET", launch); w.Code == http.StatusSeeOther || !strings.Contains(w.Body.String(), ruleMessages[database.ErrRoleMovePending]) {
+		t.Fatalf("launched under the old role: %d %s", w.Code, w.Body.String())
+	}
+	f.lms.failChange = false
+	f.drain()
+	a = f.lmsAssignment(101, "5")
+	if a.Desired != "active" || a.Observed != "active" || f.lms.roles[a.EnrollmentID] != "student-restricted-2" {
+		t.Fatalf("not moved: %+v role=%q", a, f.lms.roles[a.EnrollmentID])
+	}
+	if w := f.raw(residentOne, "GET", launch); w.Code != http.StatusSeeOther {
+		t.Fatalf("not launched after the move: %d %s", w.Code, w.Body.String())
 	}
 }
 

@@ -151,7 +151,17 @@ func DismissCourseOperation(ctx context.Context, db *database.DB, provider, faci
 				return err
 			}
 		}
-		return nil
+		// It may have been made under a restriction role replaced since
+		// (RecordEnrollment refuses those), and the apply that replaced it
+		// moved only the enrollments wanted active then. So it's moved to
+		// the current role; one already under it is left as it is.
+		policy, found, err := q.ResidentPolicyAt(provider, facility)
+		if err != nil || !found || policy.Status != "verified" || policy.RoleID == "" {
+			return err
+		}
+		mine.Desired, mine.Observed = "", ""
+		_, err = queueRoleMoves(q, mine, actor, policy.RoleID, fmt.Sprintf("dismissed/%d", o.ID))
+		return err
 	})
 }
 
@@ -237,7 +247,7 @@ func EnableEnforcement(ctx context.Context, db *database.DB, provider, facility,
 			return err
 		}
 		if found && policy.Status == "verified" && policy.RoleID != "" && len(recorded) > 0 {
-			if _, err := queueRoleMoves(q, provider, facility, actor, policy.RoleID, recorded); err != nil {
+			if _, err := queueRoleMoves(q, database.AssignmentSel{Provider: provider, Facility: facility, EnrollmentIDs: recorded}, actor, policy.RoleID, ""); err != nil {
 				return err
 			}
 		}

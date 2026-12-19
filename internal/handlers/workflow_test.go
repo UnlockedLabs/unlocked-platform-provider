@@ -1392,10 +1392,21 @@ func TestDismissedSuspensionKeepsTheEnrollment(t *testing.T) {
 		t.Fatalf("a dismissed suspension left %+v, lms=%q", a, f.lms.state(a.EnrollmentID))
 	}
 	f.lms.failChange = false
+	// The move to the current restriction role the dismissal queues, which
+	// keeps the enrollment active.
+	f.drain()
+	if a := f.lmsAssignment(101, "5"); a.Desired != "active" || a.Observed != "active" || f.lms.state(a.EnrollmentID) != "active" {
+		t.Fatalf("the move closed the kept enrollment: %+v", a)
+	}
 	changes := f.lms.changes
 	f.db.Exec("UPDATE lms_course_operations SET next_at=now()-interval '1 hour'")
 	if w.ProcessOne(context.Background()) || f.lms.changes != changes {
 		t.Fatal("the worker tried a dismissed suspension again")
+	}
+	var dismissed models.CourseOperation
+	f.db.Where("id=?", op.ID).Take(&dismissed)
+	if dismissed.Status != "cancelled" {
+		t.Fatalf("%+v", dismissed)
 	}
 	f.setAllocationEnabled(allocation, true)
 	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
