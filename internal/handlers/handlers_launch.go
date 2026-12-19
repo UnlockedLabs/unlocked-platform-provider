@@ -160,7 +160,7 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 		}
 		var found bool
 		var e error
-		if account, found, e = s.store.GetSignInAccount(ctx, id, c.UserID); e != nil {
+		if account, found, e = rules.SignInAccount(ctx, s.store, id, c.UserID); e != nil {
 			return e
 		}
 		if !found {

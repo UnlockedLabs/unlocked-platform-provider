@@ -7,6 +7,7 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // linkResident is a resident at the facility with no account on the
@@ -111,7 +112,7 @@ func (s *server) handleLinkAccount(w http.ResponseWriter, r *http.Request) error
 		actor := claims.UserID
 		login := acct.LoginID
 		m := models.UserMapping{ProviderPlatformID: p.ID, UserID: in.UserID, ExternalUserID: account, ExternalUsername: acct.LoginName, ExternalLoginID: &login, CreateUserID: &actor}
-		return s.store.LinkUnmatchedAccount(ctx, f, &m)
+		return rules.LinkUnmatchedAccount(ctx, s.store, f, &m)
 	})
 	if e != nil {
 		return e
@@ -131,7 +132,7 @@ func (s *server) handleMarkNotResident(w http.ResponseWriter, r *http.Request) e
 	if e != nil {
 		return e
 	}
-	if e = s.store.MarkNotResident(r.Context(), p.ID, f, claims.UserID, account); e != nil {
+	if e = rules.MarkNotResident(r.Context(), s.store, p.ID, f, claims.UserID, account); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "marked"})
@@ -147,7 +148,7 @@ func (s *server) handleUnmarkNotResident(w http.ResponseWriter, r *http.Request)
 	if e != nil {
 		return e
 	}
-	if e = s.store.UnmarkNotResident(r.Context(), p.ID, f, account); e != nil {
+	if e = rules.UnmarkNotResident(r.Context(), s.store, p.ID, f, account); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "unmarked"})

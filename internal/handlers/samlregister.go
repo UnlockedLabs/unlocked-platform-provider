@@ -12,6 +12,7 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // idpMetadata is the identity provider's metadata as platforms are given
@@ -182,7 +183,7 @@ func (s *server) bindSAMLLogin(ctx context.Context, p models.Platform, conn prov
 	if !ok {
 		return "", nil
 	}
-	account, found, err := s.store.GetSignInAccount(ctx, p.ID, res.ID)
+	account, found, err := rules.SignInAccount(ctx, s.store, p.ID, res.ID)
 	if err != nil {
 		return "", err
 	}

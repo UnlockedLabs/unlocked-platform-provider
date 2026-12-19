@@ -117,29 +117,6 @@ func (db *DB) GetResidentAccount(ctx context.Context, provider, user uint) (mode
 	return accountFor(db.WithContext(ctx), provider, user)
 }
 
-// GetSignInAccount is GetResidentAccount for signing the resident in. An
-// account also linked to another resident, which only old Provider
-// Platforms links can be, is refused: both would sign in as one platform
-// user. Other uses still find it, so staff can end access while they fix
-// the links.
-func (db *DB) GetSignInAccount(ctx context.Context, provider, user uint) (models.UserMapping, bool, error) {
-	tx := db.WithContext(ctx)
-	m, found, err := accountFor(tx, provider, user)
-	if err != nil || !found {
-		return m, found, err
-	}
-	shared, err := accountMappings(tx, provider, m.ExternalUserID)
-	if err != nil {
-		return models.UserMapping{}, false, newGetRecordsDBError(err, "account links")
-	}
-	for _, r := range shared {
-		if r.UserID != user {
-			return models.UserMapping{}, false, newBadRequestDBError(ErrAccountShared, ErrAccountShared.Error())
-		}
-	}
-	return m, true, nil
-}
-
 // GetOldKolibriLink returns the resident's Kolibri account link as Provider
 // Platforms saved it, a UUID with dashes, while it still is one.
 func (db *DB) GetOldKolibriLink(ctx context.Context, provider, user uint) (string, bool, error) {

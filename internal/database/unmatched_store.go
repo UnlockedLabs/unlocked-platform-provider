@@ -2,9 +2,7 @@ package database
 
 import (
 	"context"
-	"slices"
 	"strings"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -27,55 +25,6 @@ func (db *DB) GetNonResidentAccounts(ctx context.Context, provider uint) (map[st
 	return out, nil
 }
 
-// MarkNotResident records that account isn't a resident's. An account
-// linked to a resident is refused: its link decides whose it is.
-func (db *DB) MarkNotResident(ctx context.Context, provider, facility, actor uint, account string) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockScope(tx, provider, facility); err != nil {
-			return err
-		}
-		key, _, err := linkKey(tx, provider)
-		if err != nil {
-			return newGetRecordsDBError(err, "account links")
-		}
-		linked, err := accountMappings(tx, provider, account)
-		if err != nil {
-			return newGetRecordsDBError(err, "account links")
-		}
-		if len(linked) > 0 {
-			return newBadRequestDBError(ErrNonResidentIsLinked, ErrNonResidentIsLinked.Error())
-		}
-		mark := models.NonResidentAccount{ProviderID: provider, ExternalUserID: key(account), FacilityID: facility, ActorID: actor, CreatedAt: time.Now()}
-		if err := tx.Exec(`INSERT INTO lms_non_resident_accounts(provider_id,external_user_id,facility_id,actor_id,created_at)
-			VALUES (?,?,?,?,?) ON CONFLICT (provider_id,external_user_id) DO NOTHING`,
-			mark.ProviderID, mark.ExternalUserID, mark.FacilityID, mark.ActorID, mark.CreatedAt).Error; err != nil {
-			return newCreateDBError(err, "account marked not a resident")
-		}
-		return nil
-	})
-}
-
-// UnmarkNotResident removes account's mark, so it counts as unmatched again.
-func (db *DB) UnmarkNotResident(ctx context.Context, provider, facility uint, account string) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockScope(tx, provider, facility); err != nil {
-			return err
-		}
-		key, _, err := linkKey(tx, provider)
-		if err != nil {
-			return newGetRecordsDBError(err, "account links")
-		}
-		res := tx.Where("provider_id=? AND external_user_id=?", provider, key(account)).Delete(&models.NonResidentAccount{})
-		if res.Error != nil {
-			return newDeleteDBError(res.Error, "account marked not a resident")
-		}
-		if res.RowsAffected == 0 {
-			return newBadRequestDBError(ErrNonResidentMarkAbsent, ErrNonResidentMarkAbsent.Error())
-		}
-		return nil
-	})
-}
-
 // GetLinkableResidents lists the facility's active residents with no
 // account on the platform, by name.
 func (db *DB) GetLinkableResidents(ctx context.Context, provider, facility uint) ([]models.Resident, error) {
@@ -89,105 +38,94 @@ func (db *DB) GetLinkableResidents(ctx context.Context, provider, facility uint)
 	return rows, nil
 }
 
-// LinkUnmatchedAccount links the platform account m names to the resident
-// m.UserID, at facility. An account with no link gets one, if the resident
-// has no account on the platform yet. An account linked to several
-// residents keeps only m.UserID's link, if the others have no access left
-// on the platform to undo. Either way a mark as not a resident is removed.
-func (db *DB) LinkUnmatchedAccount(ctx context.Context, facility uint, m *models.UserMapping) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockScope(tx, m.ProviderPlatformID, facility); err != nil {
-			return err
-		}
-		var res models.Resident
-		found, err := first(tx.Where("id=? AND facility_id=? AND role=? AND deactivated_at IS NULL", m.UserID, facility, users.Student), &res, "resident")
-		if err != nil {
-			return err
-		}
-		if !found {
-			return newBadRequestDBError(ErrResidentNotLinkable, ErrResidentNotLinkable.Error())
-		}
-		key, _, err := linkKey(tx, m.ProviderPlatformID)
-		if err != nil {
-			return newGetRecordsDBError(err, "account links")
-		}
-		account := key(m.ExternalUserID)
-		linked, err := accountMappings(tx, m.ProviderPlatformID, account)
-		if err != nil {
-			return newGetRecordsDBError(err, "account links")
-		}
-		switch {
-		case len(linked) == 1:
-			return newBadRequestDBError(ErrAccountAlreadyLinked, ErrAccountAlreadyLinked.Error())
-		case len(linked) > 1:
-			if err := keepOneLink(tx, m.ProviderPlatformID, account, m.UserID, linked); err != nil {
-				return err
-			}
-		default:
-			if _, has, err := accountFor(tx, m.ProviderPlatformID, m.UserID); err != nil {
-				return err
-			} else if has {
-				return newBadRequestDBError(ErrResidentHasAccount, ErrResidentHasAccount.Error())
-			}
-			if err := linkAccount(tx, m); err != nil {
-				return err
-			}
-			if err := dropAccountAssignments(tx, m.ProviderPlatformID, []uint{m.UserID}); err != nil {
-				return err
-			}
-		}
-		if err := tx.Where("provider_id=? AND external_user_id=?", m.ProviderPlatformID, account).Delete(&models.NonResidentAccount{}).Error; err != nil {
-			return newDeleteDBError(err, "account marked not a resident")
-		}
-		return nil
-	})
+// MarkNotResident records that the platform's account isn't a resident's,
+// unless it's marked already.
+func (q *Queries) MarkNotResident(mark models.NonResidentAccount) error {
+	key, _, err := linkKey(q.tx, mark.ProviderID)
+	if err != nil {
+		return newGetRecordsDBError(err, "account links")
+	}
+	if err := q.tx.Exec(`INSERT INTO lms_non_resident_accounts(provider_id,external_user_id,facility_id,actor_id,created_at)
+		VALUES (?,?,?,?,?) ON CONFLICT (provider_id,external_user_id) DO NOTHING`,
+		mark.ProviderID, key(mark.ExternalUserID), mark.FacilityID, mark.ActorID, mark.CreatedAt).Error; err != nil {
+		return newCreateDBError(err, "account marked not a resident")
+	}
+	return nil
 }
 
-// keepOneLink removes an account's links to residents other than user. A
-// resident whose seat or course operation on the platform is still open
-// keeps theirs, and nothing is removed: ending their access needs the link.
-func keepOneLink(tx *gorm.DB, provider uint, account string, user uint, linked []models.ResidentMapping) error {
-	if !slices.ContainsFunc(linked, func(r models.ResidentMapping) bool { return r.UserID == user }) {
-		return newBadRequestDBError(ErrAccountNotCandidate, ErrAccountNotCandidate.Error())
-	}
-	_, column, err := linkKey(tx, provider)
+// UnmarkNotResident removes the account's mark as not a resident's, and
+// reports whether it had one.
+func (q *Queries) UnmarkNotResident(provider uint, account string) (bool, error) {
+	key, _, err := linkKey(q.tx, provider)
 	if err != nil {
-		return newGetRecordsDBError(err, "account links")
+		return false, newGetRecordsDBError(err, "account links")
 	}
-	others := tx.Table("provider_user_mappings AS m").Where("m.provider_platform_id=? AND "+column+"=? AND m.user_id<>? AND m.deleted_at IS NULL", provider, account, user)
+	res := q.tx.Where("provider_id=? AND external_user_id=?", provider, key(account)).Delete(&models.NonResidentAccount{})
+	if res.Error != nil {
+		return false, newDeleteDBError(res.Error, "account marked not a resident")
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// LinkAccount records a new account link for a resident who has none.
+func (q *Queries) LinkAccount(m *models.UserMapping) error { return linkAccount(q.tx, m) }
+
+// otherLinks are the account's links to residents other than user.
+func (q *Queries) otherLinks(provider uint, account string, user uint) (*gorm.DB, error) {
+	key, column, err := linkKey(q.tx, provider)
+	if err != nil {
+		return nil, newGetRecordsDBError(err, "account links")
+	}
+	return q.tx.Table("provider_user_mappings AS m").Where("m.provider_platform_id=? AND "+column+"=? AND m.user_id<>? AND m.deleted_at IS NULL", provider, key(account), user), nil
+}
+
+// CountOtherLinksInUse counts the account's links to residents other than
+// user who still have a seat or a course operation open on the platform.
+func (q *Queries) CountOtherLinksInUse(provider uint, account string, user uint) (int64, error) {
+	others, err := q.otherLinks(provider, account, user)
+	if err != nil {
+		return 0, err
+	}
 	var busy int64
-	err = others.Session(&gorm.Session{}).
-		Where("EXISTS (SELECT 1 FROM lms_seat_assignments s JOIN lms_allocations a ON a.id=s.allocation_id WHERE s.user_id=m.user_id AND a.provider_id=m.provider_platform_id AND s.status IN ?) OR EXISTS (SELECT 1 FROM lms_course_operations o WHERE o.user_id=m.user_id AND o.provider_id=m.provider_platform_id AND o.status IN ?)", openSeatStatuses, []string{"pending", "running", "failed"}).
+	err = others.Where("EXISTS (SELECT 1 FROM lms_seat_assignments s JOIN lms_allocations a ON a.id=s.allocation_id WHERE s.user_id=m.user_id AND a.provider_id=m.provider_platform_id AND s.status IN ?) OR EXISTS (SELECT 1 FROM lms_course_operations o WHERE o.user_id=m.user_id AND o.provider_id=m.provider_platform_id AND o.status IN ?)", openSeatStatuses, []string{"pending", "running", "failed"}).
 		Count(&busy).Error
 	if err != nil {
-		return newGetRecordsDBError(err, "account links")
+		return 0, newGetRecordsDBError(err, "account links")
 	}
-	if busy > 0 {
-		return newBadRequestDBError(ErrLinkedResidentInUse, ErrLinkedResidentInUse.Error())
+	return busy, nil
+}
+
+// DeleteOtherLinks removes the account's links to residents other than
+// user, and returns those residents.
+func (q *Queries) DeleteOtherLinks(provider uint, account string, user uint) ([]uint, error) {
+	others, err := q.otherLinks(provider, account, user)
+	if err != nil {
+		return nil, err
 	}
 	var dropped []models.UserMapping
 	if err := others.Select("m.id, m.user_id").Find(&dropped).Error; err != nil {
-		return newGetRecordsDBError(err, "account links")
+		return nil, newGetRecordsDBError(err, "account links")
+	}
+	if len(dropped) == 0 {
+		return nil, nil
 	}
 	ids, residents := make([]uint, len(dropped)), make([]uint, len(dropped))
 	for i, d := range dropped {
 		ids[i], residents[i] = d.ID, d.UserID
 	}
-	if err := tx.Where("id IN ?", ids).Delete(&models.UserMapping{}).Error; err != nil {
-		return newDeleteDBError(err, "account links")
+	if err := q.tx.Where("id IN ?", ids).Delete(&models.UserMapping{}).Error; err != nil {
+		return nil, newDeleteDBError(err, "account links")
 	}
-	return dropAccountAssignments(tx, provider, residents)
+	return residents, nil
 }
 
-// dropAccountAssignments removes residents' course assignments on the
-// platform, made for an account they no longer have: reactivating one
-// would give the course back to that account, so enrolling them again
-// starts a new enrollment for the account they have now.
-func dropAccountAssignments(tx *gorm.DB, provider uint, residents []uint) error {
+// DeleteAccountAssignments removes residents' course assignments on the
+// platform, except those still waiting for a sign-in.
+func (q *Queries) DeleteAccountAssignments(provider uint, residents []uint) error {
 	if len(residents) == 0 {
 		return nil
 	}
-	if err := tx.Where("provider_id=? AND user_id IN ? AND enrollment_id NOT LIKE ?", provider, residents, "%:awaiting-sign-in:%").Delete(&models.CourseAssignment{}).Error; err != nil {
+	if err := q.tx.Where("provider_id=? AND user_id IN ? AND enrollment_id NOT LIKE ?", provider, residents, "%:awaiting-sign-in:%").Delete(&models.CourseAssignment{}).Error; err != nil {
 		return newDeleteDBError(err, "course assignments")
 	}
 	return nil
