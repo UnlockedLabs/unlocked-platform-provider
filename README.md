@@ -101,9 +101,10 @@ Settings, all from the environment:
   off password-free sign-in, sign-up, profile changes, guest access and
   browsing beyond assigned classes.
 - **Canvas** signs residents in through the SAML identity provider below.
-  Setting up resident sign-in in Platform Setup adds it to the Canvas account
-  as a SAML authentication provider (which needs a root account admin's
-  access key) and saves Canvas's entity ID and signing certificate from its
+  Setting up resident sign-in in Platform Setup adds it to the Canvas root
+  account as a SAML authentication provider (which needs a root account
+  admin's access key), even for a platform set up on a sub-account: Canvas
+  keeps sign-in providers and every login on the root account. It saves Canvas's entity ID and signing certificate from its
   `/saml2` metadata. A launch posts a signed sign-in to Canvas's
   `/login/saml` at the resident browser address, naming the resident by
   their Canvas login (made with their UnlockEd username, and kept if that

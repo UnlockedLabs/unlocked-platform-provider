@@ -153,7 +153,12 @@ func (c *Client) samlProviderForm(metadata string) url.Values {
 // for idpEntityID, or else any SAML provider for idpEntityID, and otherwise
 // creates one. It returns the provider's ID.
 func (c *Client) saveSAMLProvider(ctx context.Context, metadata, existing, idpEntityID string) (string, error) {
-	base := "/api/v1/accounts/" + c.account + "/authentication_providers"
+	// Canvas sets up sign-in providers only on a root account.
+	root, err := c.rootAccount(ctx)
+	if err != nil {
+		return "", err
+	}
+	base := "/api/v1/accounts/" + root + "/authentication_providers"
 	type authProvider struct {
 		ID     json.Number `json:"id"`
 		Type   string      `json:"auth_type"`
@@ -294,12 +299,16 @@ func (c *Client) moveLogin(ctx context.Context, user, loginID, username, authPro
 	if !numeric.MatchString(user) || !numeric.MatchString(authProvider) || (loginID != "" && !numeric.MatchString(loginID)) {
 		return false, "", errors.New("Resident account and configured sign-in provider are required")
 	}
+	root, err := c.rootAccount(ctx)
+	if err != nil {
+		return false, "", err
+	}
 	logins, err := c.logins(ctx, user)
 	if err != nil {
 		return false, "", err
 	}
 	for _, l := range logins {
-		if l.Account.String() != c.account || (loginID != "" && l.ID.String() != loginID) || (loginID == "" && l.Unique != username) {
+		if l.Account.String() != root || (loginID != "" && l.ID.String() != loginID) || (loginID == "" && l.Unique != username) {
 			continue
 		}
 		if strings.TrimSpace(l.Unique) == "" {
@@ -319,7 +328,11 @@ func (c *Client) putLoginProvider(ctx context.Context, loginID, authProvider str
 	if !numeric.MatchString(loginID) {
 		return errors.New("Invalid Canvas login")
 	}
-	raw, code, err := c.requestJSON(ctx, "PUT", "/api/v1/accounts/"+c.account+"/logins/"+loginID, url.Values{"login[authentication_provider_id]": {authProvider}})
+	root, err := c.rootAccount(ctx)
+	if err != nil {
+		return err
+	}
+	raw, code, err := c.requestJSON(ctx, "PUT", "/api/v1/accounts/"+root+"/logins/"+loginID, url.Values{"login[authentication_provider_id]": {authProvider}})
 	if err != nil {
 		return err
 	}

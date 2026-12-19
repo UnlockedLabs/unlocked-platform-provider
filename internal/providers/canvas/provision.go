@@ -47,12 +47,18 @@ func (c *Client) Provision(ctx context.Context, identity, name, username, authPr
 	if json.Unmarshal(raw, &user) != nil || !numeric.MatchString(user.ID.String()) || user.SIS != sis {
 		return ProvisionedUser{}, errors.New("Canvas returned a different resident identity")
 	}
+	// The user is made in the configured account, but its login is kept
+	// on the root account.
+	root, e := c.rootAccount(ctx)
+	if e != nil {
+		return ProvisionedUser{}, e
+	}
 	logins, e := c.logins(ctx, user.ID.String())
 	if e != nil {
 		return ProvisionedUser{}, e
 	}
 	for _, l := range logins {
-		if l.Account.String() != c.account || l.Unique != username || !numeric.MatchString(l.ID.String()) {
+		if l.Account.String() != root || l.Unique != username || !numeric.MatchString(l.ID.String()) {
 			continue
 		}
 		// A login made for another provider, such as the OpenID Connect one

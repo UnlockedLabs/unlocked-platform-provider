@@ -21,26 +21,37 @@ func (c *Client) linkableAccount(ctx context.Context, user string) (providers.Li
 	if !numeric.MatchString(user) {
 		return providers.LinkableAccount{}, errors.New("invalid Canvas user")
 	}
+	root, err := c.rootAccount(ctx)
+	if err != nil {
+		return providers.LinkableAccount{}, err
+	}
 	logins, err := c.logins(ctx, user)
 	if err != nil {
 		return providers.LinkableAccount{}, err
 	}
 	var here []login
 	for _, l := range logins {
-		if l.Account.String() == c.account {
+		if l.Account.String() == root {
 			here = append(here, l)
 		}
 	}
 	if len(here) != 1 || !numeric.MatchString(here[0].ID.String()) || here[0].Unique == "" {
 		return providers.LinkableAccount{}, providers.ErrAccountNotLinkable
 	}
-	raw, code, err := c.requestJSON(ctx, "GET", "/api/v1/accounts/"+c.account+"/admins?user_id[]="+url.QueryEscape(user), nil)
-	var admins []json.RawMessage
-	if err != nil || code != 200 || json.Unmarshal(raw, &admins) != nil {
-		return providers.LinkableAccount{}, errors.New("Canvas account roles could not be read")
+	// A sub-account's admin list leaves out the root account's admins.
+	accounts := []string{c.account}
+	if root != c.account {
+		accounts = append(accounts, root)
 	}
-	if len(admins) > 0 {
-		return providers.LinkableAccount{}, providers.ErrStaffEnrollment
+	for _, account := range accounts {
+		raw, code, err := c.requestJSON(ctx, "GET", "/api/v1/accounts/"+account+"/admins?user_id[]="+url.QueryEscape(user), nil)
+		var admins []json.RawMessage
+		if err != nil || code != 200 || json.Unmarshal(raw, &admins) != nil {
+			return providers.LinkableAccount{}, errors.New("Canvas account roles could not be read")
+		}
+		if len(admins) > 0 {
+			return providers.LinkableAccount{}, providers.ErrStaffEnrollment
+		}
 	}
 	var staff bool
 	err = c.getPages(ctx, "/api/v1/users/"+user+"/enrollments?state[]=active&state[]=invited&state[]=inactive&state[]=completed&per_page=100", func(raw []byte) error {

@@ -30,14 +30,17 @@ import (
 
 // fakeCanvasSAML answers the Canvas API calls SAML sign-in makes: the
 // account's authentication providers, Canvas's SAML metadata and residents'
-// logins.
+// logins. Like Canvas, it keeps the providers and logins on the root
+// account, whichever account the platform is set up on.
 type fakeCanvasSAML struct {
-	mu        sync.Mutex
-	cert      string
-	providers map[string]url.Values // id -> saved form, with auth_type
-	nextID    int
-	creates   int
-	updates   int
+	mu sync.Mutex
+	// account is the platform's account, and root its root account.
+	account, root string
+	cert          string
+	providers     map[string]url.Values // id -> saved form, with auth_type
+	nextID        int
+	creates       int
+	updates       int
 	// logins is user ID -> login ID -> authentication provider ID.
 	logins map[string]map[string]string
 	moves  int
@@ -56,6 +59,8 @@ func newFakeCanvasSAML(t *testing.T) *fakeCanvasSAML {
 		t.Fatal(err)
 	}
 	return &fakeCanvasSAML{
+		account:   "1",
+		root:      "1",
 		cert:      base64.StdEncoding.EncodeToString(der),
 		providers: map[string]url.Values{"42": {"auth_type": {"openid_connect"}}},
 		nextID:    70,
@@ -75,9 +80,15 @@ func (c *fakeCanvasSAML) RoundTrip(r *http.Request) (*http.Response, error) {
 	answer := func(code int, body string) (*http.Response, error) {
 		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
 	}
-	const providersPath = "/api/v1/accounts/1/authentication_providers"
+	providersPath := "/api/v1/accounts/" + c.root + "/authentication_providers"
 	path := r.URL.Path
 	switch {
+	case r.Method == "GET" && path == "/api/v1/accounts/"+c.account:
+		root := "null"
+		if c.root != c.account {
+			root = c.root
+		}
+		return answer(200, `{"id":`+c.account+`,"root_account_id":`+root+`,"workflow_state":"active"}`)
 	case r.Method == "POST" && path == providersPath:
 		c.nextID++
 		c.creates++
@@ -112,7 +123,7 @@ func (c *fakeCanvasSAML) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		raw, _ := json.Marshal(map[string]any{"id": json.Number(id), "auth_type": saved.Get("auth_type"), "idp_entity_id": entity})
 		return answer(200, string(raw))
-	case r.Method == "GET" && path == "/api/v1/accounts/1/courses":
+	case r.Method == "GET" && path == "/api/v1/accounts/"+c.account+"/courses":
 		return answer(200, `[{"id":5,"name":"Carpentry","workflow_state":"available"}]`)
 	case path == "/saml2":
 		return answer(200, `<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="http://canvas.state.example/saml2"><SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">`+
@@ -123,17 +134,17 @@ func (c *fakeCanvasSAML) RoundTrip(r *http.Request) (*http.Response, error) {
 		user := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/users/"), "/logins")
 		list := []map[string]any{}
 		for id, provider := range c.logins[user] {
-			list = append(list, map[string]any{"id": json.Number(id), "account_id": 1, "unique_id": "residentone", "authentication_provider_id": json.Number(provider)})
+			list = append(list, map[string]any{"id": json.Number(id), "account_id": json.Number(c.root), "unique_id": "residentone", "authentication_provider_id": json.Number(provider)})
 		}
 		raw, _ := json.Marshal(list)
 		return answer(200, string(raw))
-	case r.Method == "PUT" && strings.HasPrefix(path, "/api/v1/accounts/1/logins/"):
-		login := strings.TrimPrefix(path, "/api/v1/accounts/1/logins/")
+	case r.Method == "PUT" && strings.HasPrefix(path, "/api/v1/accounts/"+c.root+"/logins/"):
+		login := strings.TrimPrefix(path, "/api/v1/accounts/"+c.root+"/logins/")
 		for _, logins := range c.logins {
 			if _, ok := logins[login]; ok {
 				logins[login] = form.Get("login[authentication_provider_id]")
 				c.moves++
-				return answer(200, `{"id":`+login+`,"account_id":1,"authentication_provider_id":`+logins[login]+`}`)
+				return answer(200, `{"id":`+login+`,"account_id":`+c.root+`,"authentication_provider_id":`+logins[login]+`}`)
 			}
 		}
 		return answer(404, `{}`)
@@ -371,6 +382,48 @@ func TestCanvasLaunchWaitsForSignInSetup(t *testing.T) {
 	_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/my-learning", nil), &learning)
 	if len(learning.Courses) != 1 || learning.Courses[0]["launch_ready"] != false {
 		t.Fatal(learning.Courses)
+	}
+}
+
+// TestCanvasSignInOnASubAccount checks a platform set up on a Canvas
+// sub-account registers its sign-in on the root account, where Canvas keeps
+// sign-in providers and logins, and a resident's login there is found and
+// moved to it at launch.
+func TestCanvasSignInOnASubAccount(t *testing.T) {
+	f, cv := canvasSAMLFixture(t)
+	cv.mu.Lock()
+	cv.account = "4"
+	cv.mu.Unlock()
+	f.setPlatform(1, map[string]any{"account_id": "4", "external_auth_provider_id": "42"})
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://canvas.state.example"})
+	f.ok(central, "POST", "/api/platform-provider/providers/1/saml/register", nil)
+	cv.mu.Lock()
+	creates := cv.creates
+	cv.mu.Unlock()
+	if p, _, _ := newServer(f.cfg).anyPlatform(t.Context(), 1); creates != 1 || p.ExternalAuthProviderID != "71" {
+		t.Fatal("creates, provider:", creates, p.ExternalAuthProviderID)
+	}
+	if got := f.ssoCheck(); got != "pass" {
+		t.Fatal("sign-in check:", got)
+	}
+
+	f.approve("5")
+	coreExec(t, f.owner, `INSERT INTO provider.lms_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (1,1,5,'unverified',true,9)`)
+	var allocation uint
+	_ = f.owner.QueryRow(`SELECT id FROM provider.lms_allocations WHERE provider_id=1`).Scan(&allocation)
+	f.restricted(allocation)
+	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(allocation)+`,101,'active',9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (1,1,'5',101,'900','active','active')`)
+	coreExec(t, f.owner, `INSERT INTO provider.provider_user_mappings(user_id,provider_platform_id,external_user_id,external_username,external_login_id) VALUES (101,1,'500','residentone','600')`)
+	rec := f.raw(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `name="SAMLResponse"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	cv.mu.Lock()
+	moved := cv.logins["500"]["600"]
+	cv.mu.Unlock()
+	if moved != "71" {
+		t.Fatal("login provider", moved)
 	}
 }
 

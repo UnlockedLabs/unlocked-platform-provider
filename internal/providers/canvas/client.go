@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
@@ -23,6 +24,9 @@ type Client struct {
 	token   string
 	account string
 	http    *http.Client
+
+	rootMu sync.Mutex
+	root   string
 }
 
 type Course = providers.Course
@@ -39,6 +43,38 @@ func NewClient(origin, token, account string, transport http.RoundTripper) (*Cli
 	}
 	c.account = account
 	return c, nil
+}
+
+// rootAccount returns the configured account's root account, which is the
+// configured account itself unless it's a sub-account. Canvas keeps every
+// login and sign-in provider on the root account, even for a user made in a
+// sub-account. It's read once per client.
+func (c *Client) rootAccount(ctx context.Context) (string, error) {
+	c.rootMu.Lock()
+	defer c.rootMu.Unlock()
+	if c.root != "" {
+		return c.root, nil
+	}
+	raw, code, err := c.requestJSON(ctx, "GET", "/api/v1/accounts/"+c.account, nil)
+	if err != nil {
+		return "", err
+	}
+	var account struct {
+		ID   json.Number `json:"id"`
+		Root json.Number `json:"root_account_id"`
+	}
+	if code != 200 || json.Unmarshal(raw, &account) != nil || account.ID.String() != c.account {
+		return "", errors.New("Canvas's account couldn't be read. Check the account ID and API authorization.")
+	}
+	root := account.Root.String()
+	if root == "" {
+		root = c.account
+	}
+	if !numeric.MatchString(root) {
+		return "", errors.New("Canvas returned an invalid root account")
+	}
+	c.root = root
+	return root, nil
 }
 
 func newClient(origin, token string, transport http.RoundTripper) (*Client, error) {

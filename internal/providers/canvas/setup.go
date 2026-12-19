@@ -69,8 +69,10 @@ func (c *Client) CheckSetup(ctx context.Context, authProvider, idpEntityID strin
 	}
 	if !numeric.MatchString(authProvider) {
 		add("sign_in_provider", "Canvas sign-in provider", "fail", "Set up resident sign-in on this platform's Platform Setup page.")
+	} else if root, err := c.rootAccount(ctx); err != nil {
+		add("sign_in_provider", "Canvas sign-in provider", "fail", err.Error())
 	} else {
-		raw, code, e = c.requestJSON(ctx, "GET", "/api/v1/accounts/"+c.account+"/authentication_providers/"+authProvider, nil)
+		raw, code, e = c.requestJSON(ctx, "GET", "/api/v1/accounts/"+root+"/authentication_providers/"+authProvider, nil)
 		var provider struct {
 			ID     json.Number `json:"id"`
 			Type   string      `json:"auth_type"`
