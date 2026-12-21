@@ -158,48 +158,64 @@ func (s *server) handle(mux *http.ServeMux, pattern string, level access, h hand
 	})
 }
 
-// routes is core's /api/lms route table under /api/platform-provider, with
-// the same access level for each.
+// route is one of the service's routes and who may call it.
+type route struct {
+	pattern string
+	level   access
+	h       handlerFunc
+}
+
+// routeTable is core's /api/lms route table under /api/platform-provider,
+// with the same access level for each. Core's own gate for these is
+// unlocked-contracts' platformprovider.Routes.
+func (s *server) routeTable() []route {
+	return []route{
+		{"GET /api/platform-provider/platforms", systemAdmin, s.handlePlatforms},
+		{"GET /api/platform-provider/platforms/{id}", systemAdmin, s.handlePlatform},
+		{"POST /api/platform-provider/platforms", systemAdmin, s.handlePlatformCreate},
+		{"POST /api/platform-provider/platforms/accounts", systemAdmin, s.handlePlatformAccounts},
+		{"PATCH /api/platform-provider/platforms/{id}", systemAdmin, s.handlePlatformUpdate},
+		{"DELETE /api/platform-provider/platforms/{id}", systemAdmin, s.handlePlatformDelete},
+		{"GET /api/platform-provider/subscriptions", systemAdmin, s.handleSubscriptions},
+		{"POST /api/platform-provider/subscriptions/test", systemAdmin, s.handleSetupCheck},
+		{"GET /api/platform-provider/providers/{id}/checks", systemAdmin, s.handlePlatformCheck},
+		{"POST /api/platform-provider/providers/{id}/checks", systemAdmin, s.handlePlatformCheckRun},
+		{"PUT /api/platform-provider/subscriptions", systemAdmin, s.handleSubscriptionSave},
+		{"GET /api/platform-provider/allocations", systemAdmin, s.handleAllocations},
+		{"PUT /api/platform-provider/allocations", systemAdmin, s.handleAllocationSave},
+		{"GET /api/platform-provider/allocations/{allocation}/resident-policy", systemAdmin, s.handleResidentPolicyGet},
+		{"PUT /api/platform-provider/allocations/{allocation}/resident-policy", systemAdmin, s.handleResidentPolicyApply},
+		{"GET /api/platform-provider/launch-configs", systemAdmin, s.handleLaunchConfigs},
+		{"PUT /api/platform-provider/launch-configs", systemAdmin, s.handleLaunchConfigSave},
+		{"POST /api/platform-provider/providers/{id}/courses", admin, s.handleProviderCourses},
+		{"POST /api/platform-provider/providers/{id}/org-units", systemAdmin, s.handleOrgUnits},
+		{"GET /api/platform-provider/providers/{id}/facility-org-units", systemAdmin, s.handleFacilityOrgUnits},
+		{"PUT /api/platform-provider/providers/{id}/facility-org-units", systemAdmin, s.handleFacilityOrgUnitSave},
+		{"GET /api/platform-provider/saml/metadata", systemAdmin, s.handleSAMLMetadata},
+		{"GET /api/platform-provider/saml/sso", anyUser, s.handleSAMLSignIn},
+		{"GET /api/platform-provider/providers/{id}/saml", systemAdmin, s.handleSAMLServiceProvider},
+		{"PUT /api/platform-provider/providers/{id}/saml", systemAdmin, s.handleSAMLServiceProviderSave},
+		{"POST /api/platform-provider/providers/{id}/saml/register", systemAdmin, s.handleSAMLRegister},
+		{"GET /api/platform-provider/providers/{id}/access", admin, s.handleAccess},
+		{"PATCH /api/platform-provider/providers/{id}/courses/{course}/approval", admin, s.handleDecision},
+		{"POST /api/platform-provider/providers/{id}/access/review", admin, s.handleReview},
+		{"POST /api/platform-provider/providers/{id}/access/enable", admin, s.handleEnable},
+		{"POST /api/platform-provider/providers/{id}/courses/{course}/resume/{user}", admin, s.handleResume},
+		{"POST /api/platform-provider/providers/{id}/operations/{operation}/retry", admin, s.handleRetry},
+		{"POST /api/platform-provider/providers/{id}/operations/{operation}/dismiss", admin, s.handleDismiss},
+		{"GET /api/platform-provider/institution", admin, s.handleInstitution},
+		{"POST /api/platform-provider/providers/{id}/enroll", admin, s.handleResidentEnroll},
+		{"POST /api/platform-provider/providers/{id}/residents/{user}/end-access", admin, s.handleEndAccess},
+		{"GET /api/platform-provider/my-learning", anyUser, s.handleMyLearning},
+		{"GET /api/platform-provider/providers/{id}/courses/{course}/launch", anyUser, s.pageErrors(s.handleLaunch)},
+		{"GET /api/platform-provider/providers/{id}/courses/{course}/progress", anyUser, s.handleCourseProgress},
+	}
+}
+
 func (s *server) routes(mux *http.ServeMux) {
-	s.handle(mux, "GET /api/platform-provider/platforms", systemAdmin, s.handlePlatforms)
-	s.handle(mux, "GET /api/platform-provider/platforms/{id}", systemAdmin, s.handlePlatform)
-	s.handle(mux, "POST /api/platform-provider/platforms", systemAdmin, s.handlePlatformCreate)
-	s.handle(mux, "POST /api/platform-provider/platforms/accounts", systemAdmin, s.handlePlatformAccounts)
-	s.handle(mux, "PATCH /api/platform-provider/platforms/{id}", systemAdmin, s.handlePlatformUpdate)
-	s.handle(mux, "DELETE /api/platform-provider/platforms/{id}", systemAdmin, s.handlePlatformDelete)
-	s.handle(mux, "GET /api/platform-provider/subscriptions", systemAdmin, s.handleSubscriptions)
-	s.handle(mux, "POST /api/platform-provider/subscriptions/test", systemAdmin, s.handleSetupCheck)
-	s.handle(mux, "GET /api/platform-provider/providers/{id}/checks", systemAdmin, s.handlePlatformCheck)
-	s.handle(mux, "POST /api/platform-provider/providers/{id}/checks", systemAdmin, s.handlePlatformCheckRun)
-	s.handle(mux, "PUT /api/platform-provider/subscriptions", systemAdmin, s.handleSubscriptionSave)
-	s.handle(mux, "GET /api/platform-provider/allocations", systemAdmin, s.handleAllocations)
-	s.handle(mux, "PUT /api/platform-provider/allocations", systemAdmin, s.handleAllocationSave)
-	s.handle(mux, "GET /api/platform-provider/allocations/{allocation}/resident-policy", systemAdmin, s.handleResidentPolicyGet)
-	s.handle(mux, "PUT /api/platform-provider/allocations/{allocation}/resident-policy", systemAdmin, s.handleResidentPolicyApply)
-	s.handle(mux, "GET /api/platform-provider/launch-configs", systemAdmin, s.handleLaunchConfigs)
-	s.handle(mux, "PUT /api/platform-provider/launch-configs", systemAdmin, s.handleLaunchConfigSave)
-	s.handle(mux, "POST /api/platform-provider/providers/{id}/courses", admin, s.handleProviderCourses)
-	s.handle(mux, "POST /api/platform-provider/providers/{id}/org-units", systemAdmin, s.handleOrgUnits)
-	s.handle(mux, "GET /api/platform-provider/providers/{id}/facility-org-units", systemAdmin, s.handleFacilityOrgUnits)
-	s.handle(mux, "PUT /api/platform-provider/providers/{id}/facility-org-units", systemAdmin, s.handleFacilityOrgUnitSave)
-	s.handle(mux, "GET /api/platform-provider/saml/metadata", systemAdmin, s.handleSAMLMetadata)
-	s.handle(mux, "GET /api/platform-provider/saml/sso", anyUser, s.handleSAMLSignIn)
-	s.handle(mux, "GET /api/platform-provider/providers/{id}/saml", systemAdmin, s.handleSAMLServiceProvider)
-	s.handle(mux, "PUT /api/platform-provider/providers/{id}/saml", systemAdmin, s.handleSAMLServiceProviderSave)
-	s.handle(mux, "POST /api/platform-provider/providers/{id}/saml/register", systemAdmin, s.handleSAMLRegister)
-	s.handle(mux, "GET /api/platform-provider/providers/{id}/access", admin, s.handleAccess)
-	s.handle(mux, "PATCH /api/platform-provider/providers/{id}/courses/{course}/approval", admin, s.handleDecision)
-	s.handle(mux, "POST /api/platform-provider/providers/{id}/access/review", admin, s.handleReview)
-	s.handle(mux, "POST /api/platform-provider/providers/{id}/access/enable", admin, s.handleEnable)
-	s.handle(mux, "POST /api/platform-provider/providers/{id}/courses/{course}/resume/{user}", admin, s.handleResume)
-	s.handle(mux, "POST /api/platform-provider/providers/{id}/operations/{operation}/retry", admin, s.handleRetry)
-	s.handle(mux, "POST /api/platform-provider/providers/{id}/operations/{operation}/dismiss", admin, s.handleDismiss)
-	s.handle(mux, "GET /api/platform-provider/institution", admin, s.handleInstitution)
-	s.handle(mux, "POST /api/platform-provider/providers/{id}/enroll", admin, s.handleResidentEnroll)
-	s.handle(mux, "POST /api/platform-provider/providers/{id}/residents/{user}/end-access", admin, s.handleEndAccess)
-	s.handle(mux, "GET /api/platform-provider/my-learning", anyUser, s.handleMyLearning)
-	s.handle(mux, "GET /api/platform-provider/providers/{id}/courses/{course}/launch", anyUser, s.pageErrors(s.handleLaunch))
-	s.handle(mux, "GET /api/platform-provider/providers/{id}/courses/{course}/progress", anyUser, s.handleCourseProgress)
+	for _, rt := range s.routeTable() {
+		s.handle(mux, rt.pattern, rt.level, rt.h)
+	}
 }
 
 // userError is a message written for the person using the page. Only these
