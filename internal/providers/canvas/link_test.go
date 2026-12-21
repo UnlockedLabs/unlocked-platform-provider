@@ -23,12 +23,18 @@ func TestLinkableAccount(t *testing.T) {
 		"24": `[{"id":34,"account_id":1,"unique_id":"teacher"}]`,
 		"25": `[{"id":35,"account_id":1,"unique_id":"admin"}]`,
 		"26": `[{"id":36,"account_id":1,"unique_id":"rootadmin"}]`,
+		"27": `[{"id":37,"account_id":1,"unique_id":"middleadmin"}]`,
 	}
-	enrollments := map[string]string{"22": "StudentEnrollment", "24": "TeacherEnrollment", "25": "StudentEnrollment", "26": "StudentEnrollment"}
-	admins := map[string]string{"/api/v1/accounts/4/admins": "25", "/api/v1/accounts/1/admins": "26"}
+	enrollments := map[string]string{"22": "StudentEnrollment", "24": "TeacherEnrollment", "25": "StudentEnrollment", "26": "StudentEnrollment", "27": "StudentEnrollment"}
+	admins := map[string]string{"/api/v1/accounts/4/admins": "25", "/api/v1/accounts/1/admins": "26", "/api/v1/accounts/2/admins": "27"}
+	// Sub-account 4 sits under account 2, under root account 1.
+	accounts := map[string]string{
+		"/api/v1/accounts/4": `{"id":4,"parent_account_id":2,"root_account_id":1}`,
+		"/api/v1/accounts/2": `{"id":2,"parent_account_id":1,"root_account_id":1}`,
+	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/accounts/4" {
-			_, _ = fmt.Fprint(w, `{"id":4,"root_account_id":1}`)
+		if account, ok := accounts[r.URL.Path]; ok {
+			_, _ = fmt.Fprint(w, account)
 			return
 		}
 		if admin, ok := admins[r.URL.Path]; ok {
@@ -67,6 +73,9 @@ func TestLinkableAccount(t *testing.T) {
 	}
 	if _, err := client.linkableAccount(ctx, "26"); !errors.Is(err, providers.ErrStaffEnrollment) {
 		t.Fatal("root account admin accepted", err)
+	}
+	if _, err := client.linkableAccount(ctx, "27"); !errors.Is(err, providers.ErrStaffEnrollment) {
+		t.Fatal("parent account admin accepted", err)
 	}
 	if _, err := client.linkableAccount(ctx, "../1"); err == nil {
 		t.Fatal("invalid user accepted")

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,7 @@ type Client struct {
 
 	rootMu sync.Mutex
 	root   string
+	chain  []string
 }
 
 type Course = providers.Course
@@ -75,6 +77,48 @@ func (c *Client) rootAccount(ctx context.Context) (string, error) {
 	}
 	c.root = root
 	return root, nil
+}
+
+// accountChain returns the configured account and every account above it,
+// up to the root account, for checks Canvas answers per account, such as
+// who its admins are.
+func (c *Client) accountChain(ctx context.Context) ([]string, error) {
+	root, err := c.rootAccount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.rootMu.Lock()
+	defer c.rootMu.Unlock()
+	if c.chain != nil {
+		return c.chain, nil
+	}
+	chain := []string{c.account}
+	for id := c.account; id != root; {
+		if len(chain) > 20 {
+			return nil, errors.New("Canvas returned too many parent accounts")
+		}
+		raw, code, err := c.requestJSON(ctx, "GET", "/api/v1/accounts/"+id, nil)
+		if err != nil {
+			return nil, err
+		}
+		var account struct {
+			ID     json.Number `json:"id"`
+			Parent json.Number `json:"parent_account_id"`
+		}
+		if code != 200 || json.Unmarshal(raw, &account) != nil || account.ID.String() != id {
+			return nil, errors.New("Canvas's parent accounts couldn't be read. Check the API authorization.")
+		}
+		id = account.Parent.String()
+		if id == "" {
+			id = root
+		}
+		if !numeric.MatchString(id) || slices.Contains(chain, id) {
+			return nil, errors.New("Canvas returned an invalid parent account")
+		}
+		chain = append(chain, id)
+	}
+	c.chain = chain
+	return chain, nil
 }
 
 func newClient(origin, token string, transport http.RoundTripper) (*Client, error) {

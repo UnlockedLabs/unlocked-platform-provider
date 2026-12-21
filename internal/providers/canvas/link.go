@@ -38,10 +38,10 @@ func (c *Client) linkableAccount(ctx context.Context, user string) (providers.Li
 	if len(here) != 1 || !numeric.MatchString(here[0].ID.String()) || here[0].Unique == "" {
 		return providers.LinkableAccount{}, providers.ErrAccountNotLinkable
 	}
-	// A sub-account's admin list leaves out the root account's admins.
-	accounts := []string{c.account}
-	if root != c.account {
-		accounts = append(accounts, root)
+	// An account's admin list leaves out the admins of the accounts above it.
+	accounts, err := c.accountChain(ctx)
+	if err != nil {
+		return providers.LinkableAccount{}, err
 	}
 	for _, account := range accounts {
 		raw, code, err := c.requestJSON(ctx, "GET", "/api/v1/accounts/"+account+"/admins?user_id[]="+url.QueryEscape(user), nil)
