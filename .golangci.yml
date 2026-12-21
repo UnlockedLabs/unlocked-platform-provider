@@ -1,9 +1,17 @@
 version: "2"
 
 # golangci-lint's standard linters, as in unlocked-core, plus gofmt and
-# goimports.
+# goimports (the unlocked-product-template config).
 linters:
   default: standard
+  exclusions:
+    rules:
+      # Connector and service errors are full sentences that administrators
+      # read on screen ("Kolibri refused the service's username or password
+      # for this facility"), so they start with a capital letter and end with
+      # a full stop.
+      - linters: [staticcheck]
+        text: "ST1005:"
 
 formatters:
   enable:

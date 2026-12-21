@@ -1,0 +1,154 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+)
+
+// linkingLMS is the fake with accounts staff may link by hand: "staff" is
+// a teacher's and "nologin" has no single login.
+type linkingLMS struct{ *fakeLMS }
+
+func (l *linkingLMS) CheckLinkableAccount(_ context.Context, id string) (providers.LinkableAccount, error) {
+	switch id {
+	case "staff":
+		return providers.LinkableAccount{}, providers.ErrStaffEnrollment
+	case "nologin":
+		return providers.LinkableAccount{}, providers.ErrAccountNotLinkable
+	}
+	return providers.LinkableAccount{LoginID: "77", LoginName: "login-" + id}, nil
+}
+
+type reviewWithLinks struct {
+	review
+	CanLink       bool           `json:"can_link"`
+	LinkResidents []linkResident `json:"link_residents"`
+}
+
+func (f *fixture) review() reviewWithLinks {
+	f.t.Helper()
+	var rv reviewWithLinks
+	if err := json.Unmarshal(f.ok(warden, "POST", "/api/platform-provider/providers/1/access/review", nil), &rv); err != nil {
+		f.t.Fatal(err)
+	}
+	return rv
+}
+
+const accounts = "/api/platform-provider/providers/1/accounts/"
+
+// TestNotResidentAccountStopsBlocking checks an account staff mark as not a
+// resident's is listed but no longer holds back enabling enforcement or a
+// withdrawal, and holds them back again once the mark is undone.
+func TestNotResidentAccountStopsBlocking(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.link(1, 101, "500")
+	vendor := providersEnrollment("e2", "900", "6", "active")
+	vendor.StudentName = "Vendor Test"
+	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "500", "5", "active"), vendor}
+	rv := f.review()
+	if rv.Unresolved != 1 || len(rv.Accounts) != 1 || rv.CanLink || len(rv.LinkResidents) != 0 {
+		t.Fatalf("%+v", rv)
+	}
+	if a := rv.Accounts[0]; a.ID != "900" || a.Name != "Vendor Test" || len(a.Courses) != 1 || a.Courses[0] != "Welding" || a.NotResident {
+		t.Fatalf("%+v", a)
+	}
+	before := rv.Token
+	f.refused(warden, "PUT", accounts+"500/not-resident", nil, "This account is linked to a resident, so it can't be marked as not a resident")
+	f.ok(warden, "PUT", accounts+"900/not-resident", nil)
+	f.ok(warden, "PUT", accounts+"900/not-resident", nil)
+	f.refused(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": before, "confirm": true}, "Course approvals or enrollments changed; review again")
+	rv = f.review()
+	if rv.Unresolved != 0 || len(rv.Accounts) != 1 || !rv.Accounts[0].NotResident {
+		t.Fatalf("%+v", rv)
+	}
+
+	f.ok(warden, "DELETE", accounts+"900/not-resident", nil)
+	f.refused(warden, "DELETE", accounts+"900/not-resident", nil, "This account isn't marked as not a resident")
+	if rv = f.review(); rv.Unresolved != 1 || rv.Accounts[0].NotResident {
+		t.Fatalf("%+v", rv)
+	}
+
+	f.ok(warden, "PUT", accounts+"900/not-resident", nil)
+	f.approve("6")
+	f.enroll(102, "6")
+	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/6/approval", map[string]string{"decision": "withdrawn"})
+	f.worker().ProcessOne(context.Background())
+	var op models.CourseOperation
+	f.db.Where("action='suspend' AND course_id='6'").Order("id DESC").Take(&op)
+	if op.Status != "confirmed" || op.Unresolved != 0 {
+		t.Fatalf("a marked account held the withdrawal: %+v", op)
+	}
+}
+
+// TestLinkUnmatchedAccount checks staff can link an unmatched account to a
+// resident who has none, which removes its mark, and keep one of an
+// ambiguous account's residents once the others have nothing open.
+func TestLinkUnmatchedAccount(t *testing.T) {
+	f := newFixture(t)
+	f.lms.wrapped = &linkingLMS{fakeLMS: f.lms}
+	coreExec(t, f.owner, `INSERT INTO public.users(id,username,name_first,name_last,role,kratos_id,facility_id) VALUES
+		(104,'residentfour','Resident','Four','student','k-104',1),
+		(105,'residentfive','Resident','Five','student','k-105',1)`)
+	f.subscribe("non_reusable", 3)
+	f.link(1, 101, "500")
+	f.link(1, 104, "950")
+	f.link(1, 105, "950")
+	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "900", "5", "active"), providersEnrollment("e2", "950", "5", "active")}
+	rv := f.review()
+	if rv.Unresolved != 2 || !rv.CanLink || len(rv.LinkResidents) != 1 || rv.LinkResidents[0].ID != 102 {
+		t.Fatalf("%+v", rv)
+	}
+	if a := rv.Accounts[1]; a.ID != "950" || len(a.Residents) != 2 || a.Residents[0].Name == "" {
+		t.Fatalf("%+v", a)
+	}
+	f.ok(warden, "PUT", accounts+"900/not-resident", nil)
+	// 102 and 105 once had another account; its enrollments aren't theirs.
+	for _, a := range []models.CourseAssignment{{ProviderID: 1, FacilityID: 1, CourseID: "5", UserID: 102, EnrollmentID: "old-102", Desired: "inactive", Observed: "inactive"}, {ProviderID: 1, FacilityID: 1, CourseID: "5", UserID: 105, EnrollmentID: "old-105", Desired: "inactive", Observed: "inactive"}} {
+		if err := f.db.Create(&a).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	link := func(account string, _ uint) string { return accounts + account + "/link" }
+	f.refused(warden, "PUT", link("900", 0), map[string]any{"user_id": 101}, "This resident already has an account on this platform")
+	f.refused(warden, "PUT", link("900", 0), map[string]any{"user_id": 103}, "Choose an active resident at this facility")
+	f.refused(warden, "PUT", link("staff", 0), map[string]any{"user_id": 102}, "This platform account is an admin or has a teacher, TA, designer or observer enrollment, so it can't be linked to a resident.")
+	f.refused(warden, "PUT", link("nologin", 0), map[string]any{"user_id": 102}, providerMessages[providers.ErrAccountNotLinkable])
+	f.ok(warden, "PUT", link("900", 0), map[string]any{"user_id": 102})
+	var m models.UserMapping
+	f.db.Where("user_id=102 AND provider_platform_id=1").Take(&m)
+	if m.ExternalUserID != "900" || m.ExternalUsername != "login-900" || m.ExternalLoginID == nil || *m.ExternalLoginID != "77" {
+		t.Fatalf("%+v", m)
+	}
+	if f.count("lms_course_assignments", "user_id=102") != 0 {
+		t.Fatal("assignment of the old account kept after linking")
+	}
+	if f.count("lms_non_resident_accounts", "external_user_id='900'") != 0 {
+		t.Fatal("mark kept after linking")
+	}
+	f.refused(warden, "PUT", link("900", 0), map[string]any{"user_id": 102}, "This account is already linked to a resident. Review again to see it.")
+
+	f.refused(warden, "PUT", accounts+"950/not-resident", nil, "This account is linked to a resident, so it can't be marked as not a resident")
+	f.refused(warden, "PUT", link("950", 0), map[string]any{"user_id": 101}, "Choose one of the residents this account is linked to")
+	op := models.CourseOperation{Key: "open-105", ProviderID: 1, FacilityID: 1, CourseID: "5", UserID: 105, Action: "suspend", ActorID: 8, Status: "failed"}
+	if err := f.db.Create(&op).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.refused(warden, "PUT", link("950", 0), map[string]any{"user_id": 104}, "Another resident linked to this account still has a seat or a course change on this platform. End their access first, or finish or dismiss the change.")
+	f.db.Model(&op).Update("status", "cancelled")
+	f.ok(warden, "PUT", link("950", 0), map[string]any{"user_id": 104})
+	if f.count("provider_user_mappings", "external_user_id='950' AND deleted_at IS NULL") != 1 || f.count("provider_user_mappings", "user_id=104 AND external_user_id='950' AND deleted_at IS NULL") != 1 {
+		t.Fatal("ambiguous account not left with the chosen resident")
+	}
+	if f.count("lms_course_assignments", "user_id=105") != 0 {
+		t.Fatal("assignment of the dropped link kept")
+	}
+	if rv = f.review(); rv.Unresolved != 0 || len(rv.Accounts) != 0 {
+		t.Fatalf("%+v", rv)
+	}
+}
