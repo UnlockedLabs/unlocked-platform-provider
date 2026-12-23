@@ -1,5 +1,5 @@
-github.com/UnlockedLabs/unlocked-contracts v0.5.0 h1:Jwr3CGeD4xtr9AXV2FXqwehuUmFi9n3+5Py9HnEzPak=
-github.com/UnlockedLabs/unlocked-contracts v0.5.0/go.mod h1:RAEqqBigq/Gu5ARxWKsSjN34B2N3GlEyGX8DjHjKxK0=
+github.com/UnlockedLabs/unlocked-contracts v0.8.0 h1:Y1YERyce6yNthwwwz2oWFRyhm+ANBms/GJlIap/oaQk=
+github.com/UnlockedLabs/unlocked-contracts v0.8.0/go.mod h1:5k2M+7KqrO3xKZeACUsUpgAKylsLPOWndekuwtxLcVA=
 github.com/beevik/etree v1.8.1 h1:MchsAnqPGCGsfQezhwcouHPlAHlcAOqWpyCVZoyWfjU=
 github.com/beevik/etree v1.8.1/go.mod h1:bh4zJxiIr62SOf9pRzN7UUYaEDa9HEKafK25+sLc0Gc=
 github.com/crewjam/saml v0.6.3 h1:Hs1bP4ttHUsmFuBmCUJr/lwmLbnwey17PQyeouolad0=
