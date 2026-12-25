@@ -65,30 +65,6 @@ func (db *DB) FailEnrollmentRequest(ctx context.Context, id uint, msg string, ov
 	return nil
 }
 
-// LinkCreatedAccount records the account just created at the platform for
-// a resident who had none. The caller holds the resident's lock, so no other
-// enrollment created one meanwhile; one linked some other way since is kept,
-// and m set to it.
-func (db *DB) LinkCreatedAccount(ctx context.Context, f uint, m *models.UserMapping) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockScope(tx, m.ProviderPlatformID, f); err != nil {
-			return err
-		}
-		current, found, err := accountFor(tx, m.ProviderPlatformID, m.UserID)
-		if err != nil {
-			return err
-		}
-		if found {
-			if current.ExternalUserID != m.ExternalUserID {
-				return newBadRequestDBError(ErrAccountLinkConflict, ErrAccountLinkConflict.Error())
-			}
-			*m = current
-			return nil
-		}
-		return linkAccount(tx, m)
-	})
-}
-
 // FindResident returns the resident where scope looks, whatever their role,
 // and false when there is none.
 func (db *DB) FindResident(ctx context.Context, user, f uint, scope ResidentScope) (models.Resident, bool, error) {

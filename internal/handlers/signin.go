@@ -25,7 +25,7 @@ func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp
 	enrollmentID := func(external string) func(string) string {
 		return func(course string) string { return sp.EnrollmentID(external, course) }
 	}
-	if m, found, e := s.store.GetResidentAccount(ctx, p.ID, user); e != nil || found {
+	if m, found, e := rules.ResidentAccount(ctx, s.store, p.ID, user); e != nil || found {
 		if found {
 			e = s.store.RekeyAwaiting(ctx, p.ID, user, enrollmentID(m.ExternalUserID))
 		}
@@ -47,7 +47,7 @@ func (s *server) linkSignedInResident(ctx context.Context, p models.Platform, sp
 	}
 	login := acct.Username
 	m := models.UserMapping{ProviderPlatformID: p.ID, UserID: user, ExternalUserID: acct.ID, ExternalUsername: res.Username, ExternalLoginID: &login}
-	m, e = s.store.LinkSignedInAccount(ctx, f, m, enrollmentID(acct.ID))
+	m, e = rules.LinkSignedInAccount(ctx, s.store, f, m, enrollmentID(acct.ID))
 	return m, e == nil, e
 }
 

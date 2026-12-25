@@ -436,7 +436,7 @@ func (w *Worker) moveRole(ctx context.Context, o models.CourseOperation, c provi
 		if e != nil || !found {
 			return e
 		}
-		account, found, e := w.s.store.GetResidentAccount(ctx, o.ProviderID, o.UserID)
+		account, found, e := rules.ResidentAccount(ctx, w.s.store, o.ProviderID, o.UserID)
 		if e != nil {
 			return e
 		}

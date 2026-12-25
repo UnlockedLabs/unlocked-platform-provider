@@ -78,9 +78,6 @@ func (q *Queries) UnmarkNotResident(provider uint, account string) (bool, error)
 	return res.RowsAffected > 0, nil
 }
 
-// LinkAccount records a new account link for a resident who has none.
-func (q *Queries) LinkAccount(m *models.UserMapping) error { return linkAccount(q.tx, m) }
-
 // otherLinks are the account's links to residents other than user.
 func (q *Queries) otherLinks(provider uint, account string, user uint) (*gorm.DB, error) {
 	key, column, err := linkKey(q.tx, provider)
@@ -88,6 +85,19 @@ func (q *Queries) otherLinks(provider uint, account string, user uint) (*gorm.DB
 		return nil, newGetRecordsDBError(err, "account links")
 	}
 	return q.tx.Table("provider_user_mappings AS m").Where("m.provider_platform_id=? AND "+column+"=? AND m.user_id<>? AND m.deleted_at IS NULL", provider, key(account), user), nil
+}
+
+// CountOtherLinks counts the account's links to residents other than user.
+func (q *Queries) CountOtherLinks(provider uint, account string, user uint) (int64, error) {
+	others, err := q.otherLinks(provider, account, user)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	if err := others.Count(&n).Error; err != nil {
+		return 0, newGetRecordsDBError(err, "account links")
+	}
+	return n, nil
 }
 
 // CountOtherLinksInUse counts the account's links to residents other than

@@ -90,31 +90,21 @@ func kolibriAccountID(id string) string {
 	return strings.ToLower(strings.ReplaceAll(id, "-", ""))
 }
 
-// accountFor returns the resident's account at the platform, if any. More
-// than one distinct account is refused.
-func accountFor(tx *gorm.DB, provider, user uint) (models.UserMapping, bool, error) {
-	key, _, err := linkKey(tx, provider)
+// AccountLinks are the resident's links at the platform, oldest first, with
+// the account IDs as the platform compares them.
+func (q *Queries) AccountLinks(provider, user uint) ([]models.UserMapping, error) {
+	key, _, err := linkKey(q.tx, provider)
 	if err != nil {
-		return models.UserMapping{}, false, newGetRecordsDBError(err, "account links")
+		return nil, newGetRecordsDBError(err, "account links")
 	}
 	var rows []models.UserMapping
-	if err := tx.Where("provider_platform_id=? AND user_id=?", provider, user).Order("id").Find(&rows).Error; err != nil {
-		return models.UserMapping{}, false, newGetRecordsDBError(err, "account links")
-	}
-	if len(rows) == 0 {
-		return models.UserMapping{}, false, nil
+	if err := q.tx.Where("provider_platform_id=? AND user_id=?", provider, user).Order("id").Find(&rows).Error; err != nil {
+		return nil, newGetRecordsDBError(err, "account links")
 	}
 	for i := range rows {
 		rows[i].ExternalUserID = key(rows[i].ExternalUserID)
-		if rows[i].ExternalUserID != rows[0].ExternalUserID {
-			return models.UserMapping{}, false, newBadRequestDBError(ErrAccountLinkConflict, ErrAccountLinkConflict.Error())
-		}
 	}
-	return rows[0], true, nil
-}
-
-func (db *DB) GetResidentAccount(ctx context.Context, provider, user uint) (models.UserMapping, bool, error) {
-	return accountFor(db.WithContext(ctx), provider, user)
+	return rows, nil
 }
 
 // GetOldKolibriLink returns the resident's Kolibri account link as Provider
@@ -146,22 +136,9 @@ func (db *DB) ConvertKolibriLink(ctx context.Context, provider, user uint, id st
 	return nil
 }
 
-// linkAccount records a new account for a resident who has none. The table
-// has no unique constraints, so callers must hold the facility's lockScope;
-// an account already linked to another resident is refused.
-func linkAccount(tx *gorm.DB, m *models.UserMapping) error {
-	key, column, err := linkKey(tx, m.ProviderPlatformID)
-	if err != nil {
-		return newGetRecordsDBError(err, "account links")
-	}
-	var others int64
-	if err := tx.Table("provider_user_mappings AS m").Where("m.provider_platform_id=? AND "+column+"=? AND m.user_id<>? AND m.deleted_at IS NULL", m.ProviderPlatformID, key(m.ExternalUserID), m.UserID).Count(&others).Error; err != nil {
-		return newGetRecordsDBError(err, "account links")
-	}
-	if others > 0 {
-		return newBadRequestDBError(ErrAccountLinkedElsewhere, ErrAccountLinkedElsewhere.Error())
-	}
-	if err := tx.Create(m).Error; err != nil {
+// CreateLink records the account link m.
+func (q *Queries) CreateLink(m *models.UserMapping) error {
+	if err := q.tx.Create(m).Error; err != nil {
 		return newCreateDBError(err, "account link")
 	}
 	return nil
@@ -206,16 +183,43 @@ func (db *DB) GetDepartedSeats(ctx context.Context) ([]models.DepartedSeat, erro
 	return open, nil
 }
 
-// DeleteDeletedResidentsAccounts removes the account links of residents core
-// has soft-deleted once nothing is left to undo for them at the platform, and
-// returns how many it removed.
-func (db *DB) DeleteDeletedResidentsAccounts(ctx context.Context) (int64, error) {
-	res := db.WithContext(ctx).Where("user_id IN (SELECT id FROM users WHERE deleted_at IS NOT NULL)").
-		Where("NOT EXISTS (SELECT 1 FROM lms_seat_assignments s JOIN lms_allocations a ON a.id=s.allocation_id WHERE s.user_id=provider_user_mappings.user_id AND a.provider_id=provider_user_mappings.provider_platform_id AND s.status IN ?)", openSeatStatuses).
-		Where("NOT EXISTS (SELECT 1 FROM lms_course_operations o WHERE o.user_id=provider_user_mappings.user_id AND o.provider_id=provider_user_mappings.provider_platform_id AND o.status IN ?)", []string{"pending", "running", "failed"}).
-		Delete(&models.UserMapping{})
-	if res.Error != nil {
-		return 0, newDeleteDBError(res.Error, "account links")
+// DeletedResidentsLinks are the account links of residents core has
+// soft-deleted.
+func (q *Queries) DeletedResidentsLinks() ([]models.UserMapping, error) {
+	var rows []models.UserMapping
+	if err := q.tx.Where("user_id IN (SELECT id FROM users WHERE deleted_at IS NOT NULL)").Order("id").Find(&rows).Error; err != nil {
+		return nil, newGetRecordsDBError(err, "account links")
 	}
-	return res.RowsAffected, nil
+	return rows, nil
+}
+
+// CountOpenSeats counts the resident's seats on the platform that still
+// hold access, at any facility.
+func (q *Queries) CountOpenSeats(provider, user uint) (int64, error) {
+	var n int64
+	err := q.tx.Table("lms_seat_assignments s").Joins("JOIN lms_allocations a ON a.id=s.allocation_id").
+		Where("s.user_id=? AND a.provider_id=? AND s.status IN ?", user, provider, openSeatStatuses).Count(&n).Error
+	if err != nil {
+		return 0, newGetRecordsDBError(err, "seats")
+	}
+	return n, nil
+}
+
+// CountUnfinishedOperations counts the resident's course operations on the
+// platform, at any facility, still pending, running or failed.
+func (q *Queries) CountUnfinishedOperations(provider, user uint) (int64, error) {
+	var n int64
+	err := q.tx.Model(&models.CourseOperation{}).Where("user_id=? AND provider_id=? AND status IN ?", user, provider, []string{"pending", "running", "failed"}).Count(&n).Error
+	if err != nil {
+		return 0, newGetRecordsDBError(err, "course operations")
+	}
+	return n, nil
+}
+
+// DeleteLink removes the account link id.
+func (q *Queries) DeleteLink(id uint) error {
+	if err := q.tx.Delete(&models.UserMapping{}, id).Error; err != nil {
+		return newDeleteDBError(err, "account link")
+	}
+	return nil
 }

@@ -35,7 +35,7 @@ func (s *server) sweepDeletedResidents(ctx context.Context) {
 		}
 		slog.Info(what+" resident's platform access ended", "provider_id", o.ProviderID, "facility_id", o.FacilityID, "user_id", o.UserID, "seat", status)
 	}
-	removed, err := s.store.DeleteDeletedResidentsAccounts(ctx)
+	removed, err := rules.RemoveDeletedResidentsLinks(ctx, s.store)
 	if err != nil {
 		slog.Warn("deleted residents: remove account links", "error", err)
 		return

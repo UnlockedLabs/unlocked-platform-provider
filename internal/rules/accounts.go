@@ -95,12 +95,12 @@ func LinkUnmatchedAccount(ctx context.Context, db *database.DB, facility uint, m
 				return err
 			}
 		default:
-			if _, has, err := q.AccountFor(provider, m.UserID); err != nil {
+			if _, has, err := residentAccount(q, provider, m.UserID); err != nil {
 				return err
 			} else if has {
 				return database.Refuse(database.ErrResidentHasAccount)
 			}
-			if err := q.LinkAccount(m); err != nil {
+			if err := linkNew(q, m); err != nil {
 				return err
 			}
 			if err := q.DeleteAccountAssignments(provider, []uint{m.UserID}); err != nil {
@@ -152,7 +152,7 @@ func lockLinkedFacilities(q *database.Queries, provider, facility uint, account 
 // the links.
 func SignInAccount(ctx context.Context, db *database.DB, provider, user uint) (models.UserMapping, bool, error) {
 	q := db.Read(ctx)
-	m, found, err := q.AccountFor(provider, user)
+	m, found, err := residentAccount(q, provider, user)
 	if err != nil || !found {
 		return m, found, err
 	}
@@ -166,4 +166,110 @@ func SignInAccount(ctx context.Context, db *database.DB, provider, user uint) (m
 		}
 	}
 	return m, true, nil
+}
+
+// ResidentAccount is the resident's account at the platform, if one is
+// linked.
+func ResidentAccount(ctx context.Context, db *database.DB, provider, user uint) (models.UserMapping, bool, error) {
+	return residentAccount(db.Read(ctx), provider, user)
+}
+
+// residentAccount refuses a resident linked to more than one distinct
+// account: which one is theirs can't be told.
+func residentAccount(q *database.Queries, provider, user uint) (models.UserMapping, bool, error) {
+	rows, err := q.AccountLinks(provider, user)
+	if err != nil || len(rows) == 0 {
+		return models.UserMapping{}, false, err
+	}
+	for _, r := range rows {
+		if r.ExternalUserID != rows[0].ExternalUserID {
+			return models.UserMapping{}, false, database.Refuse(database.ErrAccountLinkConflict)
+		}
+	}
+	return rows[0], true, nil
+}
+
+// linkNew links a resident who has no account to m's. An account already
+// linked to another resident is refused. The table has no unique
+// constraints, so the caller holds the facility's lock.
+func linkNew(q *database.Queries, m *models.UserMapping) error {
+	others, err := q.CountOtherLinks(m.ProviderPlatformID, m.ExternalUserID, m.UserID)
+	if err != nil {
+		return err
+	}
+	if others > 0 {
+		return database.Refuse(database.ErrAccountLinkedElsewhere)
+	}
+	return q.CreateLink(m)
+}
+
+// LinkCreatedAccount links the account just created at the platform for a
+// resident who had none. The caller holds the resident's lock, so no other
+// enrollment created one meanwhile; one linked some other way since is
+// kept, and m set to it, if it's the same account.
+func LinkCreatedAccount(ctx context.Context, db *database.DB, facility uint, m *models.UserMapping) error {
+	return db.InScope(ctx, m.ProviderPlatformID, facility, func(q *database.Queries) error {
+		current, found, err := residentAccount(q, m.ProviderPlatformID, m.UserID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return linkNew(q, m)
+		}
+		if current.ExternalUserID != m.ExternalUserID {
+			return database.Refuse(database.ErrAccountLinkConflict)
+		}
+		*m = current
+		return nil
+	})
+}
+
+// LinkSignedInAccount links m, the account the resident's first sign-in
+// created, unless one is linked by now, rekeys their placeholder
+// assignments to it, and returns the linked account.
+func LinkSignedInAccount(ctx context.Context, db *database.DB, facility uint, m models.UserMapping, enrollmentID func(course string) string) (models.UserMapping, error) {
+	err := db.InScope(ctx, m.ProviderPlatformID, facility, func(q *database.Queries) error {
+		current, linked, err := residentAccount(q, m.ProviderPlatformID, m.UserID)
+		if err != nil {
+			return err
+		}
+		if linked {
+			m = current
+		} else if err := linkNew(q, &m); err != nil {
+			return err
+		}
+		return q.RekeyAwaiting(m.ProviderPlatformID, m.UserID, enrollmentID)
+	})
+	return m, err
+}
+
+// RemoveDeletedResidentsLinks removes the account links of residents core
+// has deleted once nothing is left to undo for them at the platform: no
+// seat still holding access and no course operation unfinished. It returns
+// how many it removed.
+func RemoveDeletedResidentsLinks(ctx context.Context, db *database.DB) (int64, error) {
+	q := db.Read(ctx)
+	links, err := q.DeletedResidentsLinks()
+	if err != nil {
+		return 0, err
+	}
+	var removed int64
+	for _, m := range links {
+		seats, err := q.CountOpenSeats(m.ProviderPlatformID, m.UserID)
+		if err != nil {
+			return removed, err
+		}
+		ops, err := q.CountUnfinishedOperations(m.ProviderPlatformID, m.UserID)
+		if err != nil {
+			return removed, err
+		}
+		if seats > 0 || ops > 0 {
+			continue
+		}
+		if err := q.DeleteLink(m.ID); err != nil {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
 }

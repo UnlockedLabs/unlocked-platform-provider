@@ -90,7 +90,7 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 // created with no transaction open, and its link is committed right after:
 // an account created at the LMS is never forgotten when a later step fails.
 func (s *server) ensureAccount(ctx context.Context, p models.Platform, c providers.Connector, f, user, actor uint) error {
-	if _, found, e := s.store.GetResidentAccount(ctx, p.ID, user); e != nil {
+	if _, found, e := rules.ResidentAccount(ctx, s.store, p.ID, user); e != nil {
 		return e
 	} else if found {
 		return s.adoptOldAccount(ctx, c, p.ID, user)
@@ -121,7 +121,7 @@ func (s *server) ensureAccount(ctx context.Context, p models.Platform, c provide
 	if created.LoginID != "" {
 		m.ExternalLoginID = &created.LoginID
 	}
-	return s.store.LinkCreatedAccount(context.WithoutCancel(ctx), f, &m)
+	return rules.LinkCreatedAccount(context.WithoutCancel(ctx), s.store, f, &m)
 }
 
 // adoptOldAccount has the connector take over the resident's account that
@@ -402,7 +402,7 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 	}
 	// A reserved seat without a recorded link may have an unknown remote
 	// outcome; rules.FinishEndAccess decides what a missing link means.
-	account, found, e := s.store.GetResidentAccount(ctx, p.ID, user)
+	account, found, e := rules.ResidentAccount(ctx, s.store, p.ID, user)
 	if e != nil {
 		return "", e
 	}

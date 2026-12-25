@@ -66,26 +66,9 @@ func (db *DB) RekeyAwaiting(ctx context.Context, provider, user uint, enrollment
 	})
 }
 
-// LinkSignedInAccount links m, the account the resident's first sign-in
-// created, unless one is linked by now, rekeys their placeholder
-// assignments to it, and returns the linked account.
-func (db *DB) LinkSignedInAccount(ctx context.Context, f uint, m models.UserMapping, enrollmentID func(course string) string) (models.UserMapping, error) {
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockScope(tx, m.ProviderPlatformID, f); err != nil {
-			return err
-		}
-		current, linked, err := accountFor(tx, m.ProviderPlatformID, m.UserID)
-		if err != nil {
-			return err
-		}
-		if linked {
-			m = current
-		} else if err := linkAccount(tx, &m); err != nil {
-			return err
-		}
-		return rekeyAwaiting(tx, m.ProviderPlatformID, m.UserID, enrollmentID)
-	})
-	return m, err
+// RekeyAwaiting is rekeyAwaiting in q's transaction.
+func (q *Queries) RekeyAwaiting(provider, user uint, enrollmentID func(course string) string) error {
+	return rekeyAwaiting(q.tx, provider, user, enrollmentID)
 }
 
 // GetAwaitingSignInResidents lists the facility's residents with a course

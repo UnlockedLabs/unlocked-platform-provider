@@ -482,11 +482,6 @@ func (q *Queries) RenameEnrollment(provider, facility uint, from, to string) (bo
 
 // --- Accounts
 
-// AccountFor is the resident's account link at the platform.
-func (q *Queries) AccountFor(provider, user uint) (models.UserMapping, bool, error) {
-	return accountFor(q.tx, provider, user)
-}
-
 // ResidentMappings are the platform's linked residents by account.
 func (q *Queries) ResidentMappings(provider uint) (map[string][]models.ResidentMapping, error) {
 	m, err := residentMappings(q.tx, provider)

@@ -81,7 +81,7 @@ func checkEndingAccount(q *database.Queries, provider, f, user uint, why EndReas
 	} else if !found {
 		return database.Refuse(database.ErrEndingResidentMoved)
 	}
-	m, found, err := q.AccountFor(provider, user)
+	m, found, err := residentAccount(q, provider, user)
 	if err != nil {
 		return err
 	}

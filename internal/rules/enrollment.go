@@ -183,7 +183,7 @@ func PrepareEnrollment(ctx context.Context, db *database.DB, provider, f, user, 
 		if plan.Existing, err = latestAssignment(q, provider, f, user, course); err != nil {
 			return err
 		}
-		if plan.Account, plan.Linked, err = q.AccountFor(provider, user); err != nil {
+		if plan.Account, plan.Linked, err = residentAccount(q, provider, user); err != nil {
 			return err
 		}
 		plan.Role, err = restrictionRole(q, provider, f)

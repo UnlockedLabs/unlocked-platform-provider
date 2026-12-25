@@ -240,7 +240,7 @@ func (s *server) handleCourseProgress(w http.ResponseWriter, r *http.Request) er
 		return pageOr(e, "Platform unavailable")
 	}
 	unavailable := courseProgress{}
-	account, found, e := s.store.GetResidentAccount(ctx, id, c.UserID)
+	account, found, e := rules.ResidentAccount(ctx, s.store, id, c.UserID)
 	if e != nil {
 		return e
 	}
