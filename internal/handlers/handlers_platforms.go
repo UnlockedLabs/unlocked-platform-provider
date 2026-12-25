@@ -371,14 +371,6 @@ func (s *server) handlePlatformUpdate(w http.ResponseWriter, r *http.Request) er
 	if in.AccountID != "" && in.AccountID != existing.AccountID {
 		return fail("A platform's account ID can't be changed")
 	}
-	// Warned before Canvas is asked anything.
-	clearSignIn, err := s.addressClearsSignIn(r.Context(), existing, in)
-	if err != nil {
-		return err
-	}
-	if err := s.recheckAccount(r.Context(), existing, in); err != nil {
-		return err
-	}
 	if in.AccessKey != "" && in.AccessKey != existing.AccessKey {
 		key, err := encryptAccessKey(s.AppKey, in.AccessKey)
 		if err != nil {
@@ -387,11 +379,26 @@ func (s *server) handlePlatformUpdate(w http.ResponseWriter, r *http.Request) er
 		changes["access_key"] = key
 	}
 	update := func() error {
+		// Warned before Canvas is asked anything.
+		clearSignIn, err := s.addressClearsSignIn(r.Context(), existing, in)
+		if err != nil {
+			return err
+		}
+		if err := s.recheckAccount(r.Context(), existing, in); err != nil {
+			return err
+		}
 		return rules.UpdatePlatform(r.Context(), s.store, existing, in.BaseURL, changes, clearSignIn)
 	}
-	if clearSignIn {
-		// Not while sign-in is being set up, which would save it again.
-		err = s.store.TryWithSignOnLock(r.Context(), existing.ID, update)
+	if in.BaseURL != "" && in.BaseURL != normalizeBaseURL(existing.BaseURL) {
+		// A new address isn't saved while sign-in is being set up, which
+		// would name the old one; whether sign-in is set up is read again
+		// under the lock.
+		err = s.store.TryWithSignOnLock(r.Context(), existing.ID, func() error {
+			if existing, err = s.platformByPath(r); err != nil {
+				return err
+			}
+			return update()
+		})
 	} else {
 		err = update()
 	}

@@ -193,6 +193,8 @@ func TestCanvasSAMLSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.refused(central, "POST", register, nil, "Resident sign-in is already being set up for this platform. Try again in a minute.")
+	// Nor is a new address saved: the setup would name the old one.
+	f.refused(central, "PATCH", "/api/platform-provider/platforms/1", map[string]any{"base_url": "https://ee.example.org"}, "Resident sign-in is already being set up for this platform. Try again in a minute.")
 	_, _ = held.ExecContext(t.Context(), `SELECT pg_advisory_unlock(hashtextextended('lms-sign-on/1',0))`)
 	_ = held.Close()
 
