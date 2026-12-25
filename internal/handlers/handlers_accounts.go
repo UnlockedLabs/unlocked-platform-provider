@@ -24,15 +24,22 @@ type linkResident struct {
 // handleReview is the enforcement review, with what staff need to resolve
 // its unmatched accounts: their linked residents' names and, where the
 // platform's accounts can be linked by hand, the residents to choose from.
+// A shared account's residents at other facilities are named only to staff
+// who may act for every facility.
 func (s *server) handleReview(w http.ResponseWriter, r *http.Request) error {
-	p, f, _, rv, e := s.reviewAccess(r)
+	p, f, claims, rv, e := s.reviewAccess(r)
 	if e != nil {
 		return e
+	}
+	named := func(res accountResident) bool {
+		return res.FacilityID == f || claims.CanSwitchFacility()
 	}
 	var ids []uint
 	for _, a := range rv.Accounts {
 		for _, res := range a.Residents {
-			ids = append(ids, res.ID)
+			if named(res) {
+				ids = append(ids, res.ID)
+			}
 		}
 	}
 	if len(ids) > 0 {
@@ -42,7 +49,9 @@ func (s *server) handleReview(w http.ResponseWriter, r *http.Request) error {
 		}
 		for _, a := range rv.Accounts {
 			for i := range a.Residents {
-				a.Residents[i].Name = names[a.Residents[i].ID]
+				if named(a.Residents[i]) {
+					a.Residents[i].Name = names[a.Residents[i].ID]
+				}
 			}
 		}
 	}

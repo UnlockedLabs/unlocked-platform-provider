@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/UnlockedLabs/unlocked-contracts/identity"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
@@ -199,6 +200,25 @@ func TestKeepingOneLinkOfAnAccountSharedAcrossFacilities(t *testing.T) {
 	f.link(1, 102, "950")
 	f.link(1, 103, "950")
 	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "950", "5", "active")}
+	// Facility 1's staff see facility 2's resident without their name; a
+	// system admin sees both names.
+	names := func(c *identity.Claims) map[uint]string {
+		var rv reviewWithLinks
+		if err := json.Unmarshal(f.ok(c, "POST", "/api/platform-provider/providers/1/access/review", nil), &rv); err != nil {
+			t.Fatal(err)
+		}
+		got := map[uint]string{}
+		for _, res := range rv.Accounts[0].Residents {
+			got[res.ID] = res.Name
+		}
+		return got
+	}
+	if got := names(warden); len(got) != 2 || got[102] == "" || got[103] != "" {
+		t.Fatalf("facility staff were shown %v", got)
+	}
+	if got := names(central); got[102] == "" || got[103] == "" {
+		t.Fatalf("system admin was shown %v", got)
+	}
 	// Facility 2's resident loses their link, so the link waits for
 	// facility 2's lock.
 	held, err := f.owner.Begin()
