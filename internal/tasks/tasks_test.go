@@ -11,7 +11,8 @@ type fakeJobs struct {
 	mu                   sync.Mutex
 	sweeps, ticks, calls int
 	checks, queued       int
-	hang                 bool
+	departed             int
+	hang, hangDeparted   bool
 }
 
 func (f *fakeJobs) Sweep(context.Context) { f.mu.Lock(); f.sweeps++; f.mu.Unlock() }
@@ -22,6 +23,18 @@ func (f *fakeJobs) CheckPlatforms(ctx context.Context) {
 	f.mu.Lock()
 	f.checks++
 	hang := f.hang
+	f.mu.Unlock()
+	if hang {
+		<-ctx.Done()
+	}
+}
+
+// EndDepartedAccess blocks while hangDeparted is set, like a platform that
+// doesn't answer, until ctx ends.
+func (f *fakeJobs) EndDepartedAccess(ctx context.Context) {
+	f.mu.Lock()
+	f.departed++
+	hang := f.hangDeparted
 	f.mu.Unlock()
 	if hang {
 		<-ctx.Done()
@@ -109,6 +122,35 @@ func TestHungCheckDoesNotStallWork(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("ticks, checks = %d, %d: a hung check stalled the worker", ticks, checks)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Work kept running after cancel")
+	}
+}
+
+// TestHungDepartedSweepDoesNotStallWork checks ending a departed resident's
+// access on a platform that doesn't answer leaves queued operations running.
+func TestHungDepartedSweepDoesNotStallWork(t *testing.T) {
+	tick, sweepInterval = 10*time.Millisecond, time.Hour
+	jobs := &fakeJobs{hangDeparted: true, queued: 3}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { Work(ctx, jobs); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		jobs.mu.Lock()
+		queued, departed := jobs.queued, jobs.departed
+		jobs.mu.Unlock()
+		if queued == 0 && departed == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("queued, departed = %d, %d: a hung departed sweep stalled the worker", queued, departed)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

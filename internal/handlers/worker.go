@@ -98,7 +98,6 @@ func (w *Worker) Sweep(ctx context.Context) {
 	}
 	w.s.sweepSignIns(ctx)
 	w.s.refreshSPMetadata(ctx)
-	w.s.sweepDeletedResidents(ctx)
 	w.s.recheckRestrictions(ctx)
 	// Continue detecting new LMS-side enrollments for withdrawn courses, each
 	// at most once an interval.
@@ -109,6 +108,12 @@ func (w *Worker) Sweep(ctx context.Context) {
 	if err := rules.RecheckWithdrawnCourses(ctx, w.s.store, time.Now().Add(-every)); err != nil {
 		slog.Warn("sweep could not re-check withdrawn courses", "error", err)
 	}
+}
+
+// EndDepartedAccess ends platform access for residents core deleted or
+// moved to another facility (sweepDeletedResidents).
+func (w *Worker) EndDepartedAccess(ctx context.Context) {
+	w.s.sweepDeletedResidents(ctx)
 }
 
 // ProcessOne reports whether it claimed and applied an operation.

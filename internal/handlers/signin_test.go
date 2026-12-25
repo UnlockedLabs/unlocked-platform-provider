@@ -593,7 +593,7 @@ func TestRefusedWithdrawalFailsOnceWhileTheAccountKeepsApprovedCourses(t *testin
 	// resident's account link can then go.
 	coreExec(t, f.owner, `INSERT INTO provider.lms_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,actor_id,status,attempts,message,next_at) VALUES ('suspend/101/1',2,1,'GED_ACADEMY',101,'suspend',1,9,'failed',5,$1,now())`, want)
 	coreExec(t, f.owner, "UPDATE public.users SET deleted_at=now() WHERE id=101")
-	f.worker().Sweep(context.Background())
+	f.worker().EndDepartedAccess(context.Background())
 	if !lms.inactive[account] || f.count("lms_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
 		t.Fatal("access not ended", lms.inactive)
 	}

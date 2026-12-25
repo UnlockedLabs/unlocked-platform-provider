@@ -14,6 +14,9 @@ type Jobs interface {
 	Sweep(context.Context)
 	// CheckPlatforms runs the platform connection tests that are due.
 	CheckPlatforms(context.Context)
+	// EndDepartedAccess ends platform access for deleted and moved
+	// residents.
+	EndDepartedAccess(context.Context)
 	// ProcessOne applies one queued operation and reports whether there was
 	// one.
 	ProcessOne(context.Context) bool
@@ -29,15 +32,20 @@ var (
 
 // Work runs jobs until ctx is canceled: each tick it sweeps if a minute has
 // passed since the last sweep and applies up to perTick queued operations.
-// Platform connection tests run on their own tick beside it, so a platform
-// slow to answer one doesn't hold them up.
+// Platform connection tests run on their own tick beside it, and ending
+// departed residents' access each sweepInterval, so a platform slow to
+// answer either doesn't hold up queued operations.
 func Work(ctx context.Context, jobs Jobs) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		checkPlatforms(ctx, jobs)
+	}()
+	go func() {
+		defer wg.Done()
+		endDepartedAccess(ctx, jobs)
 	}()
 	ticker := time.NewTicker(tick)
 	defer ticker.Stop()
@@ -71,6 +79,20 @@ func checkPlatforms(ctx context.Context, jobs Jobs) {
 			return
 		case <-ticker.C:
 			jobs.CheckPlatforms(ctx)
+		}
+	}
+}
+
+// endDepartedAccess ends departed residents' access at once, then each
+// sweepInterval until ctx is canceled.
+func endDepartedAccess(ctx context.Context, jobs Jobs) {
+	ticker := time.NewTicker(sweepInterval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		jobs.EndDepartedAccess(ctx)
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
 		}
 	}
 }

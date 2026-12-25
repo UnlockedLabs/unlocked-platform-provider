@@ -24,7 +24,7 @@ func TestDeletedResidentLosesPlatformAccess(t *testing.T) {
 	w := NewWorker(f.cfg)
 
 	f.lms.failChange = true
-	w.Sweep(ctx)
+	w.EndDepartedAccess(ctx)
 	if f.count("lms_seat_assignments", "user_id=101 AND status='ending'") != 1 {
 		t.Fatal("seat not held while the platform refuses the change")
 	}
@@ -49,20 +49,20 @@ func TestDeletedResidentLosesPlatformAccess(t *testing.T) {
 		t.Fatal("the failure isn't on the institution page", page.Seats)
 	}
 	changes := f.lms.changes
-	w.Sweep(ctx)
+	w.EndDepartedAccess(ctx)
 	if f.lms.changes != changes || f.count("lms_seat_assignments", failed, 1, "50 seconds", "70 seconds") != 1 {
 		t.Fatal("the sweep tried again before the wait was over")
 	}
 	due := "UPDATE provider.lms_seat_assignments SET end_retry_at=now() WHERE user_id=101"
 	coreExec(t, f.owner, due)
-	w.Sweep(ctx)
+	w.EndDepartedAccess(ctx)
 	if f.count("lms_seat_assignments", failed, 2, "110 seconds", "130 seconds") != 1 {
 		t.Fatal("second failure didn't double the wait")
 	}
 
 	f.lms.failChange = false
 	coreExec(t, f.owner, due)
-	w.Sweep(ctx)
+	w.EndDepartedAccess(ctx)
 	if f.count("lms_seat_assignments", "user_id=101 AND status='consumed' AND end_attempts=0 AND end_error='' AND end_retry_at IS NULL") != 1 {
 		t.Fatal("deleted resident's seat not closed, or the failure not cleared")
 	}
@@ -79,7 +79,7 @@ func TestDeletedResidentLosesPlatformAccess(t *testing.T) {
 		t.Fatal("another resident was changed")
 	}
 
-	w.Sweep(ctx)
+	w.EndDepartedAccess(ctx)
 	if f.count("lms_course_events", "user_id=101 AND action LIKE 'platform_access_ended%'") != 1 {
 		t.Fatal("a later sweep ended access again")
 	}
@@ -97,7 +97,7 @@ func TestMovedResidentLosesPlatformAccess(t *testing.T) {
 	coreExec(t, f.owner, "UPDATE public.users SET facility_id=2 WHERE id=101")
 	ctx := context.Background()
 	w := NewWorker(f.cfg)
-	w.Sweep(ctx)
+	w.EndDepartedAccess(ctx)
 	if f.count("lms_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
 		t.Fatal("moved resident's seat at the old facility not closed")
 	}
@@ -113,7 +113,7 @@ func TestMovedResidentLosesPlatformAccess(t *testing.T) {
 	if f.count("lms_seat_assignments", "user_id=102 AND status='active'") != 1 {
 		t.Fatal("another resident was changed")
 	}
-	w.Sweep(ctx)
+	w.EndDepartedAccess(ctx)
 	if f.count("lms_course_events", "user_id=101 AND action LIKE 'platform_access_ended%'") != 1 {
 		t.Fatal("a later sweep ended access again")
 	}
@@ -127,7 +127,7 @@ func TestMovedThenDeletedResidentLosesPlatformAccess(t *testing.T) {
 	f.approve("5")
 	f.enroll(101, "5")
 	coreExec(t, f.owner, "UPDATE public.users SET facility_id=2, deleted_at=now() WHERE id=101")
-	NewWorker(f.cfg).Sweep(context.Background())
+	NewWorker(f.cfg).EndDepartedAccess(context.Background())
 	if f.count("lms_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
 		t.Fatal("moved-then-deleted resident's seat not closed")
 	}
@@ -150,7 +150,7 @@ func TestMovedResidentKeepsTheNewFacilitysEnrollment(t *testing.T) {
 	// The new facility enrolled them in the same course before the old
 	// facility's access was ended.
 	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,2,'5',101,$1,'active','active',now())`, old.EnrollmentID)
-	NewWorker(f.cfg).Sweep(context.Background())
+	NewWorker(f.cfg).EndDepartedAccess(context.Background())
 	if f.count("lms_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
 		t.Fatal("old facility's seat not closed")
 	}
