@@ -553,10 +553,24 @@ func (q *Queries) CountOpenOperations(provider, facility, user uint, course, act
 	return count(q.tx.Model(&models.CourseOperation{}).Where("provider_id=? AND facility_id=? AND course_id=? AND user_id=? AND action=? AND status IN ? AND id<>?", provider, facility, course, user, action, []string{"pending", "running", "failed"}, except), "course operations")
 }
 
+// UnmovedKeyPrefix starts the key of the suspension that closes an
+// enrollment whose move to the restriction role was dismissed.
+const UnmovedKeyPrefix = "suspend/unmoved/"
+
 // CountRoleMoves counts the resident's moves to the restriction role at the
-// platform and facility that haven't finished.
+// platform and facility that haven't finished, and the suspensions closing
+// enrollments a dismissed move left unrestricted.
 func (q *Queries) CountRoleMoves(provider, facility, user uint) (int64, error) {
-	return count(q.tx.Model(&models.CourseOperation{}).Where("provider_id=? AND facility_id=? AND user_id=? AND action='move_role' AND status IN ?", provider, facility, user, []string{"pending", "running", "failed"}), "course operations")
+	return count(q.tx.Model(&models.CourseOperation{}).Where("provider_id=? AND facility_id=? AND user_id=? AND (action='move_role' OR action='suspend' AND operation_key LIKE ?) AND status IN ?", provider, facility, user, UnmovedKeyPrefix+"%", []string{"pending", "running", "failed"}), "course operations")
+}
+
+// CancelRoleMoves cancels, with note, the resident's other moves to the
+// restriction role in the course that haven't finished.
+func (q *Queries) CancelRoleMoves(provider, facility, user uint, course, note string) error {
+	if err := q.tx.Model(&models.CourseOperation{}).Where("provider_id=? AND facility_id=? AND user_id=? AND course_id=? AND action='move_role' AND status IN ?", provider, facility, user, course, []string{"pending", "failed"}).Updates(map[string]any{"status": "cancelled", "message": note, "updated_at": time.Now()}).Error; err != nil {
+		return newUpdateDBError(err, "course operations")
+	}
+	return nil
 }
 
 // CancelResidentOperations cancels, with note, the resident's own

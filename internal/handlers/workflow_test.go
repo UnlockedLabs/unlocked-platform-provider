@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 func TestRoutesKeepTheOriginalAccessLevels(t *testing.T) {
@@ -1199,8 +1201,8 @@ func TestEndAccessKeepsAUsedSeatUsed(t *testing.T) {
 // TestRestrictionsMoveExistingEnrollments checks enrollments made before the
 // facility's resident role existed don't block the facility: restrictions
 // verify, each old enrollment is moved to the role once, and only its
-// resident waits to open courses until it's moved. A failed move can't be
-// dismissed, which would leave the enrollment unrestricted.
+// resident waits to open courses until it's moved, or a failed move is
+// retried.
 func TestRestrictionsMoveExistingEnrollments(t *testing.T) {
 	f := newFixture(t)
 	alloc := f.subscribe("non_reusable", 3)
@@ -1238,7 +1240,7 @@ func TestRestrictionsMoveExistingEnrollments(t *testing.T) {
 		t.Fatalf("launched before the move: %d %s", w.Code, w.Body.String())
 	}
 
-	// A failed move keeps the resident waiting and can't be dismissed.
+	// A failed move keeps the resident waiting until it's retried.
 	f.lms.mu.Lock()
 	f.lms.failChangeFor = "70"
 	f.lms.mu.Unlock()
@@ -1249,7 +1251,6 @@ func TestRestrictionsMoveExistingEnrollments(t *testing.T) {
 		t.Fatalf("%+v", op)
 	}
 	ops := "/api/platform-provider/providers/1/operations/"
-	f.refused(warden, "POST", ops+itoa(op.ID)+"/dismiss", nil, ruleMessages[database.ErrDismissRoleMove])
 	f.lms.mu.Lock()
 	f.lms.failChangeFor = ""
 	f.lms.mu.Unlock()
@@ -1269,6 +1270,66 @@ func TestRestrictionsMoveExistingEnrollments(t *testing.T) {
 	}
 	if w := f.raw(residentOne, "GET", launch); w.Code != http.StatusSeeOther {
 		t.Fatalf("not launched after the move: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// TestDismissingAFailedMoveEndsTheCourse checks staff have a way out of a
+// move to the resident role that keeps failing, such as for a resident who
+// also teaches the course: dismissing it ends the resident's access to that
+// course alone, and they can launch again once its enrollment is closed,
+// never while it's open under the unrestricted role.
+func TestDismissingAFailedMoveEndsTheCourse(t *testing.T) {
+	f := newFixture(t)
+	alloc := f.subscribe("non_reusable", 3)
+	f.approve("5")
+	coreExec(t, f.owner, `DELETE FROM provider.lms_resident_policies`)
+	f.link(1, 101, "777")
+	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("70", "777", "5", "active"))
+	f.lms.roles["70"] = "student"
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,1,'5',101,'70','active','active',now())`)
+	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(alloc)+`,101,'active',9)`)
+	f.lms.restriction = providers_RestrictionResult("role-9", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"})
+	f.lms.mu.Lock()
+	f.lms.failChangeFor = "70"
+	f.lms.mu.Unlock()
+	f.drain()
+	var move models.CourseOperation
+	f.db.Where("action='move_role'").Take(&move)
+	if move.Status != "failed" {
+		t.Fatalf("%+v", move)
+	}
+	store := database.NewDB(f.db, nil)
+	blocked := func() bool {
+		return errors.Is(rules.CheckResidentRestrictions(context.Background(), store, 1, 1, 101), database.ErrRoleMovePending)
+	}
+
+	ops := "/api/platform-provider/providers/1/operations/"
+	f.ok(warden, "POST", ops+itoa(move.ID)+"/dismiss", map[string]any{"note": "teaches it"})
+	var rows []models.CourseAssignment
+	f.db.Where("user_id=101 AND course_id='5'").Find(&rows)
+	if len(rows) != 1 || rows[0].Desired != "inactive" {
+		t.Fatalf("course not ended: %+v", rows)
+	}
+	// The enrollment is still open under the unrestricted role, and closing
+	// it fails at first: the resident still waits.
+	f.drain()
+	var closing models.CourseOperation
+	f.db.Where("action='suspend' AND user_id=101").Take(&closing)
+	if closing.Status != "failed" || !blocked() {
+		t.Fatalf("launch allowed while the enrollment is open: %+v", closing)
+	}
+	f.lms.mu.Lock()
+	f.lms.failChangeFor = ""
+	f.lms.mu.Unlock()
+	f.ok(warden, "POST", ops+itoa(closing.ID)+"/retry", nil)
+	f.drain()
+	f.db.Where("id=?", closing.ID).Take(&closing)
+	if closing.Status != "confirmed" || f.lms.state("70") != "inactive" || blocked() {
+		t.Fatalf("resident still blocked once the enrollment closed: %+v %q", closing, f.lms.state("70"))
+	}
+	if f.lms.roles["70"] != "student" {
+		t.Fatal("the dismissed move was made anyway")
 	}
 }
 

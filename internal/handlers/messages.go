@@ -49,7 +49,6 @@ var ruleMessages = map[error]string{
 	database.ErrCoveredFacilityGone:       "A covered facility no longer exists",
 	database.ErrCoveredFacilityAllocated:  "Retain facilities that already have allocations under this agreement",
 	database.ErrDismissCourseWide:         "A course-wide suspension keeps a withdrawn course checked for new enrollments, so it can't be dismissed. Fix what it reports on the platform, then retry it.",
-	database.ErrDismissRoleMove:           "The resident can't open courses until this enrollment is moved to the resident role, so it can't be dismissed. Fix what it reports on the platform, then retry it, or end the resident's access.",
 	database.ErrRoleMovePending:           "Your courses on this platform are being updated. Try again in a few minutes.",
 	database.ErrDuplicatePlatform:         "A platform for this address and account already exists",
 	database.ErrEarlierAccessClosing:      "The resident's earlier access to this course is still closing. Try again once it has ended.",

@@ -103,10 +103,11 @@ func ResumeCourseAccess(ctx context.Context, db *database.DB, provider, facility
 // it is, and so is the record of it, unless another operation of the same
 // kind is queued: a dismissed resume returns the resident's course to
 // suspended, so it can be resumed again, and a dismissed suspension to
-// wanted, so it can be enrolled or suspended again. A course-wide
-// suspension can't be dismissed: the sweep re-checks a withdrawn course
-// only through it. Nor can a move to the restriction role, which would
-// leave the resident's enrollment unrestricted.
+// wanted, so it can be enrolled or suspended again. A dismissed move to the
+// restriction role ends the resident's access to that course instead, since
+// the enrollment it couldn't move is unrestricted; launch waits until it's
+// closed. A course-wide suspension can't be dismissed: the sweep re-checks a
+// withdrawn course only through it.
 func DismissCourseOperation(ctx context.Context, db *database.DB, provider, facility, actor, id uint, note string) error {
 	return db.InScope(ctx, provider, facility, func(q *database.Queries) error {
 		o, found, err := q.FailedOperation(provider, facility, id)
@@ -119,9 +120,6 @@ func DismissCourseOperation(ctx context.Context, db *database.DB, provider, faci
 		if o.UserID == 0 {
 			return database.Refuse(database.ErrDismissCourseWide)
 		}
-		if o.Action == "move_role" {
-			return database.Refuse(database.ErrDismissRoleMove)
-		}
 		if err := q.AddEvent(models.CourseEvent{ProviderID: provider, FacilityID: facility, CourseID: o.CourseID, UserID: o.UserID, ActorID: actor, Action: "operation_dismissed"}); err != nil {
 			return err
 		}
@@ -130,6 +128,9 @@ func DismissCourseOperation(ctx context.Context, db *database.DB, provider, faci
 			return err
 		} else if !cancelled {
 			return database.Refuse(database.ErrOperationRetrying)
+		}
+		if o.Action == "move_role" {
+			return closeUnmovedEnrollment(q, o, actor)
 		}
 		if o.Action != "resume" && o.Action != "suspend" {
 			return nil
@@ -163,6 +164,25 @@ func DismissCourseOperation(ctx context.Context, db *database.DB, provider, faci
 		_, err = queueRoleMoves(q, mine, actor, policy.RoleID, fmt.Sprintf("dismissed/%d", o.ID))
 		return err
 	})
+}
+
+// closeUnmovedEnrollment ends the resident's access to the course of a role
+// move staff dismissed and queues closing their enrollment there. Until that
+// suspension is confirmed it counts as a role move (CountRoleMoves), so the
+// resident can't launch into the unrestricted enrollment meanwhile.
+func closeUnmovedEnrollment(q *database.Queries, o models.CourseOperation, actor uint) error {
+	mine := database.AssignmentSel{Provider: o.ProviderID, Facility: o.FacilityID, Course: o.CourseID, User: o.UserID, Desired: "active"}
+	if err := q.SetAssignments(mine, "inactive", ""); err != nil {
+		return err
+	}
+	if err := q.CancelRoleMoves(o.ProviderID, o.FacilityID, o.UserID, o.CourseID, "Dismissed with the failed move to the resident role."); err != nil {
+		return err
+	}
+	p, _, err := q.CoursePolicy(o.ProviderID, o.FacilityID, o.CourseID, false)
+	if err != nil {
+		return err
+	}
+	return q.CreateOperation(&models.CourseOperation{Key: fmt.Sprintf("%s%d/%d", database.UnmovedKeyPrefix, o.UserID, time.Now().UnixNano()), ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: o.UserID, Action: "suspend", Revision: p.Revision, ActorID: actor, Status: "pending", NextAt: time.Now()})
 }
 
 // ReviewedCourse is a course as an enforcement review saw it: its decision
