@@ -80,6 +80,8 @@ var (
 	ErrNonResidentIsLinked       = errors.New("linked account can't be marked not a resident")
 	ErrResidentNotLinkable       = errors.New("resident not found at this facility")
 	ErrNonResidentMarkAbsent     = errors.New("account isn't marked not a resident")
+	ErrNonResidentMarkElsewhere  = errors.New("account was marked at another facility")
+	ErrAccountLinksChanged       = errors.New("account's links changed")
 	ErrCheckRunning              = errors.New("platform check already running")
 	ErrAgreementRequired         = errors.New("allocation has no agreement")
 	ErrAgreementOtherPlatform    = errors.New("agreement is not for this platform")

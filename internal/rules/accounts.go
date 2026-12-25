@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -26,17 +27,22 @@ func MarkNotResident(ctx context.Context, db *database.DB, provider, facility, a
 }
 
 // UnmarkNotResident removes the account's mark, so it counts as unmatched
-// again.
-func UnmarkNotResident(ctx context.Context, db *database.DB, provider, facility uint, account string) error {
+// again. A mark made at another facility is left to its staff, unless
+// anyFacility: the caller may act for every facility.
+func UnmarkNotResident(ctx context.Context, db *database.DB, provider, facility uint, account string, anyFacility bool) error {
 	return db.InScope(ctx, provider, facility, func(q *database.Queries) error {
-		removed, err := q.UnmarkNotResident(provider, account)
+		mark, found, err := q.NonResidentMark(provider, account)
 		if err != nil {
 			return err
 		}
-		if !removed {
+		if !found {
 			return database.Refuse(database.ErrNonResidentMarkAbsent)
 		}
-		return nil
+		if !anyFacility && mark.FacilityID != facility {
+			return database.Refuse(database.ErrNonResidentMarkElsewhere)
+		}
+		_, err = q.UnmarkNotResident(provider, account)
+		return err
 	})
 }
 
@@ -71,6 +77,9 @@ func LinkUnmatchedAccount(ctx context.Context, db *database.DB, facility uint, m
 			if !slices.ContainsFunc(linked, func(r models.ResidentMapping) bool { return r.UserID == m.UserID }) {
 				return database.Refuse(database.ErrAccountNotCandidate)
 			}
+			if err := lockLinkedFacilities(q, provider, facility, m.ExternalUserID, linked); err != nil {
+				return err
+			}
 			busy, err := q.CountOtherLinksInUse(provider, m.ExternalUserID, m.UserID)
 			if err != nil {
 				return err
@@ -101,6 +110,39 @@ func LinkUnmatchedAccount(ctx context.Context, db *database.DB, facility uint, m
 		_, err = q.UnmarkNotResident(provider, m.ExternalUserID)
 		return err
 	})
+}
+
+// lockLinkedFacilities takes the locks of the other facilities whose
+// residents share the account, since keeping one link changes theirs too,
+// then checks the links are still the ones read before.
+func lockLinkedFacilities(q *database.Queries, provider, facility uint, account string, linked []models.ResidentMapping) error {
+	var others []uint
+	for _, r := range linked {
+		if r.FacilityID != 0 && r.FacilityID != facility && !slices.Contains(others, r.FacilityID) {
+			others = append(others, r.FacilityID)
+		}
+	}
+	if len(others) == 0 {
+		return nil
+	}
+	slices.Sort(others)
+	for _, f := range others {
+		if err := q.LockScope(provider, f); err != nil {
+			return err
+		}
+	}
+	now, err := q.AccountMappings(provider, account)
+	if err != nil {
+		return err
+	}
+	same := func(a, b models.ResidentMapping) int { return cmp.Compare(a.UserID, b.UserID) }
+	slices.SortFunc(now, same)
+	before := slices.Clone(linked)
+	slices.SortFunc(before, same)
+	if !slices.Equal(now, before) {
+		return database.Refuse(database.ErrAccountLinksChanged)
+	}
+	return nil
 }
 
 // SignInAccount is the resident's account at the platform, for signing them

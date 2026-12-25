@@ -29,6 +29,8 @@ var ruleMessages = map[error]string{
 	database.ErrNonResidentIsLinked:       "This account is linked to a resident, so it can't be marked as not a resident",
 	database.ErrResidentNotLinkable:       "Choose an active resident at this facility",
 	database.ErrNonResidentMarkAbsent:     "This account isn't marked as not a resident",
+	database.ErrNonResidentMarkElsewhere:  "This account was marked as not a resident at another facility. Only staff there can undo it.",
+	database.ErrAccountLinksChanged:       "This account's links changed. Review again.",
 	database.ErrAgreementRequired:         "Select the agreement that funds this allocation",
 	database.ErrAgreementOtherPlatform:    "Choose an agreement for this platform",
 	database.ErrAgreementMoved:            "An existing agreement cannot be moved to another platform",
@@ -106,6 +108,10 @@ const accessEndedNote = "Cancelled because the resident's platform access ended"
 
 // msgOperationDismissed is left on a failed operation staff dismissed.
 const msgOperationDismissed = "Dismissed by staff. The platform was left as it is; check it there if this resident or course still needs changing."
+
+// msgAccountNotReviewed refuses linking or marking an account that isn't
+// one of the facility's unmatched accounts.
+const msgAccountNotReviewed = "This account isn't one of this facility's unmatched accounts. Review again."
 
 // recordMessages word a store failure on a given thing by its generic
 // message: mostly a row that isn't there.

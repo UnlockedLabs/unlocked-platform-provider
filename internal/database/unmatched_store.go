@@ -53,6 +53,17 @@ func (q *Queries) MarkNotResident(mark models.NonResidentAccount) error {
 	return nil
 }
 
+// NonResidentMark returns the account's mark as not a resident's, if any.
+func (q *Queries) NonResidentMark(provider uint, account string) (models.NonResidentAccount, bool, error) {
+	var mark models.NonResidentAccount
+	key, _, err := linkKey(q.tx, provider)
+	if err != nil {
+		return mark, false, newGetRecordsDBError(err, "account links")
+	}
+	found, err := first(q.tx.Where("provider_id=? AND external_user_id=?", provider, key(account)), &mark, "account marked not a resident")
+	return mark, found, err
+}
+
 // UnmarkNotResident removes the account's mark as not a resident's, and
 // reports whether it had one.
 func (q *Queries) UnmarkNotResident(provider uint, account string) (bool, error) {

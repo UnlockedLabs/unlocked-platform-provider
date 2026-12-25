@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
@@ -58,7 +59,7 @@ func TestNotResidentAccountStopsBlocking(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	before := rv.Token
-	f.refused(warden, "PUT", accounts+"500/not-resident", nil, "This account is linked to a resident, so it can't be marked as not a resident")
+	f.refused(warden, "PUT", accounts+"500/not-resident", nil, msgAccountNotReviewed)
 	f.ok(warden, "PUT", accounts+"900/not-resident", nil)
 	f.ok(warden, "PUT", accounts+"900/not-resident", nil)
 	f.refused(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": before, "confirm": true}, "Course approvals or enrollments changed; review again")
@@ -98,9 +99,10 @@ func TestLinkUnmatchedAccount(t *testing.T) {
 	f.link(1, 101, "500")
 	f.link(1, 104, "950")
 	f.link(1, 105, "950")
-	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "900", "5", "active"), providersEnrollment("e2", "950", "5", "active")}
+	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "900", "5", "active"), providersEnrollment("e2", "950", "5", "active"),
+		providersEnrollment("e3", "staff", "5", "active"), providersEnrollment("e4", "nologin", "5", "active")}
 	rv := f.review()
-	if rv.Unresolved != 2 || !rv.CanLink || len(rv.LinkResidents) != 1 || rv.LinkResidents[0].ID != 102 {
+	if rv.Unresolved != 4 || !rv.CanLink || len(rv.LinkResidents) != 1 || rv.LinkResidents[0].ID != 102 {
 		t.Fatalf("%+v", rv)
 	}
 	if a := rv.Accounts[1]; a.ID != "950" || len(a.Residents) != 2 || a.Residents[0].Name == "" {
@@ -131,7 +133,7 @@ func TestLinkUnmatchedAccount(t *testing.T) {
 	if f.count("lms_non_resident_accounts", "external_user_id='900'") != 0 {
 		t.Fatal("mark kept after linking")
 	}
-	f.refused(warden, "PUT", link("900", 0), map[string]any{"user_id": 102}, "This account is already linked to a resident. Review again to see it.")
+	f.refused(warden, "PUT", link("900", 0), map[string]any{"user_id": 102}, msgAccountNotReviewed)
 
 	f.refused(warden, "PUT", accounts+"950/not-resident", nil, "This account is linked to a resident, so it can't be marked as not a resident")
 	f.refused(warden, "PUT", link("950", 0), map[string]any{"user_id": 101}, "Choose one of the residents this account is linked to")
@@ -141,6 +143,7 @@ func TestLinkUnmatchedAccount(t *testing.T) {
 	}
 	f.refused(warden, "PUT", link("950", 0), map[string]any{"user_id": 104}, "Another resident linked to this account still has a seat or a course change on this platform. End their access first, or finish or dismiss the change.")
 	f.db.Model(&op).Update("status", "cancelled")
+	f.lms.enrollments = f.lms.enrollments[:2]
 	f.ok(warden, "PUT", link("950", 0), map[string]any{"user_id": 104})
 	if f.count("provider_user_mappings", "external_user_id='950' AND deleted_at IS NULL") != 1 || f.count("provider_user_mappings", "user_id=104 AND external_user_id='950' AND deleted_at IS NULL") != 1 {
 		t.Fatal("ambiguous account not left with the chosen resident")
@@ -150,5 +153,69 @@ func TestLinkUnmatchedAccount(t *testing.T) {
 	}
 	if rv = f.review(); rv.Unresolved != 0 || len(rv.Accounts) != 0 {
 		t.Fatalf("%+v", rv)
+	}
+}
+
+// TestOnlyTheFacilitysUnmatchedAccountsCanBeLinkedOrMarked checks staff can
+// link or mark only an account in their facility's review, not any student
+// account on the platform, and undo only their own facility's marks.
+func TestOnlyTheFacilitysUnmatchedAccountsCanBeLinkedOrMarked(t *testing.T) {
+	f := newFixture(t)
+	f.lms.wrapped = &linkingLMS{fakeLMS: f.lms}
+	f.subscribe("non_reusable", 3)
+	// 960 is Resident Three's, at facility 2; 970 is enrolled nowhere.
+	f.link(1, 103, "960")
+	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "900", "5", "active"), providersEnrollment("e2", "960", "5", "active")}
+	for _, account := range []string{"960", "970"} {
+		f.refused(warden, "PUT", accounts+account+"/link", map[string]any{"user_id": 102}, msgAccountNotReviewed)
+		f.refused(warden, "PUT", accounts+account+"/not-resident", nil, msgAccountNotReviewed)
+	}
+	if f.count("provider_user_mappings", "user_id=102") != 0 || f.count("lms_non_resident_accounts", "true") != 0 {
+		t.Fatal("an account outside the review was linked or marked")
+	}
+
+	// A mark facility 2 made is theirs to undo, or a system admin's.
+	coreExec(t, f.owner, `INSERT INTO provider.lms_non_resident_accounts(provider_id,external_user_id,facility_id,actor_id) VALUES (1,'900',2,9)`)
+	f.refused(warden, "DELETE", accounts+"900/not-resident", nil, "This account was marked as not a resident at another facility. Only staff there can undo it.")
+	f.ok(central, "DELETE", accounts+"900/not-resident", nil)
+	f.ok(warden, "PUT", accounts+"900/not-resident", nil)
+	f.ok(warden, "DELETE", accounts+"900/not-resident", nil)
+}
+
+// TestKeepingOneLinkOfAnAccountSharedAcrossFacilities checks staff can keep
+// their resident's link to an account also linked to another facility's
+// resident, who has nothing open on the platform.
+func TestKeepingOneLinkOfAnAccountSharedAcrossFacilities(t *testing.T) {
+	f := newFixture(t)
+	f.lms.wrapped = &linkingLMS{fakeLMS: f.lms}
+	f.subscribe("non_reusable", 3)
+	f.link(1, 102, "950")
+	f.link(1, 103, "950")
+	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "950", "5", "active")}
+	// Facility 2's resident loses their link, so the link waits for
+	// facility 2's lock.
+	held, err := f.owner.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('lms-access/1/2',0))`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.ok(warden, "PUT", accounts+"950/link", map[string]any{"user_id": 102})
+	}()
+	select {
+	case <-done:
+		t.Fatal("linked without facility 2's lock")
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := held.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if f.count("provider_user_mappings", "external_user_id='950' AND deleted_at IS NULL") != 1 || f.count("provider_user_mappings", "user_id=102 AND deleted_at IS NULL") != 1 {
+		t.Fatal("shared account not left with facility 1's resident")
 	}
 }

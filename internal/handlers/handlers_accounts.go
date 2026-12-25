@@ -3,7 +3,10 @@ package handlers
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
+
+	"github.com/UnlockedLabs/unlocked-contracts/identity"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
@@ -75,14 +78,28 @@ func platformAccount(r *http.Request) (string, error) {
 	return a, nil
 }
 
+// reviewedAccount is the account a request names, refused unless it's one
+// of the facility's unmatched accounts in its review: staff may link or
+// mark only those, not any account on the platform.
+func (s *server) reviewedAccount(r *http.Request) (models.Platform, uint, *identity.Claims, string, error) {
+	account, e := platformAccount(r)
+	if e != nil {
+		return models.Platform{}, 0, callerClaims(r), "", e
+	}
+	p, f, claims, rv, e := s.reviewAccess(r)
+	if e != nil {
+		return p, f, claims, "", e
+	}
+	if !slices.ContainsFunc(rv.Accounts, func(a unmatchedAccount) bool { return a.ID == account }) {
+		return p, f, claims, "", fail(msgAccountNotReviewed)
+	}
+	return p, f, claims, account, nil
+}
+
 // handleLinkAccount links an unmatched platform account to a resident at
 // the facility, once the platform confirms it's a student's with one login.
 func (s *server) handleLinkAccount(w http.ResponseWriter, r *http.Request) error {
-	p, f, claims, e := s.accessScope(r)
-	if e != nil {
-		return e
-	}
-	account, e := platformAccount(r)
+	p, f, claims, account, e := s.reviewedAccount(r)
 	if e != nil {
 		return e
 	}
@@ -124,11 +141,7 @@ func (s *server) handleLinkAccount(w http.ResponseWriter, r *http.Request) error
 // handleMarkNotResident marks an unmatched account as not a resident's, so it
 // stops holding back withdrawals and restrictions.
 func (s *server) handleMarkNotResident(w http.ResponseWriter, r *http.Request) error {
-	p, f, claims, e := s.accessScope(r)
-	if e != nil {
-		return e
-	}
-	account, e := platformAccount(r)
+	p, f, claims, account, e := s.reviewedAccount(r)
 	if e != nil {
 		return e
 	}
@@ -140,7 +153,7 @@ func (s *server) handleMarkNotResident(w http.ResponseWriter, r *http.Request) e
 }
 
 func (s *server) handleUnmarkNotResident(w http.ResponseWriter, r *http.Request) error {
-	p, f, _, e := s.accessScope(r)
+	p, f, claims, e := s.accessScope(r)
 	if e != nil {
 		return e
 	}
@@ -148,7 +161,7 @@ func (s *server) handleUnmarkNotResident(w http.ResponseWriter, r *http.Request)
 	if e != nil {
 		return e
 	}
-	if e = rules.UnmarkNotResident(r.Context(), s.store, p.ID, f, account); e != nil {
+	if e = rules.UnmarkNotResident(r.Context(), s.store, p.ID, f, account, claims.CanSwitchFacility()); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "unmarked"})
