@@ -9,6 +9,7 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 var errNoOrgUnit = userError("Choose this facility's school for the platform in Platform Setup first")
@@ -96,7 +97,7 @@ func (s *server) handleFacilityOrgUnits(w http.ResponseWriter, r *http.Request) 
 
 // handleFacilityOrgUnitSave checks the school with the platform before
 // saving it; the save refuses to move a facility whose residents already use
-// the platform (SaveFacilityOrgUnit).
+// the platform (rules.SaveSchool).
 func (s *server) handleFacilityOrgUnitSave(w http.ResponseWriter, r *http.Request) error {
 	p, f, claims, err := s.accessScope(r)
 	if err != nil {
@@ -119,7 +120,7 @@ func (s *server) handleFacilityOrgUnitSave(w http.ResponseWriter, r *http.Reques
 		return providerFailed(providers.OpCheckConfiguration, err, "The school could not be verified")
 	}
 	unit := models.FacilityOrgUnit{ProviderID: p.ID, FacilityID: f, OrgUnitID: in.OrgUnitID, ActorID: claims.UserID, UpdatedAt: time.Now()}
-	if err := s.store.SaveFacilityOrgUnit(r.Context(), unit); err != nil {
+	if err := rules.SaveSchool(r.Context(), s.store, unit); err != nil {
 		return err
 	}
 	s.requestPlatformCheck(r.Context(), p.ID)

@@ -19,6 +19,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/canvas"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers/kolibri"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 var platformTypes = []providerplatforms.ProviderType{
@@ -329,7 +330,7 @@ func (s *server) handlePlatformCreate(w http.ResponseWriter, r *http.Request) er
 		Type: in.Type, Name: in.Name, AccountID: account,
 		AccessKey: key, BaseURL: in.BaseURL, State: in.State, CreateUserID: &actor,
 	}
-	if err := s.store.CreatePlatform(r.Context(), &p); err != nil {
+	if err := rules.CreatePlatform(r.Context(), s.store, &p); err != nil {
 		return err
 	}
 	s.requestPlatformCheck(r.Context(), p.ID)
@@ -385,7 +386,9 @@ func (s *server) handlePlatformUpdate(w http.ResponseWriter, r *http.Request) er
 		}
 		changes["access_key"] = key
 	}
-	update := func() error { return s.store.UpdatePlatform(r.Context(), existing, in.BaseURL, changes, clearSignIn) }
+	update := func() error {
+		return rules.UpdatePlatform(r.Context(), s.store, existing, in.BaseURL, changes, clearSignIn)
+	}
 	if clearSignIn {
 		// Not while sign-in is being set up, which would save it again.
 		err = s.store.TryWithSignOnLock(r.Context(), existing.ID, update)

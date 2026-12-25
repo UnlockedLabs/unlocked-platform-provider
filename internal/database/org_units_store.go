@@ -38,41 +38,31 @@ func (db *DB) GetFacilityOrgUnits(ctx context.Context, provider uint, facility *
 	return rows, nil
 }
 
-// SaveFacilityOrgUnit refuses to move a facility whose residents already
-// have course access or enrollment requests on the platform: accounts can't
-// leave their unit (an Essential Education school can't be changed after an
-// account is created).
-func (db *DB) SaveFacilityOrgUnit(ctx context.Context, unit models.FacilityOrgUnit) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockScope(tx, unit.ProviderID, unit.FacilityID); err != nil {
-			return err
-		}
-		var current models.FacilityOrgUnit
-		err := tx.Where("provider_id=? AND facility_id=?", unit.ProviderID, unit.FacilityID).First(&current).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return newGetRecordsDBError(err, "school")
-		}
-		if err == nil && current.OrgUnitID != unit.OrgUnitID {
-			var used int64
-			if err := tx.Model(&models.CourseAssignment{}).Where("provider_id=? AND facility_id=?", unit.ProviderID, unit.FacilityID).Count(&used).Error; err != nil {
-				return newGetRecordsDBError(err, "course assignments")
-			}
-			if used == 0 {
-				if err := tx.Model(&models.EnrollmentRequest{}).Where("provider_id=? AND facility_id=?", unit.ProviderID, unit.FacilityID).Count(&used).Error; err != nil {
-					return newGetRecordsDBError(err, "enrollment requests")
-				}
-			}
-			if used > 0 {
-				return newBadRequestDBError(SchoolInUseError{School: current.OrgUnitID}, "facility's school is in use")
-			}
-		}
-		err = tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "provider_id"}, {Name: "facility_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"org_unit_id", "actor_id", "updated_at"}),
-		}).Create(&unit).Error
-		if err != nil {
-			return newUpdateDBError(err, "school")
-		}
-		return nil
-	})
+// FacilityOrgUnit is the facility's school at the platform, if one is saved.
+func (q *Queries) FacilityOrgUnit(provider, facility uint) (models.FacilityOrgUnit, bool, error) {
+	var unit models.FacilityOrgUnit
+	found, err := first(q.tx.Where("provider_id=? AND facility_id=?", provider, facility), &unit, "school")
+	return unit, found, err
+}
+
+// CountEnrollmentRequests counts the facility's enrollment requests on the
+// platform.
+func (q *Queries) CountEnrollmentRequests(provider, facility uint) (int64, error) {
+	var n int64
+	if err := q.tx.Model(&models.EnrollmentRequest{}).Where("provider_id=? AND facility_id=?", provider, facility).Count(&n).Error; err != nil {
+		return 0, newGetRecordsDBError(err, "enrollment requests")
+	}
+	return n, nil
+}
+
+// SaveFacilityOrgUnit saves the facility's school, replacing the one saved.
+func (q *Queries) SaveFacilityOrgUnit(unit models.FacilityOrgUnit) error {
+	err := q.tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "provider_id"}, {Name: "facility_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"org_unit_id", "actor_id", "updated_at"}),
+	}).Create(&unit).Error
+	if err != nil {
+		return newUpdateDBError(err, "school")
+	}
+	return nil
 }
