@@ -3,28 +3,24 @@ package database
 import (
 	"context"
 
-	"gorm.io/gorm"
-
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 )
 
-// currentAccessJoins and currentAccess are the condition, over
+// currentAccessJoins and currentAccessWhere are the condition, over
 // lms_course_assignments a, that the resident's assignment is approved,
 // active on both sides (or awaiting the first sign-in that creates it at the
-// platform), on an enabled allocation with an active seat, and within the
-// allocation's term and its subscription's dates on today at the facility.
+// platform), on an enabled allocation with an active seat. Whether it's
+// within the allocation's term and its agreement's dates is rules.TermOpen,
+// on the termColumns.
 const currentAccessJoins = "JOIN lms_course_policies cp ON cp.provider_id=a.provider_id AND cp.facility_id=a.facility_id AND cp.course_id=a.course_id AND cp.decision='approved' " +
 	"JOIN lms_allocations al ON al.provider_id=a.provider_id AND al.facility_id=a.facility_id AND al.enabled " +
 	"JOIN lms_seat_assignments ss ON ss.allocation_id=al.id AND ss.user_id=a.user_id AND ss.status='active' " +
 	"LEFT JOIN lms_subscriptions sub ON sub.id=al.subscription_id"
 
-const currentAccessWhere = "a.desired='active' AND a.observed IN ('active','awaiting_sign_in') AND " + termWhere
+const currentAccessWhere = "a.desired='active' AND a.observed IN ('active','awaiting_sign_in')"
 
-// termWhere is the condition that today falls in the allocation al's term and
-// its subscription sub's dates. Its four parameters are each today.
-const termWhere = "(al.starts_at IS NULL OR (al.starts_at<=? AND al.ends_at>?)) AND (al.subscription_id IS NULL OR (sub.id IS NOT NULL AND (sub.starts_at IS NULL OR sub.starts_at<=?) AND (sub.ends_at IS NULL OR sub.ends_at>?)))"
-
-func termArgs(today models.Date) []any { return []any{today, today, today, today} }
+// termColumns are models.Term over the allocation al and its agreement sub.
+const termColumns = "al.starts_at AS allocation_starts,al.ends_at AS allocation_ends,al.subscription_id,sub.id IS NOT NULL AS subscription_found,sub.starts_at AS subscription_starts,sub.ends_at AS subscription_ends"
 
 func (db *DB) GetLaunchConfigs(ctx context.Context) ([]models.LaunchConfig, error) {
 	rows := []models.LaunchConfig{}
@@ -69,29 +65,17 @@ func (db *DB) SaveLaunchConfig(ctx context.Context, config *models.LaunchConfig)
 	return nil
 }
 
-// residentCourseAssignments are a resident's current assignments at the
-// platform on today, the facility's day, by the rule My Learning lists by.
-func (db *DB) residentCourseAssignments(ctx context.Context, provider, facility, user uint, today models.Date) *gorm.DB {
-	return db.WithContext(ctx).Table("lms_course_assignments a").Joins(currentAccessJoins).
+// GetResidentCourses lists the resident's approved, seated courses at the
+// platform, with their terms, by the rule My Learning lists by.
+func (db *DB) GetResidentCourses(ctx context.Context, provider, facility, user uint) ([]models.ResidentCourse, error) {
+	rows := []models.ResidentCourse{}
+	err := db.WithContext(ctx).Table("lms_course_assignments a").Select("a.provider_id,a.course_id,a.enrollment_id,"+termColumns).
+		Joins(currentAccessJoins).
 		Joins("JOIN users u ON u.id=a.user_id AND u.deleted_at IS NULL AND u.deactivated_at IS NULL").
 		Where("a.provider_id=? AND a.facility_id=? AND a.user_id=?", provider, facility, user).
-		Where(currentAccessWhere, termArgs(today)...)
-}
-
-// ResidentHasCourse reports whether the resident has current, approved,
-// seated access to the course.
-func (db *DB) ResidentHasCourse(ctx context.Context, provider, facility, user uint, course string, today models.Date) (bool, error) {
-	var count int64
-	if err := db.residentCourseAssignments(ctx, provider, facility, user, today).Where("a.course_id=?", course).Count(&count).Error; err != nil {
-		return false, newGetRecordsDBError(err, "course assignments")
-	}
-	return count > 0, nil
-}
-
-func (db *DB) GetResidentCourses(ctx context.Context, provider, facility, user uint, today models.Date) ([]string, error) {
-	courses := []string{}
-	if err := db.residentCourseAssignments(ctx, provider, facility, user, today).Order("a.course_id").Pluck("a.course_id", &courses).Error; err != nil {
+		Where(currentAccessWhere).Order("a.course_id").Scan(&rows).Error
+	if err != nil {
 		return nil, newGetRecordsDBError(err, "course assignments")
 	}
-	return courses, nil
+	return rows, nil
 }

@@ -132,7 +132,7 @@ func (s *server) residentCourses(r *http.Request, provider uint) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetResidentCourses(r.Context(), provider, c.FacilityID, c.UserID, today)
+	return rules.ResidentCourses(r.Context(), s.store, provider, c.FacilityID, c.UserID, today)
 }
 
 // launchFresh is how long a course chosen in UnlockEd is remembered for the

@@ -537,7 +537,7 @@ func (s *server) handleMyLearning(w http.ResponseWriter, r *http.Request) error 
 	if e != nil {
 		return e
 	}
-	all, e := s.store.GetMyLearningCourses(ctx, c.UserID, c.FacilityID, today)
+	all, e := rules.MyLearningCourses(ctx, s.store, c.UserID, c.FacilityID, today)
 	if e != nil {
 		return e
 	}
@@ -630,7 +630,7 @@ func (s *server) approvedCatalog(ctx context.Context, facilityID uint, active ma
 	if e != nil {
 		return nil, e
 	}
-	all, e := s.store.GetApprovedCourses(ctx, facilityID, today)
+	all, e := rules.ApprovedCourses(ctx, s.store, facilityID, today)
 	if e != nil {
 		return nil, e
 	}

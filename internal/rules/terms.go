@@ -2,6 +2,7 @@ package rules
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
@@ -116,19 +117,82 @@ func checkResumeSeat(q *database.Queries, provider, facility, user uint) error {
 	if err != nil {
 		return err
 	}
-	if a.StartsAt != nil && !models.InTerm(a.StartsAt, a.EndsAt, today) {
-		return database.Refuse(database.ErrSeatOutsideTerm)
-	}
+	term := models.Term{AllocationStarts: a.StartsAt, AllocationEnds: a.EndsAt, SubscriptionID: a.SubscriptionID}
 	if a.SubscriptionID != nil {
 		sub, found, err := q.Subscription(*a.SubscriptionID)
 		if err != nil {
 			return err
 		}
-		if !found || !models.InTerm(sub.StartsAt, sub.EndsAt, today) {
-			return database.Refuse(database.ErrSeatOutsideTerm)
-		}
+		term.SubscriptionFound, term.SubscriptionStarts, term.SubscriptionEnds = found, sub.StartsAt, sub.EndsAt
+	}
+	if !TermOpen(term, today) {
+		return database.Refuse(database.ErrSeatOutsideTerm)
 	}
 	return nil
+}
+
+// TermOpen reports whether access through an allocation is current on
+// today, the facility's day: within the allocation's term, if it has one,
+// and its agreement's dates, if it has an agreement.
+func TermOpen(t models.Term, today models.Date) bool {
+	if t.AllocationStarts != nil && !models.InTerm(t.AllocationStarts, t.AllocationEnds, today) {
+		return false
+	}
+	return t.SubscriptionID == nil || t.SubscriptionFound && models.InTerm(t.SubscriptionStarts, t.SubscriptionEnds, today)
+}
+
+// MyLearningCourses lists the resident's current courses on today, the
+// facility's day.
+func MyLearningCourses(ctx context.Context, db *database.DB, user, facility uint, today models.Date) ([]models.ResidentCourse, error) {
+	rows, err := db.GetMyLearningCourses(ctx, user, facility)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(rows, func(r models.ResidentCourse) bool { return !TermOpen(r.Term, today) }), nil
+}
+
+// ResidentCourses lists the resident's current courses at the platform on
+// today, by the rule My Learning lists by.
+func ResidentCourses(ctx context.Context, db *database.DB, provider, facility, user uint, today models.Date) ([]string, error) {
+	rows, err := db.GetResidentCourses(ctx, provider, facility, user)
+	if err != nil {
+		return nil, err
+	}
+	courses := []string{}
+	for _, r := range rows {
+		if TermOpen(r.Term, today) {
+			courses = append(courses, r.CourseID)
+		}
+	}
+	return courses, nil
+}
+
+// ResidentHasCourse reports whether the resident has current, approved,
+// seated access to the course on today.
+func ResidentHasCourse(ctx context.Context, db *database.DB, provider, facility, user uint, course string, today models.Date) (bool, error) {
+	courses, err := ResidentCourses(ctx, db, provider, facility, user, today)
+	return slices.Contains(courses, course), err
+}
+
+// ApprovedCourses lists the courses approved at the institution on an
+// enabled allocation within its term and its agreement's dates on today,
+// the facility's day, each once.
+func ApprovedCourses(ctx context.Context, db *database.DB, facility uint, today models.Date) ([]models.ApprovedCourse, error) {
+	rows, err := db.GetApprovedCourses(ctx, facility)
+	if err != nil {
+		return nil, err
+	}
+	out := []models.ApprovedCourse{}
+	for _, r := range rows {
+		if !TermOpen(r.Term, today) {
+			continue
+		}
+		if n := len(out); n > 0 && out[n-1].ProviderID == r.ProviderID && out[n-1].CourseID == r.CourseID {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 // validateAllocation checks an allocation's seats and the term its policy

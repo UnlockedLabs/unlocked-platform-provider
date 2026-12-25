@@ -49,15 +49,15 @@ func (db *DB) GetInstitution(ctx context.Context, facility uint) (Institution, e
 	return out, nil
 }
 
-// GetMyLearningCourses lists the resident's current courses on today, the
-// facility's day, by the rule launch checks.
-func (db *DB) GetMyLearningCourses(ctx context.Context, user, facility uint, today models.Date) ([]models.ResidentCourse, error) {
+// GetMyLearningCourses lists the resident's approved, seated courses, with
+// their terms, by the rule launch checks.
+func (db *DB) GetMyLearningCourses(ctx context.Context, user, facility uint) ([]models.ResidentCourse, error) {
 	rows := []models.ResidentCourse{}
 	err := db.WithContext(ctx).Table("lms_course_assignments a").
-		Select("a.provider_id,a.course_id,a.enrollment_id,EXISTS(SELECT 1 FROM lms_launch_configs lc JOIN provider_user_mappings m ON m.provider_platform_id=lc.provider_id AND m.user_id=a.user_id AND m.deleted_at IS NULL WHERE lc.provider_id=a.provider_id) AS launch_ready").
+		Select("a.provider_id,a.course_id,a.enrollment_id,EXISTS(SELECT 1 FROM lms_launch_configs lc JOIN provider_user_mappings m ON m.provider_platform_id=lc.provider_id AND m.user_id=a.user_id AND m.deleted_at IS NULL WHERE lc.provider_id=a.provider_id) AS launch_ready,"+termColumns).
 		Joins(currentAccessJoins).
 		Where("a.user_id=? AND a.facility_id=?", user, facility).
-		Where(currentAccessWhere, termArgs(today)...).
+		Where(currentAccessWhere).
 		Order("a.provider_id,a.course_id").Scan(&rows).Error
 	if err != nil {
 		return nil, newGetRecordsDBError(err, "course assignments")
@@ -66,15 +66,13 @@ func (db *DB) GetMyLearningCourses(ctx context.Context, user, facility uint, tod
 }
 
 // GetApprovedCourses lists the courses approved at the institution on an
-// enabled allocation within its license and agreement terms on today, the
-// facility's day.
-func (db *DB) GetApprovedCourses(ctx context.Context, facility uint, today models.Date) ([]models.ApprovedCourse, error) {
+// enabled allocation, with the allocation's term.
+func (db *DB) GetApprovedCourses(ctx context.Context, facility uint) ([]models.ApprovedCourse, error) {
 	rows := []models.ApprovedCourse{}
-	err := db.WithContext(ctx).Table("lms_course_policies cp").Select("DISTINCT cp.provider_id,cp.course_id").
+	err := db.WithContext(ctx).Table("lms_course_policies cp").Select("cp.provider_id,cp.course_id,"+termColumns).
 		Joins("JOIN lms_allocations al ON al.provider_id=cp.provider_id AND al.facility_id=cp.facility_id AND al.enabled").
 		Joins("LEFT JOIN lms_subscriptions sub ON sub.id=al.subscription_id").
 		Where("cp.facility_id=? AND cp.decision='approved'", facility).
-		Where(termWhere, termArgs(today)...).
 		Order("cp.provider_id,cp.course_id").Scan(&rows).Error
 	if err != nil {
 		return nil, newGetRecordsDBError(err, "course decisions")

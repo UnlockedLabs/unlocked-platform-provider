@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -35,13 +36,26 @@ func TestAgreementEndsOnTheFacilitysOwnDay(t *testing.T) {
 	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
 		t.Fatalf("enrollment refused while the agreement runs at the facility: %d %s", code, msg)
 	}
+	f.approve("6")
+	// My Learning lists course 5 and offers course 6 while the term runs.
+	learning := func() (courses, available int) {
+		var out struct {
+			Courses   []map[string]any `json:"courses"`
+			Available []map[string]any `json:"available_courses"`
+		}
+		_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/my-learning", nil), &out)
+		return len(out.Courses), len(out.Available)
+	}
+	if c, a := learning(); c != 1 || a != 1 {
+		t.Fatalf("My Learning while the agreement runs: %d courses, %d available", c, a)
+	}
 	store := database.NewDB(f.db, nil)
 	hasCourse := func() (bool, error) {
 		today, err := rules.FacilityToday(context.Background(), store, 1)
 		if err != nil {
 			return false, err
 		}
-		return store.ResidentHasCourse(context.Background(), 1, 1, 101, "5", today)
+		return rules.ResidentHasCourse(context.Background(), store, 1, 1, 101, "5", today)
 	}
 	has, err := hasCourse()
 	if err != nil || !has {
@@ -54,6 +68,9 @@ func TestAgreementEndsOnTheFacilitysOwnDay(t *testing.T) {
 		"The configured agreement term is not active")
 	if has, err := hasCourse(); err != nil || has {
 		t.Fatalf("launch allowed on the agreement's end date: %v %v", has, err)
+	}
+	if c, a := learning(); c != 0 || a != 0 {
+		t.Fatalf("My Learning on the agreement's end date: %d courses, %d available", c, a)
 	}
 }
 

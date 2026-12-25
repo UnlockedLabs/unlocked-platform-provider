@@ -303,13 +303,25 @@ type ResidentCourse struct {
 	CourseID     string
 	EnrollmentID string
 	LaunchReady  bool
+	Term
 }
 
-// ApprovedCourse is a course approved at an institution whose allocation is
-// enabled and within its terms.
+// ApprovedCourse is a course approved at an institution on an enabled
+// allocation.
 type ApprovedCourse struct {
 	ProviderID uint
 	CourseID   string
+	Term
+}
+
+// Term is the term of the allocation access comes through and the dates of
+// its agreement, if it has one, which decide whether the access is current
+// on a day (rules.TermOpen).
+type Term struct {
+	AllocationStarts, AllocationEnds     *Date
+	SubscriptionID                       *uint
+	SubscriptionFound                    bool
+	SubscriptionStarts, SubscriptionEnds *Date
 }
 
 // NonResidentAccount is a platform account staff marked as not a resident's,

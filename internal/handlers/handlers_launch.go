@@ -95,7 +95,7 @@ func (s *server) residentHasCourse(r *http.Request, provider uint, course string
 	if err != nil {
 		return false, err
 	}
-	return s.store.ResidentHasCourse(r.Context(), provider, c.FacilityID, c.UserID, course, today)
+	return rules.ResidentHasCourse(r.Context(), s.store, provider, c.FacilityID, c.UserID, course, today)
 }
 
 // handleLaunch redirects the resident to the course in the LMS. Only the
