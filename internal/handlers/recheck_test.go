@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"context"
+	"slices"
 	"testing"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
@@ -164,5 +166,26 @@ func TestSweepKeepsAnApprovalSavedMeanwhile(t *testing.T) {
 	}
 	if f.count("lms_course_policies", "course_id='7' AND decision='withdrawn'") != 1 || f.count("lms_course_operations", "course_id='7' AND action='suspend'") != 1 {
 		t.Fatal("an undecided course wasn't withdrawn")
+	}
+}
+
+// TestResumesAndRoleMovesGoFirst: a resume and a role move queued after a
+// withdrawal run before it, since they give residents access.
+func TestResumesAndRoleMovesGoFirst(t *testing.T) {
+	f := newFixture(t)
+	for _, op := range []string{"suspend", "resume", "move_role"} {
+		coreExec(t, f.owner, "INSERT INTO provider.lms_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,status,actor_id) VALUES ($1,1,1,'5',101,$1,1,'pending',9)", op)
+	}
+	db := database.NewDB(f.db, nil)
+	var order []string
+	for range 3 {
+		o, claimed, err := rules.ClaimOperation(context.Background(), db)
+		if err != nil || !claimed {
+			t.Fatal(claimed, err)
+		}
+		order = append(order, o.Action)
+	}
+	if !slices.Equal(order, []string{"resume", "move_role", "suspend"}) {
+		t.Fatalf("claimed in order %v", order)
 	}
 }

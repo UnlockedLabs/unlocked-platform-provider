@@ -43,6 +43,12 @@ func (db *DB) InSubscriptions(ctx context.Context, fn func(q *Queries) error) er
 	})
 }
 
+// InTx runs fn in one transaction, for changes that need no lock beyond
+// the rows they read for update.
+func (db *DB) InTx(ctx context.Context, fn func(q *Queries) error) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return fn(&Queries{tx: tx}) })
+}
+
 // Read is Queries with no transaction, for checks made before one.
 func (db *DB) Read(ctx context.Context) *Queries {
 	return &Queries{tx: db.WithContext(ctx)}

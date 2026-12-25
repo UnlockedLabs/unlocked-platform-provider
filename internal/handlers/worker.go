@@ -106,7 +106,7 @@ func (w *Worker) Sweep(ctx context.Context) {
 	if every <= 0 {
 		every = DefaultWithdrawnRecheck
 	}
-	if err := w.s.store.RequeueWithdrawnCourseSuspensions(ctx, time.Now().Add(-every)); err != nil {
+	if err := rules.RecheckWithdrawnCourses(ctx, w.s.store, time.Now().Add(-every)); err != nil {
 		slog.Warn("sweep could not re-check withdrawn courses", "error", err)
 	}
 }
@@ -116,7 +116,7 @@ func (w *Worker) ProcessOne(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	o, claimed, err := w.s.store.ClaimCourseOperation(ctx)
+	o, claimed, err := rules.ClaimOperation(ctx, w.s.store)
 	if err != nil {
 		slog.Warn("worker could not claim an operation", "error", err)
 	}
@@ -135,7 +135,7 @@ func (w *Worker) ProcessOne(ctx context.Context) bool {
 	// The platform's refusal stands until someone changes the account, so
 	// the operation fails once and waits for staff.
 	retry := !errors.Is(e, providers.ErrPlatformRefusedWithdrawal)
-	if err := w.s.store.FinishCourseOperation(ctx, o, status, message, unresolved, retry); err != nil {
+	if err := rules.FinishOperation(ctx, w.s.store, o, status, message, unresolved, retry); err != nil {
 		slog.Error("worker could not record an operation's outcome", "operation_id", o.ID, "status", status, "error", err)
 	}
 	return true
@@ -314,7 +314,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 		}
 	}
 	if signIn && o.Action == "suspend" {
-		if e := w.s.store.EndAwaitingSignIn(ctx, o, unchecked); e != nil {
+		if e := rules.EndAwaitingSignIn(ctx, w.s.store, o, unchecked); e != nil {
 			return unresolved, e
 		}
 	}
@@ -479,7 +479,7 @@ func (w *Worker) deactivateInstead(ctx context.Context, o models.CourseOperation
 			others = append(others, r.CourseID)
 		}
 	}
-	keep, e := w.s.store.ResidentKeepsOtherAccess(ctx, o, user, others)
+	keep, e := rules.ResidentKeepsOtherAccess(ctx, w.s.store, o, user, others)
 	if e != nil {
 		return providers.Enrollment{}, e
 	}

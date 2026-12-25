@@ -33,26 +33,12 @@ func (db *DB) GetPlatformsWithVerifiedRestrictions(ctx context.Context) ([]uint,
 	return providerIDs, nil
 }
 
-// MarkRestrictionsChanged sets the platform's restrictions verified before
-// read back to needing attention, with msg, and records each in its history.
-func (db *DB) MarkRestrictionsChanged(ctx context.Context, provider uint, read time.Time, msg string) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var stale []models.ResidentPolicy
-		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("status='verified' AND verified_at < ? AND allocation_id IN (SELECT id FROM lms_allocations WHERE provider_id=?)", read, provider).Find(&stale).Error; e != nil {
-			return newGetRecordsDBError(e, "resident restrictions")
-		}
-		for _, p := range stale {
-			p.Status = "needs_attention"
-			p.VerifiedAt = nil
-			p.Message = msg
-			p.UpdatedAt = time.Now()
-			if e := tx.Save(&p).Error; e != nil {
-				return newUpdateDBError(e, "resident restrictions")
-			}
-			if e := recordPolicyEvent(tx, p); e != nil {
-				return e
-			}
-		}
-		return nil
-	})
+// VerifiedPoliciesBefore locks and returns the platform's restrictions
+// verified before read.
+func (q *Queries) VerifiedPoliciesBefore(provider uint, read time.Time) ([]models.ResidentPolicy, error) {
+	var rows []models.ResidentPolicy
+	if e := q.tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("status='verified' AND verified_at < ? AND allocation_id IN (SELECT id FROM lms_allocations WHERE provider_id=?)", read, provider).Find(&rows).Error; e != nil {
+		return nil, newGetRecordsDBError(e, "resident restrictions")
+	}
+	return rows, nil
 }

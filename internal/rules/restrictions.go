@@ -120,3 +120,25 @@ func CheckResidentRestrictions(ctx context.Context, db *database.DB, provider, f
 	}
 	return nil
 }
+
+// MarkRestrictionsChanged sets the platform's restrictions verified before
+// read back to needing attention, with msg, which pauses enrollment and
+// launch until they're applied again.
+func MarkRestrictionsChanged(ctx context.Context, db *database.DB, provider uint, read time.Time, msg string) error {
+	return db.InTx(ctx, func(q *database.Queries) error {
+		stale, err := q.VerifiedPoliciesBefore(provider, read)
+		if err != nil {
+			return err
+		}
+		for _, p := range stale {
+			p.Status = "needs_attention"
+			p.VerifiedAt = nil
+			p.Message = msg
+			p.UpdatedAt = time.Now()
+			if err := q.SaveResidentPolicy(&p); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

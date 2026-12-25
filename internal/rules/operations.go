@@ -3,6 +3,7 @@ package rules
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
@@ -205,5 +206,96 @@ func ResumeAwaitingSignIn(ctx context.Context, db *database.DB, o models.CourseO
 			return err
 		}
 		return q.AddEvent(models.CourseEvent{ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: o.UserID, ActorID: o.ActorID, Action: "resumed_awaiting_sign_in"})
+	})
+}
+
+// OperationAttempts is how many times the worker tries an operation before
+// leaving it failed for staff to retry.
+const OperationAttempts = 5
+
+// operationOrder runs resumes and role moves first, as they give residents
+// access, then other new work, and the sweep's re-checks of withdrawn
+// courses last, so a backlog of them never holds up a resident's access.
+var operationOrder = database.ClaimOrder{MaxAttempts: OperationAttempts, First: []string{"resume", "move_role"}, RechecksLast: true}
+
+// ClaimOperation claims the next operation due, pending or failed with
+// retries left. claimed is false when none is due.
+func ClaimOperation(ctx context.Context, db *database.DB) (models.CourseOperation, bool, error) {
+	return db.ClaimCourseOperation(ctx, operationOrder)
+}
+
+// FinishOperation records a running operation's outcome. A failure is
+// tried again after a minute per attempt made, unless retry is false: then
+// its remaining attempts are spent and it waits for staff.
+func FinishOperation(ctx context.Context, db *database.DB, o models.CourseOperation, status, message string, unresolved int, retry bool) error {
+	attempts := o.Attempts
+	if !retry {
+		attempts = max(attempts, OperationAttempts)
+	}
+	return db.FinishCourseOperation(ctx, o.ID, database.Outcome{
+		Status: status, Message: message, Unresolved: unresolved,
+		NextAt: time.Now().Add(time.Duration(o.Attempts) * time.Minute), Attempts: attempts,
+	})
+}
+
+// RecheckWithdrawnCourses queues again, as a re-check, each withdrawn
+// course's suspension at its current revision last finished before before,
+// so enrollments made at the platform since are found. One that failed with
+// no retries left is queued again too: it still closes the enrollments it
+// can. Older revisions' suspensions are left alone: the current one covers
+// the course.
+func RecheckWithdrawnCourses(ctx context.Context, db *database.DB, before time.Time) error {
+	q := db.Read(ctx)
+	ops, err := q.WithdrawnCourseSuspensions(before)
+	if err != nil {
+		return err
+	}
+	for _, o := range ops {
+		if o.Status == "confirmed" || o.Status == "failed" && o.Attempts >= OperationAttempts {
+			if err := q.RequeueRecheck(o); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ResidentKeepsOtherAccess reports whether switching the resident's
+// platform account off would take more than the operation's course: one of
+// courses, those the account still has, is approved at the facility, or
+// another of the resident's courses on the platform is still wanted, such
+// as one awaiting their sign-in.
+func ResidentKeepsOtherAccess(ctx context.Context, db *database.DB, o models.CourseOperation, user uint, courses []string) (bool, error) {
+	q := db.Read(ctx)
+	if len(courses) > 0 {
+		n, err := q.CountApprovedCourses(o.ProviderID, o.FacilityID, courses, o.CourseID)
+		if err != nil || n > 0 {
+			return n > 0, err
+		}
+	}
+	n, err := q.CountWantedAssignments(o.ProviderID, user, o.CourseID)
+	return n > 0, err
+}
+
+// EndAwaitingSignIn records a suspension's assignments still awaiting first
+// sign-in as inactive, except those of unchecked residents: never created at
+// the platform, since the resident hasn't signed in.
+func EndAwaitingSignIn(ctx context.Context, db *database.DB, o models.CourseOperation, unchecked []uint) error {
+	return db.InScope(ctx, o.ProviderID, o.FacilityID, func(q *database.Queries) error {
+		sel := database.AssignmentSel{Provider: o.ProviderID, Facility: o.FacilityID, User: o.UserID, Course: o.CourseID, Desired: "inactive", Observed: database.ObservedAwaitingSignIn}
+		rows, err := q.Assignments(sel)
+		if err != nil {
+			return err
+		}
+		sel.EnrollmentIDs = []string{}
+		for _, a := range rows {
+			if !slices.Contains(unchecked, a.UserID) {
+				sel.EnrollmentIDs = append(sel.EnrollmentIDs, a.EnrollmentID)
+			}
+		}
+		if len(sel.EnrollmentIDs) == 0 {
+			return nil
+		}
+		return q.SetAssignments(sel, "", "inactive")
 	})
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // recheckRestrictions reads, without writing, the platform-wide restriction
@@ -39,7 +40,7 @@ func (s *server) recheckRestrictions(ctx context.Context) {
 			continue
 		}
 		msg := "These settings were changed on the platform after restrictions were verified: " + strings.Join(changed, "; ") + ". Apply resident restrictions again. New enrollment and launch are blocked."
-		err = s.store.MarkRestrictionsChanged(ctx, id, read, msg)
+		err = rules.MarkRestrictionsChanged(ctx, s.store, id, read, msg)
 		if err != nil {
 			slog.Warn("restriction recheck: record", "provider_id", id, "error", err)
 			continue
