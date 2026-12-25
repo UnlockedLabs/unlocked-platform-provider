@@ -492,6 +492,27 @@ func TestEndAccessKeepsAnAccountAnotherFacilityStillUses(t *testing.T) {
 	}
 }
 
+// TestEndAccessKeepsAnAccountAnotherFacilityIsWaitingOn checks that an
+// account isn't switched off while another facility's course on it still
+// waits for the resident's sign-in: that course isn't on the account yet.
+func TestEndAccessKeepsAnAccountAnotherFacilityIsWaitingOn(t *testing.T) {
+	f, lms := signInFixture(t)
+	lms.ops = append(lms.ops, providers.OpDeactivateStudent)
+	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
+	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
+	account := lms.signIn("k-101", "GED_ACADEMY")
+	f.worker().Sweep(context.Background())
+	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (2,2,'WORK_ESSENTIALS',101,'WORK_ESSENTIALS:awaiting-sign-in:101','active',$1,now())`, database.ObservedAwaitingSignIn)
+
+	f.ok(warden, "POST", "/api/platform-provider/providers/2/residents/101/end-access", map[string]any{})
+	if lms.inactive[account] {
+		t.Fatal("switched off an account facility 2 is waiting on")
+	}
+	if lms.has(account, "GED_ACADEMY") {
+		t.Fatal(lms.products[account])
+	}
+}
+
 // TestEndAccessSaysWhyEssentialEducationKeepsTheCourse checks that when
 // another facility's course on the account is one only a sign-in can add,
 // so Essential Education won't remove this facility's course on its own and

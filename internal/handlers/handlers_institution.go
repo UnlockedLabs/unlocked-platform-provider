@@ -421,11 +421,11 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 		// Where the platform can switch the account off, that's one change
 		// instead of one per course (Essential Education can refuse to
 		// remove a course one at a time; see essentialed.Deactivate). Not
-		// while another facility still wants a course on the account.
+		// while another facility still wants a course on the account, even
+		// one still waiting on the resident's sign-in.
 		active := func(r providers.Enrollment) bool { return r.State != "inactive" }
-		wanted := func(r providers.Enrollment) bool { return active(r) && elsewhere[r.ID] }
 		switchesOff := signIn && providers.Supports(conn, providers.OpDeactivateStudent)
-		if switchesOff && slices.ContainsFunc(rows, active) && !slices.ContainsFunc(rows, wanted) {
+		if switchesOff && len(elsewhere) == 0 && slices.ContainsFunc(rows, active) {
 			result, e := conn.DeactivateStudent(ctx, providers.StudentRef{StudentID: account.ExternalUserID})
 			if e != nil || !result.Confirmed {
 				if e != nil {
