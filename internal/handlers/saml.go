@@ -173,13 +173,11 @@ func (d spDirectory) GetServiceProvider(r *http.Request, entityID string) (*saml
 	}
 	yes := true
 	// A platform whose signing certificate is known must sign its requests,
-	// with a certificate that hasn't expired.
+	// with a certificate that hasn't expired. Once all have, it has no keys
+	// and its requests are refused, but launches from UnlockEd still work.
 	var signed *bool
 	keys := spKeyDescriptors(sp, time.Now())
 	if sp.SigningCertificates != "" {
-		if len(keys) == 0 {
-			return nil, errors.New(sp.EntityID + "'s signing certificates have expired")
-		}
 		signed = &yes
 	}
 	return &saml.EntityDescriptor{

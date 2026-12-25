@@ -354,6 +354,13 @@ func TestCanvasSAMLSignIn(t *testing.T) {
 		t.Fatal("moved again:", moves)
 	}
 
+	// Once Canvas's signing certificates have all expired, Canvas's own
+	// sign-ins are refused but launches from UnlockEd still work.
+	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET signing_certificates=$1 WHERE provider_id=1`, base64.StdEncoding.EncodeToString(expiredCertificate(t)))
+	if rec := f.raw(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch"); rec.Code != http.StatusOK {
+		t.Fatalf("expired certificates: %d %s", rec.Code, rec.Body)
+	}
+
 	// An old link gives Resident Two the same Canvas account: neither is
 	// signed in as it until staff fix the links.
 	coreExec(t, f.owner, `INSERT INTO provider.provider_user_mappings(user_id,provider_platform_id,external_user_id,external_username,external_login_id) VALUES (102,1,'500','residenttwo','600')`)
