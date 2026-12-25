@@ -41,6 +41,14 @@ func (f *enrollmentCanvas) handle(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	q := r.URL.Query()
 	listed := func(state string) bool {
+		if states := q["state[]"]; len(states) > 0 {
+			for _, s := range states {
+				if s == state {
+					return true
+				}
+			}
+			return false
+		}
 		return state == "active" || state == "invited" || state == "inactive"
 	}
 	if r.Method != "GET" {
@@ -57,7 +65,7 @@ func (f *enrollmentCanvas) handle(w http.ResponseWriter, r *http.Request) {
 			if !listed(row.State) || (q.Get("user_id") != "" && q.Get("user_id") != itoa(row.User)) || (q.Get("type[]") != "" && q.Get("type[]") != row.Type) {
 				continue
 			}
-			out = append(out, map[string]any{"id": row.ID, "user_id": row.User, "course_id": 5, "enrollment_state": row.State, "type": row.Type})
+			out = append(out, map[string]any{"id": row.ID, "user_id": row.User, "course_id": 5, "enrollment_state": row.State, "type": row.Type, "course_section_id": row.Section})
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/accounts/1/enrollments/"):
@@ -309,6 +317,19 @@ func TestReplacementKeepsTheSection(t *testing.T) {
 	f, c = newEnrollmentCanvas(t, canvasRow{ID: 11, User: 2, Role: 3, Type: "StudentEnrollment", State: "invited", Section: 7})
 	if _, err := c.EnrollResident(context.Background(), "5", "2", "19"); err != nil || enrolled(f).Section != 7 {
 		t.Fatalf("invited: %v %+v", err, f.rows)
+	}
+	// A retried enrollment no longer lists the enrollment its first try
+	// concluded, or the invitation it removed, before the create failed.
+	for _, state := range []string{"active", "invited"} {
+		f, c = newEnrollmentCanvas(t, canvasRow{ID: 11, User: 2, Role: 3, Type: "StudentEnrollment", State: state, Section: 7})
+		f.failCreate = true
+		if _, err := c.EnrollResident(context.Background(), "5", "2", "19"); err == nil {
+			t.Fatal("failed create reported success")
+		}
+		f.failCreate = false
+		if _, err := c.EnrollResident(context.Background(), "5", "2", "19"); err != nil || enrolled(f).Section != 7 {
+			t.Fatalf("retried %s: %v %+v", state, err, f.rows)
+		}
 	}
 	f, c = newEnrollmentCanvas(t)
 	if _, err := c.EnrollResident(context.Background(), "5", "2", "19"); err != nil || enrolled(f).Section != 0 {

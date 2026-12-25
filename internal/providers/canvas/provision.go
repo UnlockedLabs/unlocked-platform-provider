@@ -149,6 +149,12 @@ func (c *Client) enroll(ctx context.Context, course, user, role, section string)
 		if section, e = c.replaceInvitation(ctx, course, match.ID, user); e != nil {
 			return Enrollment{}, e
 		}
+	} else if section == "" && role != "" {
+		// A retry after a conversion or a replaced invitation no longer
+		// lists the enrollment it replaces.
+		if section, e = c.replacedSection(ctx, course, user); e != nil {
+			return Enrollment{}, e
+		}
 	}
 	values := url.Values{"enrollment[user_id]": {user}, "enrollment[type]": {"StudentEnrollment"}, "enrollment[enrollment_state]": {"active"}, "enrollment[notify]": {"false"}}
 	if role != "" {
@@ -183,6 +189,39 @@ func (c *Client) enroll(ctx context.Context, course, user, role, section string)
 		}
 	}
 	return Enrollment{}, errors.New("Canvas enrollment is not active")
+}
+
+// replacedSection is the section of user's latest concluded or deleted
+// student enrollment in course: the one a conversion concluded or the
+// invitation it replaced, if an earlier try got that far. It's empty when
+// they have none.
+func (c *Client) replacedSection(ctx context.Context, course, user string) (string, error) {
+	raw, code, e := c.requestJSON(ctx, "GET", "/api/v1/courses/"+course+"/enrollments?user_id="+user+"&type[]=StudentEnrollment&state[]=completed&state[]=deleted&per_page=100", nil)
+	var rows []struct {
+		ID      json.Number `json:"id"`
+		UserID  json.Number `json:"user_id"`
+		Section json.Number `json:"course_section_id"`
+	}
+	if e != nil || code != 200 || json.Unmarshal(raw, &rows) != nil {
+		return "", errors.New("resident's earlier enrollments could not be read")
+	}
+	latest, section := int64(0), ""
+	for _, r := range rows {
+		if r.UserID.String() != user {
+			return "", errors.New("invalid enrollment identity")
+		}
+		id, err := r.ID.Int64()
+		if err != nil {
+			return "", errors.New("resident's earlier enrollments could not be read")
+		}
+		if id > latest {
+			latest, section = id, r.Section.String()
+		}
+	}
+	if !numeric.MatchString(section) {
+		section = ""
+	}
+	return section, nil
 }
 
 // replaceInvitation removes user's pending invitation to course so they can
