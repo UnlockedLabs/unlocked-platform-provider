@@ -3,11 +3,14 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
+	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
 // linkingLMS is the fake with accounts staff may link by hand: "staff" is
@@ -217,5 +220,43 @@ func TestKeepingOneLinkOfAnAccountSharedAcrossFacilities(t *testing.T) {
 	<-done
 	if f.count("provider_user_mappings", "external_user_id='950' AND deleted_at IS NULL") != 1 || f.count("provider_user_mappings", "user_id=102 AND deleted_at IS NULL") != 1 {
 		t.Fatal("shared account not left with facility 1's resident")
+	}
+}
+
+// TestLinkWhileRestrictionsAreOnMovesTheAccountsEnrollments checks an
+// account linked after enforcement is on has its enrollments in approved
+// courses recorded, as turning enforcement on records existing ones, and
+// moved to the resident role; its resident can't open courses until then.
+func TestLinkWhileRestrictionsAreOnMovesTheAccountsEnrollments(t *testing.T) {
+	f := newFixture(t)
+	f.lms.wrapped = &linkingLMS{fakeLMS: f.lms}
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	if err := f.db.Create(&models.CourseSetting{ProviderID: 1, FacilityID: 1, Enabled: true, ActorID: 8}).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "900", "5", "active"), providersEnrollment("e6", "900", "6", "active")}
+	f.lms.roles["e1"] = "student"
+	f.ok(warden, "PUT", accounts+"900/link", map[string]any{"user_id": 102})
+
+	var rows []models.CourseAssignment
+	f.db.Where("user_id=102").Find(&rows)
+	if len(rows) != 1 || rows[0].EnrollmentID != "e1" || rows[0].Desired != "active" || rows[0].Observed != "active" {
+		t.Fatalf("linked account's enrollments not recorded: %+v", rows)
+	}
+	store := database.NewDB(f.db, nil)
+	blocked := func() bool {
+		return errors.Is(rules.CheckResidentRestrictions(context.Background(), store, 1, 1, 102), database.ErrRoleMovePending)
+	}
+	if f.count("lms_course_operations", "action='move_role' AND user_id=102 AND course_id='5' AND status='pending'") != 1 || !blocked() {
+		t.Fatal("move to the resident role not queued with the link")
+	}
+	f.drain()
+	if f.count("lms_course_operations", "action='move_role' AND user_id=102 AND status='confirmed'") != 1 || blocked() {
+		t.Fatal("move not made")
+	}
+	f.db.Where("user_id=102").Find(&rows)
+	if len(rows) != 1 || f.lms.roles[rows[0].EnrollmentID] == "student" {
+		t.Fatalf("enrollment left under the unrestricted role: %+v %v", rows, f.lms.roles)
 	}
 }

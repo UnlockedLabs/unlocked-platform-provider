@@ -58,7 +58,7 @@ func UnmarkNotResident(ctx context.Context, db *database.DB, provider, facility 
 // for the account they had: reactivating one would give the course back to
 // that account, so enrolling them again starts a new enrollment for the
 // account they have now.
-func LinkUnmatchedAccount(ctx context.Context, db *database.DB, facility uint, m *models.UserMapping) error {
+func LinkUnmatchedAccount(ctx context.Context, db *database.DB, facility uint, m *models.UserMapping, enrollments map[string][]ReviewedEnrollment) error {
 	provider := m.ProviderPlatformID
 	return db.InScope(ctx, provider, facility, func(q *database.Queries) error {
 		if _, found, err := q.ActiveResident(m.UserID, facility); err != nil {
@@ -107,8 +107,10 @@ func LinkUnmatchedAccount(ctx context.Context, db *database.DB, facility uint, m
 				return err
 			}
 		}
-		_, err = q.UnmarkNotResident(provider, m.ExternalUserID)
-		return err
+		if _, err := q.UnmarkNotResident(provider, m.ExternalUserID); err != nil {
+			return err
+		}
+		return recordLinkedEnrollments(q, m, facility, enrollments)
 	})
 }
 

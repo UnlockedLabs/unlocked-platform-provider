@@ -410,7 +410,7 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 	var failed error
 	if found {
 		ended.Account = account.ExternalUserID
-		rows, e := residentEnrollments(ctx, conn, options, account.ExternalUserID)
+		rows, e := residentEnrollments(ctx, conn, options, account.ExternalUserID, "LMS enrollments could not be listed; the seat remains assigned")
 		if e != nil {
 			return "", e
 		}
@@ -481,24 +481,24 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 
 // residentEnrollments lists the account's enrollments in every course on the
 // platform: from the account itself where the connector can, otherwise by
-// reading each course.
-func residentEnrollments(ctx context.Context, conn providers.Connector, options providers.ProviderOptions, account string) ([]providers.Enrollment, error) {
+// reading each course. failed is the message if the platform can't be read.
+func residentEnrollments(ctx context.Context, conn providers.Connector, options providers.ProviderOptions, account, failed string) ([]providers.Enrollment, error) {
 	if l, ok := conn.(providers.StudentEnrollmentLister); ok {
 		rows, e := l.StudentEnrollments(ctx, account)
 		if e != nil {
-			return nil, providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
+			return nil, providerFailed(providers.OpListEnrollments, e, failed)
 		}
 		return rows, nil
 	}
 	courses, e := conn.ListCourses(ctx, providers.CourseQuery{Options: options})
 	if e != nil {
-		return nil, providerFailed(providers.OpListCourses, e, "LMS courses could not be listed; the seat remains assigned")
+		return nil, providerFailed(providers.OpListCourses, e, failed)
 	}
 	var rows []providers.Enrollment
 	for _, course := range courses {
 		list, e := conn.ListEnrollments(ctx, providers.EnrollmentQuery{CourseID: course.ID, Options: options})
 		if e != nil {
-			return nil, providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
+			return nil, providerFailed(providers.OpListEnrollments, e, failed)
 		}
 		for _, row := range list {
 			if row.StudentID == account {

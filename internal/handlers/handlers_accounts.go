@@ -98,6 +98,8 @@ func (s *server) reviewedAccount(r *http.Request) (models.Platform, uint, *ident
 
 // handleLinkAccount links an unmatched platform account to a resident at
 // the facility, once the platform confirms it's a student's with one login.
+// Its enrollments are read first, for the link to record while enforcement
+// is on.
 func (s *server) handleLinkAccount(w http.ResponseWriter, r *http.Request) error {
 	p, f, claims, account, e := s.reviewedAccount(r)
 	if e != nil {
@@ -118,6 +120,10 @@ func (s *server) handleLinkAccount(w http.ResponseWriter, r *http.Request) error
 		return fail("This platform's accounts can't be linked by hand. A resident's account is linked when they first sign in to the platform.")
 	}
 	ctx := r.Context()
+	options, e := s.facilityOptions(ctx, p, c, f)
+	if e != nil {
+		return e
+	}
 	e = s.store.WithResidentLock(ctx, p.ID, in.UserID, func() error {
 		acct, e := linker.CheckLinkableAccount(ctx, account)
 		if errors.Is(e, providers.ErrStaffEnrollment) {
@@ -126,10 +132,18 @@ func (s *server) handleLinkAccount(w http.ResponseWriter, r *http.Request) error
 		if e != nil {
 			return providerFailed(providers.OpListEnrollments, e, "The platform account could not be checked")
 		}
+		rows, e := residentEnrollments(ctx, c, options, account, "The platform account's enrollments could not be read, so it wasn't linked")
+		if e != nil {
+			return e
+		}
+		enrollments := map[string][]rules.ReviewedEnrollment{}
+		for _, row := range rows {
+			enrollments[row.CourseID] = append(enrollments[row.CourseID], rules.ReviewedEnrollment{ID: row.ID, StudentID: row.StudentID, State: row.State})
+		}
 		actor := claims.UserID
 		login := acct.LoginID
 		m := models.UserMapping{ProviderPlatformID: p.ID, UserID: in.UserID, ExternalUserID: account, ExternalUsername: acct.LoginName, ExternalLoginID: &login, CreateUserID: &actor}
-		return rules.LinkUnmatchedAccount(ctx, s.store, f, &m)
+		return rules.LinkUnmatchedAccount(ctx, s.store, f, &m, enrollments)
 	})
 	if e != nil {
 		return e

@@ -3,6 +3,8 @@ package rules
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/database"
@@ -185,6 +187,69 @@ func closeUnmovedEnrollment(q *database.Queries, o models.CourseOperation, actor
 	return q.CreateOperation(&models.CourseOperation{Key: fmt.Sprintf("%s%d/%d", database.UnmovedKeyPrefix, o.UserID, time.Now().UnixNano()), ProviderID: o.ProviderID, FacilityID: o.FacilityID, CourseID: o.CourseID, UserID: o.UserID, Action: "suspend", Revision: p.Revision, ActorID: actor, Status: "pending", NextAt: time.Now()})
 }
 
+// recordEnrollment records a resident's enrollment made at the platform
+// outside UnlockEd, unless it's recorded already, and reports whether it's
+// a new active one, which a verified restriction role doesn't reach until
+// it's moved to it.
+func recordEnrollment(q *database.Queries, provider, facility, user uint, course string, e ReviewedEnrollment) (bool, error) {
+	desired := "inactive"
+	if e.State == "active" {
+		desired = "active"
+	}
+	a := models.CourseAssignment{ProviderID: provider, FacilityID: facility, CourseID: course, UserID: user, EnrollmentID: e.ID, Desired: desired, Observed: e.State, UpdatedAt: time.Now()}
+	if err := q.AddAssignment(&a); err != nil {
+		return false, err
+	}
+	return a.ID != 0 && desired == "active", nil
+}
+
+// recordLinkedEnrollments records, while enforcement is on, the enrollments
+// in approved courses of an account just linked to the resident, as turning
+// enforcement on records existing ones, and queues moving the active ones
+// to the restriction role, if it's verified. enrollments are the account's,
+// keyed by course, read from the platform before the link.
+func recordLinkedEnrollments(q *database.Queries, m *models.UserMapping, facility uint, enrollments map[string][]ReviewedEnrollment) error {
+	provider := m.ProviderPlatformID
+	setting, err := q.CourseSetting(provider, facility)
+	if err != nil || !setting.Enabled {
+		return err
+	}
+	var recorded []string
+	for _, course := range slices.Sorted(maps.Keys(enrollments)) {
+		p, found, err := q.CoursePolicy(provider, facility, course, false)
+		if err != nil {
+			return err
+		}
+		if !found || p.Decision != "approved" {
+			continue
+		}
+		for _, e := range enrollments[course] {
+			if e.StudentID != m.ExternalUserID {
+				continue
+			}
+			moves, err := recordEnrollment(q, provider, facility, m.UserID, course, e)
+			if err != nil {
+				return err
+			}
+			if moves {
+				recorded = append(recorded, e.ID)
+			}
+		}
+	}
+	policy, found, err := q.ResidentPolicyAt(provider, facility)
+	if err != nil || !found || policy.Status != "verified" || policy.RoleID == "" || len(recorded) == 0 {
+		return err
+	}
+	actor := uint(0)
+	if m.CreateUserID != nil {
+		actor = *m.CreateUserID
+	}
+	// A key of their own: the resident's earlier account may have had a
+	// move in the same course.
+	_, err = queueRoleMoves(q, database.AssignmentSel{Provider: provider, Facility: facility, EnrollmentIDs: recorded}, actor, policy.RoleID, fmt.Sprintf("linked/%d", time.Now().UnixNano()))
+	return err
+}
+
 // ReviewedCourse is a course as an enforcement review saw it: its decision
 // and revision, and the platform's enrollments in it.
 type ReviewedCourse struct {
@@ -248,17 +313,12 @@ func EnableEnforcement(ctx context.Context, db *database.DB, provider, facility,
 				if len(m) != 1 || m[0].FacilityID != facility {
 					continue
 				}
-				desired := "inactive"
-				if enrollment.State == "active" {
-					desired = "active"
-				}
-				a := models.CourseAssignment{ProviderID: provider, FacilityID: facility, CourseID: c.ID, UserID: m[0].UserID, EnrollmentID: enrollment.ID, Desired: desired, Observed: enrollment.State, UpdatedAt: time.Now()}
-				if err := q.AddAssignment(&a); err != nil {
+				moves, err := recordEnrollment(q, provider, facility, m[0].UserID, c.ID, enrollment)
+				if err != nil {
 					return err
 				}
-				// Created, not one UnlockEd enrolled already.
-				if a.ID != 0 && desired == "active" {
-					recorded = append(recorded, a.EnrollmentID)
+				if moves {
+					recorded = append(recorded, enrollment.ID)
 				}
 			}
 		}
