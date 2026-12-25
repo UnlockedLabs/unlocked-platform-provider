@@ -29,7 +29,8 @@ func MarkNotResident(ctx context.Context, db *database.DB, provider, facility, a
 
 // UnmarkNotResident removes the account's mark, so it counts as unmatched
 // again. A mark made at another facility is left to its staff, unless
-// anyFacility: the caller may act for every facility.
+// anyFacility: the caller may act for every facility. An account with no
+// mark, such as after a repeat, is left as it is.
 func UnmarkNotResident(ctx context.Context, db *database.DB, provider, facility uint, account string, anyFacility bool) error {
 	return db.InScope(ctx, provider, facility, func(q *database.Queries) error {
 		mark, found, err := q.NonResidentMark(provider, account)
@@ -37,7 +38,7 @@ func UnmarkNotResident(ctx context.Context, db *database.DB, provider, facility 
 			return err
 		}
 		if !found {
-			return database.Refuse(database.ErrNonResidentMarkAbsent)
+			return nil
 		}
 		if !anyFacility && mark.FacilityID != facility {
 			return database.Refuse(database.ErrNonResidentMarkElsewhere)
@@ -72,6 +73,8 @@ func LinkUnmatchedAccount(ctx context.Context, db *database.DB, facility uint, m
 			return err
 		}
 		switch {
+		case len(linked) == 1 && linked[0].UserID == m.UserID:
+			return nil
 		case len(linked) == 1:
 			return database.Refuse(database.ErrAccountAlreadyLinked)
 		case len(linked) > 1:
@@ -116,6 +119,17 @@ func LinkUnmatchedAccount(ctx context.Context, db *database.DB, facility uint, m
 		}
 		return recordLinkedEnrollments(q, m, facility, enrollments)
 	})
+}
+
+// LinkedTo reports whether the account is linked to user, an active
+// resident at facility, and to no one else.
+func LinkedTo(ctx context.Context, db *database.DB, provider, facility uint, account string, user uint) (bool, error) {
+	q := db.Read(ctx)
+	if _, found, err := q.ActiveResident(user, facility); err != nil || !found {
+		return false, err
+	}
+	linked, err := q.AccountMappings(provider, account)
+	return len(linked) == 1 && linked[0].UserID == user, err
 }
 
 // lockLinkedFacilities takes the locks of the other facilities whose

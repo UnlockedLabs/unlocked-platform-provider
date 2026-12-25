@@ -100,8 +100,15 @@ func (s *server) reviewedAccount(r *http.Request) (models.Platform, uint, *ident
 // the facility, once the platform confirms it's a student's with one login.
 // Its enrollments are read first, for the link to record while enforcement
 // is on.
+//
+// A link repeated after a timeout, of an account already linked to the
+// resident, answers linked: the account has left the review by then.
 func (s *server) handleLinkAccount(w http.ResponseWriter, r *http.Request) error {
-	p, f, claims, account, e := s.reviewedAccount(r)
+	account, e := platformAccount(r)
+	if e != nil {
+		return e
+	}
+	p, f, claims, rv, e := s.reviewAccess(r)
 	if e != nil {
 		return e
 	}
@@ -110,6 +117,17 @@ func (s *server) handleLinkAccount(w http.ResponseWriter, r *http.Request) error
 	}
 	if !decode(w, r, 1024, &in) || in.UserID == 0 {
 		return fail("Choose a resident")
+	}
+	if !slices.ContainsFunc(rv.Accounts, func(a unmatchedAccount) bool { return a.ID == account }) {
+		linked, e := rules.LinkedTo(r.Context(), s.store, p.ID, f, account, in.UserID)
+		if e != nil {
+			return e
+		}
+		if !linked {
+			return fail(msgAccountNotReviewed)
+		}
+		writeData(w, http.StatusOK, map[string]string{"status": "linked"})
+		return nil
 	}
 	c, e := s.connector(p, providers.OpListCourses)
 	if e != nil {

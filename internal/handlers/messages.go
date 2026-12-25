@@ -28,7 +28,6 @@ var ruleMessages = map[error]string{
 	database.ErrLinkedResidentInUse:       "Another resident linked to this account still has a seat or a course change on this platform. End their access first, or finish or dismiss the change.",
 	database.ErrNonResidentIsLinked:       "This account is linked to a resident, so it can't be marked as not a resident",
 	database.ErrResidentNotLinkable:       "Choose an active resident at this facility",
-	database.ErrNonResidentMarkAbsent:     "This account isn't marked as not a resident",
 	database.ErrNonResidentMarkElsewhere:  "This account was marked as not a resident at another facility. Only staff there can undo it.",
 	database.ErrAccountLinksChanged:       "This account's links changed. Review again.",
 	database.ErrAgreementRequired:         "Select the agreement that funds this allocation",

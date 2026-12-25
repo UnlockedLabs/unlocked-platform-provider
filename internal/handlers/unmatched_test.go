@@ -72,7 +72,8 @@ func TestNotResidentAccountStopsBlocking(t *testing.T) {
 	}
 
 	f.ok(warden, "DELETE", accounts+"900/not-resident", nil)
-	f.refused(warden, "DELETE", accounts+"900/not-resident", nil, "This account isn't marked as not a resident")
+	// A repeat, as after a timeout, finds it done.
+	f.ok(warden, "DELETE", accounts+"900/not-resident", nil)
 	if rv = f.review(); rv.Unresolved != 1 || rv.Accounts[0].NotResident {
 		t.Fatalf("%+v", rv)
 	}
@@ -136,7 +137,10 @@ func TestLinkUnmatchedAccount(t *testing.T) {
 	if f.count("lms_non_resident_accounts", "external_user_id='900'") != 0 {
 		t.Fatal("mark kept after linking")
 	}
-	f.refused(warden, "PUT", link("900", 0), map[string]any{"user_id": 102}, msgAccountNotReviewed)
+	// A repeat, as after a timeout, finds it done; another resident is
+	// refused, as the account has left the review.
+	f.ok(warden, "PUT", link("900", 0), map[string]any{"user_id": 102})
+	f.refused(warden, "PUT", link("900", 0), map[string]any{"user_id": 101}, msgAccountNotReviewed)
 
 	f.refused(warden, "PUT", accounts+"950/not-resident", nil, "This account is linked to a resident, so it can't be marked as not a resident")
 	f.refused(warden, "PUT", link("950", 0), map[string]any{"user_id": 101}, "Choose one of the residents this account is linked to")
