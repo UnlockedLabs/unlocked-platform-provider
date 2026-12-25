@@ -58,9 +58,10 @@ CREATE INDEX lms_course_operations_facility ON lms_course_operations(provider_id
 -- or closing their account.
 CREATE INDEX lms_course_operations_unfinished ON lms_course_operations(provider_id,user_id,facility_id)
  WHERE status IN ('pending','running','failed');
--- The withdrawn courses' confirmed suspensions the sweep queues again.
-CREATE INDEX lms_course_operations_confirmed_suspensions ON lms_course_operations(provider_id,facility_id,course_id,revision)
- WHERE action='suspend' AND user_id=0 AND status='confirmed';
+-- The withdrawn courses' suspensions the sweep queues again: confirmed
+-- ones, and failed ones out of retries.
+CREATE INDEX lms_course_operations_finished_suspensions ON lms_course_operations(provider_id,facility_id,course_id,revision)
+ WHERE action='suspend' AND user_id=0 AND status IN ('confirmed','failed');
 CREATE TABLE lms_course_events (
  id bigserial PRIMARY KEY, provider_id bigint NOT NULL REFERENCES provider.provider_platforms(id),
  facility_id bigint NOT NULL REFERENCES public.facilities(id), course_id text NOT NULL,
@@ -223,6 +224,20 @@ CREATE TABLE lms_platform_checks (
  requested_at timestamptz
 );
 
+-- Platform accounts staff marked as not a resident's, such as a vendor's
+-- test student or a staff member in a student role. An account with no
+-- resident link counts as unresolved and holds back withdrawals and
+-- restrictions; once marked, it no longer does. A mark is for the whole
+-- platform, and is ignored once the account is linked to a resident.
+CREATE TABLE lms_non_resident_accounts (
+ provider_id bigint NOT NULL REFERENCES provider.provider_platforms(id),
+ external_user_id text NOT NULL CHECK(length(external_user_id) BETWEEN 1 AND 128),
+ facility_id bigint NOT NULL REFERENCES public.facilities(id),
+ actor_id bigint NOT NULL REFERENCES public.users(id),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (provider_id, external_user_id)
+);
+
 -- +goose Down
 -- Rollback is refused: approvals, seats, subscription evidence, restriction
 -- policy and their history must not be silently discarded. Only a
@@ -243,5 +258,5 @@ DROP TABLE lms_platform_checks, lms_saml_request_replays, lms_saml_launches, lms
  lms_enrollment_requests, lms_seat_assignments, lms_allocations,
  lms_subscription_facilities, lms_subscriptions, lms_course_events,
  lms_course_operations, lms_course_assignments, lms_course_settings,
- lms_course_policies;
+ lms_course_policies, lms_non_resident_accounts;
 REVOKE SELECT ON public.facilities FROM provider;

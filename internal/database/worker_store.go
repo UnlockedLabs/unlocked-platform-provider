@@ -37,13 +37,14 @@ func (db *DB) CourseHasDecision(ctx context.Context, provider, facility uint, co
 	return count > 0, nil
 }
 
-// WithdrawnCourseSuspensions are the course-wide suspensions of withdrawn
-// courses at the course's current revision, last changed before before.
+// WithdrawnCourseSuspensions are the confirmed and failed course-wide
+// suspensions of withdrawn courses at the course's current revision, last
+// changed before before.
 func (q *Queries) WithdrawnCourseSuspensions(before time.Time) ([]models.CourseOperation, error) {
 	var ops []models.CourseOperation
 	err := q.tx.Table("lms_course_operations o").Select("o.*").
 		Joins("JOIN lms_course_policies p ON o.provider_id=p.provider_id AND o.facility_id=p.facility_id AND o.course_id=p.course_id AND o.revision=p.revision").
-		Where("p.decision='withdrawn' AND o.action='suspend' AND o.user_id=0 AND o.updated_at < ?", before).
+		Where("p.decision='withdrawn' AND o.action='suspend' AND o.user_id=0 AND o.status IN ('confirmed','failed') AND o.updated_at < ?", before).
 		Order("o.id").Scan(&ops).Error
 	if err != nil {
 		return nil, newGetRecordsDBError(err, "course operations")
