@@ -59,6 +59,17 @@ func (q *Queries) Savepoint(fn func(q *Queries) error) error {
 	return q.tx.Transaction(func(tx *gorm.DB) error { return fn(&Queries{tx: tx}) })
 }
 
+// LockAccount holds the platform account until the transaction ends, so
+// two facilities can't link it at once: provider_user_mappings has no
+// unique constraint.
+func (q *Queries) LockAccount(provider uint, account string) error {
+	key, _, err := linkKey(q.tx, provider)
+	if err != nil {
+		return newGetRecordsDBError(err, "account links")
+	}
+	return q.tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("lms-account/%d/%s", provider, key(account))).Error
+}
+
 // LockScope takes the lock InScope takes, inside InSubscriptions.
 func (q *Queries) LockScope(provider, facility uint) error {
 	return lockScope(q.tx, provider, facility)

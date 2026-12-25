@@ -223,6 +223,45 @@ func TestKeepingOneLinkOfAnAccountSharedAcrossFacilities(t *testing.T) {
 	}
 }
 
+// TestTwoFacilitiesLinkingOneAccount checks a link waits for another
+// facility linking the same account, then is refused, so the account isn't
+// linked twice.
+func TestTwoFacilitiesLinkingOneAccount(t *testing.T) {
+	f := newFixture(t)
+	f.lms.wrapped = &linkingLMS{fakeLMS: f.lms}
+	f.subscribe("non_reusable", 3)
+	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "900", "5", "active")}
+	// Facility 2 is linking the account to its resident and hasn't
+	// committed yet.
+	held, err := f.owner.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('lms-account/1/900',0))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.Exec(`INSERT INTO provider.provider_user_mappings(provider_platform_id,user_id,external_user_id,external_username,created_at,updated_at) VALUES (1,103,'900','login-900',now(),now())`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.refused(warden, "PUT", accounts+"900/link", map[string]any{"user_id": 102}, "This account is already linked to a resident. Review again to see it.")
+	}()
+	select {
+	case <-done:
+		t.Fatal("linked without waiting for the other facility")
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := held.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if f.count("provider_user_mappings", "external_user_id='900' AND deleted_at IS NULL") != 1 {
+		t.Fatal("account linked twice")
+	}
+}
+
 // TestLinkWhileRestrictionsAreOnMovesTheAccountsEnrollments checks an
 // account linked after enforcement is on has its enrollments in approved
 // courses recorded, as turning enforcement on records existing ones, and

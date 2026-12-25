@@ -3,6 +3,7 @@ package rules
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -100,7 +101,10 @@ func LinkUnmatchedAccount(ctx context.Context, db *database.DB, facility uint, m
 			} else if has {
 				return database.Refuse(database.ErrResidentHasAccount)
 			}
-			if err := linkNew(q, m); err != nil {
+			// Another facility may have linked it since it was read.
+			if err := linkNew(q, m); errors.Is(err, database.ErrAccountLinkedElsewhere) {
+				return database.Refuse(database.ErrAccountAlreadyLinked)
+			} else if err != nil {
 				return err
 			}
 			if err := q.DeleteAccountAssignments(provider, []uint{m.UserID}); err != nil {
@@ -193,8 +197,13 @@ func residentAccount(q *database.Queries, provider, user uint) (models.UserMappi
 
 // linkNew links a resident who has no account to m's. An account already
 // linked to another resident is refused. The table has no unique
-// constraints, so the caller holds the facility's lock.
+// constraints, so the caller holds the facility's lock, and linkNew the
+// account's, which another facility linking it waits for. Nothing takes a
+// lock after it.
 func linkNew(q *database.Queries, m *models.UserMapping) error {
+	if err := q.LockAccount(m.ProviderPlatformID, m.ExternalUserID); err != nil {
+		return err
+	}
 	others, err := q.CountOtherLinks(m.ProviderPlatformID, m.ExternalUserID, m.UserID)
 	if err != nil {
 		return err
