@@ -10,38 +10,38 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-// orgLMS places accounts in a school per facility, like Essential Education.
-type orgLMS struct {
-	*fakeLMS
+// orgPlatform places accounts in a school per facility, like Essential Education.
+type orgPlatform struct {
+	*fakePlatform
 	schools map[string][]providers.Course
 	asked   []providers.ProviderOptions
 }
 
-func (o *orgLMS) ListOrgUnits(context.Context) ([]providers.OrgUnit, error) {
+func (o *orgPlatform) ListOrgUnits(context.Context) ([]providers.OrgUnit, error) {
 	return []providers.OrgUnit{{ID: "6592", Students: 2, Staff: 1, Classes: 2}, {ID: "6593", Staff: 1}}, nil
 }
 
-func (o *orgLMS) CheckOrgUnit(_ context.Context, id string) error {
+func (o *orgPlatform) CheckOrgUnit(_ context.Context, id string) error {
 	if _, ok := o.schools[id]; !ok {
 		return providers.ErrOrgUnitNotFound
 	}
 	return nil
 }
 
-func (o *orgLMS) ListCourses(_ context.Context, q providers.CourseQuery) ([]providers.Course, error) {
+func (o *orgPlatform) ListCourses(_ context.Context, q providers.CourseQuery) ([]providers.Course, error) {
 	o.asked = append(o.asked, q.Options)
 	return o.schools[q.Options[providers.OrgUnitOption]], nil
 }
 
-func orgFixture(t *testing.T) (*fixture, *orgLMS) {
+func orgFixture(t *testing.T) (*fixture, *orgPlatform) {
 	f := newFixture(t)
-	org := &orgLMS{fakeLMS: newFakeLMS(), schools: map[string][]providers.Course{
+	org := &orgPlatform{fakePlatform: newFakePlatform(), schools: map[string][]providers.Course{
 		"6592": {{ID: "GED_ACADEMY", Name: "GED Academy"}},
 		"6593": {{ID: "WORK_ESSENTIALS", Name: "Work Essentials"}},
 	}}
 	registry, err := providers.NewRegistry(
-		providers.Registration{Descriptor: providers.Descriptor{ID: "canvas_oss", Name: "Test connector", Status: providers.StatusAvailable, Operations: f.lms.ops},
-			Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) { return f.lms, nil }},
+		providers.Registration{Descriptor: providers.Descriptor{ID: "canvas_oss", Name: "Test connector", Status: providers.StatusAvailable, Operations: f.remote.ops},
+			Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) { return f.remote, nil }},
 		providers.Registration{Descriptor: providers.Descriptor{ID: "essential_ed", Name: "Test schools", Status: providers.StatusAvailable, Operations: org.ops},
 			Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) { return org, nil }},
 	)
@@ -96,7 +96,7 @@ func TestFacilityChoosesItsSchoolBeforeApprovingProducts(t *testing.T) {
 	// The school can change until residents have access through it.
 	f.ok(central, "PUT", units, map[string]string{"org_unit_id": "6593"})
 	f.ok(central, "PUT", units, map[string]string{"org_unit_id": "6592"})
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired) VALUES (2,1,'GED_ACADEMY',101,'GED_ACADEMY:1','active')`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired) VALUES (2,1,'GED_ACADEMY',101,'GED_ACADEMY:1','active')`)
 	f.refused(central, "PUT", units, map[string]string{"org_unit_id": "6593"}, "Residents at this facility already have access through school 6592; their accounts can't move to another school")
 	f.ok(central, "PUT", units, map[string]string{"org_unit_id": "6592"})
 

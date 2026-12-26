@@ -51,7 +51,7 @@ type Allocation struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
-func (Allocation) TableName() string { return "lms_allocations" }
+func (Allocation) TableName() string { return "platform_allocations" }
 
 type Seat struct {
 	ID           uint
@@ -68,7 +68,7 @@ type Seat struct {
 	EndError    string
 }
 
-func (Seat) TableName() string { return "lms_seat_assignments" }
+func (Seat) TableName() string { return "platform_seat_assignments" }
 
 type EnrollmentRequest struct {
 	ID           uint      `json:"id"`
@@ -84,7 +84,7 @@ type EnrollmentRequest struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
-func (EnrollmentRequest) TableName() string { return "lms_enrollment_requests" }
+func (EnrollmentRequest) TableName() string { return "platform_enrollment_requests" }
 
 type Subscription struct {
 	ID                 uint      `json:"id"`
@@ -110,14 +110,14 @@ type Subscription struct {
 	Allocated          int64     `json:"allocated" gorm:"-"`
 }
 
-func (Subscription) TableName() string { return "lms_subscriptions" }
+func (Subscription) TableName() string { return "platform_subscriptions" }
 
 type SubscriptionFacility struct {
 	SubscriptionID uint `gorm:"primaryKey"`
 	FacilityID     uint `gorm:"primaryKey"`
 }
 
-func (SubscriptionFacility) TableName() string { return "lms_subscription_facilities" }
+func (SubscriptionFacility) TableName() string { return "platform_subscription_facilities" }
 
 type LaunchConfig struct {
 	ProviderID   uint      `json:"provider_id" gorm:"primaryKey"`
@@ -126,7 +126,7 @@ type LaunchConfig struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-func (LaunchConfig) TableName() string { return "lms_launch_configs" }
+func (LaunchConfig) TableName() string { return "platform_launch_configs" }
 
 // ResidentPolicy is the resident feature restrictions for one allocation.
 // RoleID holds the provider's reference for the applied restrictions
@@ -147,7 +147,7 @@ type ResidentPolicy struct {
 	VerifiedAt     *time.Time `json:"verified_at"`
 }
 
-func (ResidentPolicy) TableName() string { return "lms_resident_policies" }
+func (ResidentPolicy) TableName() string { return "platform_resident_policies" }
 
 type CoursePolicy struct {
 	ID         uint      `json:"id" gorm:"primaryKey"`
@@ -160,7 +160,7 @@ type CoursePolicy struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-func (CoursePolicy) TableName() string { return "lms_course_policies" }
+func (CoursePolicy) TableName() string { return "platform_course_policies" }
 
 type CourseSetting struct {
 	ID         uint      `json:"id" gorm:"primaryKey"`
@@ -171,7 +171,7 @@ type CourseSetting struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-func (CourseSetting) TableName() string { return "lms_course_settings" }
+func (CourseSetting) TableName() string { return "platform_course_settings" }
 
 type CourseAssignment struct {
 	ID           uint      `json:"id" gorm:"primaryKey"`
@@ -185,7 +185,7 @@ type CourseAssignment struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-func (CourseAssignment) TableName() string { return "lms_course_assignments" }
+func (CourseAssignment) TableName() string { return "platform_course_assignments" }
 
 // CourseAssignmentView is an assignment with the resident's name, for the
 // course access page.
@@ -219,7 +219,7 @@ type CourseOperation struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-func (CourseOperation) TableName() string { return "lms_course_operations" }
+func (CourseOperation) TableName() string { return "platform_course_operations" }
 
 type CourseEvent struct {
 	ID         uint `gorm:"primaryKey"`
@@ -232,7 +232,7 @@ type CourseEvent struct {
 	CreatedAt  time.Time
 }
 
-func (CourseEvent) TableName() string { return "lms_course_events" }
+func (CourseEvent) TableName() string { return "platform_course_events" }
 
 // UserMapping links a resident to their account at a platform: a row of
 // provider_user_mappings, with Provider Platforms' columns.
@@ -335,4 +335,4 @@ type NonResidentAccount struct {
 	CreatedAt      time.Time `json:"created_at"`
 }
 
-func (NonResidentAccount) TableName() string { return "lms_non_resident_accounts" }
+func (NonResidentAccount) TableName() string { return "platform_non_resident_accounts" }

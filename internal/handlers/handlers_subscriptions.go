@@ -207,7 +207,7 @@ func subscriptionInputErrors(s models.Subscription, latest models.Date) map[stri
 }
 
 // handleSetupCheck tests a subscription form without saving it, including
-// the connector's own configuration checks against the LMS.
+// the connector's own configuration checks against the platform.
 func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error {
 	var in models.Subscription
 	if !decode(w, r, 32768, &in) {
@@ -232,7 +232,7 @@ func (s *server) handleSetupCheck(w http.ResponseWriter, r *http.Request) error 
 	if in.Policy == "unverified" {
 		add("contract", "Commercial license terms", "manual", "The license policy has not been confirmed against the vendor agreement. Verify the agreement and confirm the license policy; no automatic reuse is allowed.")
 	} else {
-		add("contract", "Commercial license terms", "manual", "Vendor terms are administrator-attested. This test cannot validate a contract/order number, purchased entitlement, or legal right to reassign seats with the LMS.")
+		add("contract", "Commercial license terms", "manual", "Vendor terms are administrator-attested. This test cannot validate a contract/order number, purchased entitlement, or legal right to reassign seats with the platform.")
 	}
 	// Across covered facilities in different timezones, an agreement has
 	// started once it has anywhere and expired once it has everywhere.

@@ -14,7 +14,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/rules"
 )
 
-// Worker applies queued suspensions and resumes to the LMS and sweeps
+// Worker applies queued suspensions and resumes to the platform and sweeps
 // enforced platforms; package tasks runs it on its schedule. Run one:
 // operations are claimed row by row, but the sweep re-queues one running
 // longer than its lease, which a second worker could still be applying.
@@ -52,7 +52,7 @@ func (w *Worker) CheckPlatforms(ctx context.Context) {
 
 // Sweep recovers interrupted operations, withdraws courses that appeared on an
 // enforced platform without a decision, and re-checks withdrawn courses for
-// new LMS-side enrollments.
+// new platform-side enrollments.
 func (w *Worker) Sweep(ctx context.Context) {
 	// Recover an interrupted worker lease, never discard a pending withdrawal.
 	if err := w.s.store.RequeueStaleOperations(ctx, time.Now().Add(-3*time.Minute)); err != nil {
@@ -99,7 +99,7 @@ func (w *Worker) Sweep(ctx context.Context) {
 	w.s.sweepSignIns(ctx)
 	w.s.refreshSPMetadata(ctx)
 	w.s.recheckRestrictions(ctx)
-	// Continue detecting new LMS-side enrollments for withdrawn courses, each
+	// Continue detecting new platform-side enrollments for withdrawn courses, each
 	// at most once an interval.
 	every := w.s.WithdrawnRecheck
 	if every <= 0 {
@@ -129,7 +129,7 @@ func (w *Worker) ProcessOne(ctx context.Context) bool {
 		return false
 	}
 	unresolved, e := w.process(ctx, o)
-	status, message := "confirmed", "LMS enrollment state verified"
+	status, message := "confirmed", "Platform enrollment state verified"
 	if e != nil {
 		status = "failed"
 		message = operationMessage(e)
@@ -252,7 +252,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 	}
 	list, e := w.courseEnrollments(ctx, o, c, options)
 	if e != nil {
-		return 0, providerFailed(providers.OpListEnrollments, e, "LMS enrollment lookup failed; access remains unverified")
+		return 0, providerFailed(providers.OpListEnrollments, e, "Platform enrollment lookup failed; access remains unverified")
 	}
 	// An unmapped enrollment in a course another facility approves may be
 	// that facility's, so a whole-course operation here doesn't count it, as
@@ -365,7 +365,7 @@ func (w *Worker) process(ctx context.Context, o models.CourseOperation) (int, er
 		return unresolved, fail("Some residents' sign-in to the platform couldn't be checked, so their access isn't confirmed ended; retry required")
 	}
 	if unresolved > 0 {
-		return unresolved, fail("Mapped enrollments processed; unmapped or ambiguous LMS enrollments remain unverified")
+		return unresolved, fail("Mapped enrollments processed; unmapped or ambiguous platform enrollments remain unverified")
 	}
 	return 0, nil
 }
@@ -408,15 +408,15 @@ func (w *Worker) applyEnrollment(ctx context.Context, o models.CourseOperation, 
 				return fail("Resident enrollment no longer found in this facility")
 			}
 			if e != nil {
-				return providerFailed(providers.OpChangeEnrollmentState, e, "LMS suspension or resume failed; retry required")
+				return providerFailed(providers.OpChangeEnrollmentState, e, "Platform suspension or resume failed; retry required")
 			}
 			if result.ID == "" {
-				return fail("LMS enrollment state not confirmed")
+				return fail("Platform enrollment state not confirmed")
 			}
 			enrollment = result
 		}
 		if enrollment.State != desired {
-			return fail("LMS enrollment state not confirmed")
+			return fail("Platform enrollment state not confirmed")
 		}
 		return rules.RecordEnrollmentChange(context.WithoutCancel(ctx), w.s.store, o, res.UserID, previous, enrollment.ID, enrollment.State)
 	})
@@ -458,7 +458,7 @@ func (w *Worker) moveRole(ctx context.Context, o models.CourseOperation, c provi
 			return providerFailed(providers.OpChangeEnrollmentState, e, "Moving the enrollment to the resident role failed; retry required")
 		}
 		if result.ID == "" || result.State != "active" {
-			return fail("LMS enrollment state not confirmed")
+			return fail("Platform enrollment state not confirmed")
 		}
 		return rules.RecordEnrollmentChange(context.WithoutCancel(ctx), w.s.store, o, o.UserID, a.EnrollmentID, result.ID, result.State)
 	})
@@ -476,7 +476,7 @@ func (w *Worker) deactivateInstead(ctx context.Context, o models.CourseOperation
 	}
 	rows, e := sp.StudentEnrollments(ctx, student)
 	if e != nil {
-		return providers.Enrollment{}, providerFailed(providers.OpListEnrollments, e, "LMS enrollment lookup failed; access remains unverified")
+		return providers.Enrollment{}, providerFailed(providers.OpListEnrollments, e, "Platform enrollment lookup failed; access remains unverified")
 	}
 	var others []string
 	for _, r := range rows {
@@ -493,16 +493,16 @@ func (w *Worker) deactivateInstead(ctx context.Context, o models.CourseOperation
 	}
 	off, e := c.DeactivateStudent(ctx, providers.StudentRef{StudentID: student})
 	if e != nil {
-		return providers.Enrollment{}, providerFailed(providers.OpDeactivateStudent, e, "LMS suspension or resume failed; retry required")
+		return providers.Enrollment{}, providerFailed(providers.OpDeactivateStudent, e, "Platform suspension or resume failed; retry required")
 	}
 	if !off.Confirmed {
-		return providers.Enrollment{}, fail("LMS enrollment state not confirmed")
+		return providers.Enrollment{}, fail("Platform enrollment state not confirmed")
 	}
 	if e := w.s.store.RecordAccountDeactivated(context.WithoutCancel(ctx), o, user); e != nil {
 		return providers.Enrollment{}, e
 	}
 	if rows, e = sp.StudentEnrollments(ctx, student); e != nil {
-		return providers.Enrollment{}, providerFailed(providers.OpListEnrollments, e, "LMS enrollment lookup failed; access remains unverified")
+		return providers.Enrollment{}, providerFailed(providers.OpListEnrollments, e, "Platform enrollment lookup failed; access remains unverified")
 	}
 	result := providers.Enrollment{ID: sp.EnrollmentID(student, o.CourseID), StudentID: student, CourseID: o.CourseID, State: "inactive"}
 	for _, r := range rows {

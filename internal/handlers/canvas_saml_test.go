@@ -179,8 +179,8 @@ func TestCanvasSAMLSignIn(t *testing.T) {
 	f.refused(warden, "POST", register, nil, "System administrator access required")
 	// Canvas's settings come from setting up, never entered by hand.
 	f.refused(central, "PUT", "/api/platform-provider/providers/1/saml", map[string]string{"entity_id": "http://canvas.state.example/saml2", "acs_url": "https://canvas.state.example/login/saml"},
-		"Set up Demo LMS's resident sign-in with Set up resident sign-in, not by entering its SAML settings")
-	f.refused(central, "POST", register, nil, "Save Demo LMS's resident browser address before setting up resident sign-in")
+		"Set up Demo Platform's resident sign-in with Set up resident sign-in, not by entering its SAML settings")
+	f.refused(central, "POST", register, nil, "Save Demo Platform's resident browser address before setting up resident sign-in")
 	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://canvas.state.example"})
 
 	// While another setup of the platform runs, a second one is refused
@@ -189,13 +189,13 @@ func TestCanvasSAMLSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := held.ExecContext(t.Context(), `SELECT pg_advisory_lock(hashtextextended('lms-sign-on/1',0))`); err != nil {
+	if _, err := held.ExecContext(t.Context(), `SELECT pg_advisory_lock(hashtextextended('platform-sign-on/1',0))`); err != nil {
 		t.Fatal(err)
 	}
 	f.refused(central, "POST", register, nil, "Resident sign-in is already being set up for this platform. Try again in a minute.")
 	// Nor is a new address saved: the setup would name the old one.
 	f.refused(central, "PATCH", "/api/platform-provider/platforms/1", map[string]any{"base_url": "https://ee.example.org"}, "Resident sign-in is already being set up for this platform. Try again in a minute.")
-	_, _ = held.ExecContext(t.Context(), `SELECT pg_advisory_unlock(hashtextextended('lms-sign-on/1',0))`)
+	_, _ = held.ExecContext(t.Context(), `SELECT pg_advisory_unlock(hashtextextended('platform-sign-on/1',0))`)
 	_ = held.Close()
 
 	// Setting up registers UnlockEd in Canvas as a new SAML provider (the
@@ -302,12 +302,12 @@ func TestCanvasSAMLSignIn(t *testing.T) {
 	// Connect provider, so it's moved to the SAML one first, and Canvas is
 	// sent a signed sign-in for "residentone" that opens the course.
 	f.approve("5")
-	coreExec(t, f.owner, `INSERT INTO provider.lms_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (1,1,5,'unverified',true,9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (1,1,5,'unverified',true,9)`)
 	var allocation uint
-	_ = f.owner.QueryRow(`SELECT id FROM provider.lms_allocations WHERE provider_id=1`).Scan(&allocation)
+	_ = f.owner.QueryRow(`SELECT id FROM provider.platform_allocations WHERE provider_id=1`).Scan(&allocation)
 	f.restricted(allocation)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(allocation)+`,101,'active',9)`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (1,1,'5',101,'900','active','active')`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(allocation)+`,101,'active',9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (1,1,'5',101,'900','active','active')`)
 	coreExec(t, f.owner, `INSERT INTO provider.provider_user_mappings(user_id,provider_platform_id,external_user_id,external_username,external_login_id) VALUES (101,1,'500','residentone','600')`)
 	// Their UnlockEd username changed since the login was made; the
 	// sign-in still names the login, not the new username.
@@ -358,7 +358,7 @@ func TestCanvasSAMLSignIn(t *testing.T) {
 
 	// Once Canvas's signing certificates have all expired, Canvas's own
 	// sign-ins are refused but launches from UnlockEd still work.
-	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET signing_certificates=$1 WHERE provider_id=1`, base64.StdEncoding.EncodeToString(expiredCertificate(t)))
+	coreExec(t, f.owner, `UPDATE provider.platform_saml_service_providers SET signing_certificates=$1 WHERE provider_id=1`, base64.StdEncoding.EncodeToString(expiredCertificate(t)))
 	if rec := f.raw(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch"); rec.Code != http.StatusOK {
 		t.Fatalf("expired certificates: %d %s", rec.Code, rec.Body)
 	}
@@ -376,12 +376,12 @@ func TestCanvasLaunchWaitsForSignInSetup(t *testing.T) {
 	f, _ := canvasSAMLFixture(t)
 	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://canvas.state.example"})
 	f.approve("5")
-	coreExec(t, f.owner, `INSERT INTO provider.lms_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (1,1,5,'unverified',true,9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (1,1,5,'unverified',true,9)`)
 	var allocation uint
-	_ = f.owner.QueryRow(`SELECT id FROM provider.lms_allocations WHERE provider_id=1`).Scan(&allocation)
+	_ = f.owner.QueryRow(`SELECT id FROM provider.platform_allocations WHERE provider_id=1`).Scan(&allocation)
 	f.restricted(allocation)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(allocation)+`,101,'active',9)`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (1,1,'5',101,'900','active','active')`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(allocation)+`,101,'active',9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (1,1,'5',101,'900','active','active')`)
 	coreExec(t, f.owner, `INSERT INTO provider.provider_user_mappings(user_id,provider_platform_id,external_user_id,external_username,external_login_id) VALUES (101,1,'500','residentone','600')`)
 	f.refused(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch", nil, "Staff must finish setting up resident sign-in for this platform")
 	// My Learning says so on the card instead of offering Open course.
@@ -417,12 +417,12 @@ func TestCanvasSignInOnASubAccount(t *testing.T) {
 	}
 
 	f.approve("5")
-	coreExec(t, f.owner, `INSERT INTO provider.lms_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (1,1,5,'unverified',true,9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (1,1,5,'unverified',true,9)`)
 	var allocation uint
-	_ = f.owner.QueryRow(`SELECT id FROM provider.lms_allocations WHERE provider_id=1`).Scan(&allocation)
+	_ = f.owner.QueryRow(`SELECT id FROM provider.platform_allocations WHERE provider_id=1`).Scan(&allocation)
 	f.restricted(allocation)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(allocation)+`,101,'active',9)`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (1,1,'5',101,'900','active','active')`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(allocation)+`,101,'active',9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (1,1,'5',101,'900','active','active')`)
 	coreExec(t, f.owner, `INSERT INTO provider.provider_user_mappings(user_id,provider_platform_id,external_user_id,external_username,external_login_id) VALUES (101,1,'500','residentone','600')`)
 	rec := f.raw(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `name="SAMLResponse"`) {
@@ -482,7 +482,7 @@ func TestDeletedPlatformReleasesItsSignIn(t *testing.T) {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
 	}
 	var left int
-	_ = f.owner.QueryRow(`SELECT count(*) FROM provider.lms_saml_service_providers WHERE provider_id=1`).Scan(&left)
+	_ = f.owner.QueryRow(`SELECT count(*) FROM provider.platform_saml_service_providers WHERE provider_id=1`).Scan(&left)
 	if left != 0 {
 		t.Fatal("deleted platform keeps its SAML settings")
 	}
@@ -497,9 +497,9 @@ func TestDeletedPlatformReleasesItsSignIn(t *testing.T) {
 // resident sign-in again, and comes before Canvas is asked anything.
 func TestCanvasAddressChangeWarning(t *testing.T) {
 	f, _ := canvasSAMLFixture(t)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_saml_service_providers(provider_id,entity_id,acs_url,actor_id) VALUES (1,'http://canvas.state.example/saml2','https://canvas.state.example/login/saml',9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_saml_service_providers(provider_id,entity_id,acs_url,actor_id) VALUES (1,'http://canvas.state.example/saml2','https://canvas.state.example/login/saml',9)`)
 	code, msg, _ := f.call(central, "PATCH", "/api/platform-provider/platforms/1", map[string]any{"base_url": "https://ee.example.org"})
-	if code != http.StatusConflict || msg != `Changing the platform address clears resident sign-in for "Demo LMS". Residents can't open its courses until you set up resident sign-in again in Platform Setup.` {
+	if code != http.StatusConflict || msg != `Changing the platform address clears resident sign-in for "Demo Platform". Residents can't open its courses until you set up resident sign-in again in Platform Setup.` {
 		t.Fatalf("%d %q", code, msg)
 	}
 }

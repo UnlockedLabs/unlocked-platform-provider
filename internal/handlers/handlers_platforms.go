@@ -130,7 +130,7 @@ func (s *server) lookupAccounts(ctx context.Context, in platformInput) ([]accoun
 		return nil, fail("This platform's address isn't on this deployment's list of allowed platform addresses. Whoever runs the deployment adds it to UNLOCKED_PLATFORM_PROVIDER_ALLOWED_ORIGINS and restarts the platform provider service.")
 	}
 	// Shorter than the browser's 10-second request limit, so an unreachable
-	// LMS is reported here rather than as an aborted request.
+	// platform is reported here rather than as an aborted request.
 	ctx, cancel := context.WithTimeout(ctx, accountLookupTimeout)
 	defer cancel()
 	if in.Type == providerplatforms.Kolibri {

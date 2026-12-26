@@ -11,7 +11,7 @@ import (
 
 // lockSubscriptions serializes subscription and allocation quantity changes.
 func lockSubscriptions(tx *gorm.DB) error {
-	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('lms-subscriptions',0))").Error
+	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('platform-subscriptions',0))").Error
 }
 
 // GetSubscriptions lists the agreements, for one platform when provider is

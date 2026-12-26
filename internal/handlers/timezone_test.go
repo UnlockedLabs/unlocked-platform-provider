@@ -32,7 +32,7 @@ func TestAgreementEndsOnTheFacilitysOwnDay(t *testing.T) {
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	ends := todayIn(aheadZone)
-	f.db.Exec("UPDATE lms_subscriptions SET ends_at=?", ends)
+	f.db.Exec("UPDATE platform_subscriptions SET ends_at=?", ends)
 	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
 		t.Fatalf("enrollment refused while the agreement runs at the facility: %d %s", code, msg)
 	}

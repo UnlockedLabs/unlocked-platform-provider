@@ -41,7 +41,7 @@ func (s *server) handleLaunchConfigs(w http.ResponseWriter, r *http.Request) err
 func (s *server) handleLaunchConfigSave(w http.ResponseWriter, r *http.Request) error {
 	var in models.LaunchConfig
 	if !decode(w, r, 4096, &in) || in.ProviderID == 0 || !validBrowserOrigin(in.PublicOrigin) {
-		return fail("Enter the public HTTPS LMS origin, without a path; HTTP is accepted only for a local loopback demonstration")
+		return fail("Enter the public HTTPS platform origin, without a path; HTTP is accepted only for a local loopback demonstration")
 	}
 	p, found, err := s.anyPlatform(r.Context(), in.ProviderID)
 	if err != nil {
@@ -98,7 +98,7 @@ func (s *server) residentHasCourse(r *http.Request, provider uint, course string
 	return rules.ResidentHasCourse(r.Context(), s.store, provider, c.FacilityID, c.UserID, course, today)
 }
 
-// handleLaunch redirects the resident to the course in the LMS. Only the
+// handleLaunch redirects the resident to the course on the platform. Only the
 // resident's own current assignment may be launched, and only to the saved
 // resident-facing origin.
 func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
@@ -164,7 +164,7 @@ func (s *server) handleLaunch(w http.ResponseWriter, r *http.Request) error {
 			return e
 		}
 		if !found {
-			return fail("Your LMS account link is not ready")
+			return fail("Your platform account link is not ready")
 		}
 		options := platformOptions(p)
 		options[providers.BrowserOriginOption] = config.PublicOrigin

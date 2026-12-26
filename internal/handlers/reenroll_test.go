@@ -14,7 +14,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-// TestResidentIsEnrolledAgainAfterAccessEnded covers an LMS that keeps
+// TestResidentIsEnrolledAgainAfterAccessEnded covers a platform that keeps
 // suspended enrollments and one that removes them. A consumed seat is
 // reopened without using another.
 func TestResidentIsEnrolledAgainAfterAccessEnded(t *testing.T) {
@@ -26,13 +26,13 @@ func TestResidentIsEnrolledAgainAfterAccessEnded(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				f := newFixture(t)
-				state := f.lms.state
+				state := f.remote.state
 				if removing {
-					state = useRemovingLMS(f).state
+					state = useRemovingPlatform(f).state
 				}
 				f.subscribe(policy, 3)
 				// One seat at the facility.
-				f.db.Exec("UPDATE lms_allocations SET quantity=1")
+				f.db.Exec("UPDATE platform_allocations SET quantity=1")
 				f.approve("5")
 				if status, msg, _ := f.enroll(101, "5"); status != http.StatusOK {
 					t.Fatal(status, msg)
@@ -53,15 +53,15 @@ func TestResidentIsEnrolledAgainAfterAccessEnded(t *testing.T) {
 				var a models.CourseAssignment
 				f.db.Where("user_id=101").Take(&a)
 				if a.Desired != "active" || a.Observed != "active" || state(a.EnrollmentID) != "active" {
-					t.Fatalf("not enrolled again: %+v lms=%q", a, state(a.EnrollmentID))
+					t.Fatalf("not enrolled again: %+v remote=%q", a, state(a.EnrollmentID))
 				}
-				if f.count("lms_course_assignments", "user_id=101") != 1 || f.count("lms_seat_assignments", "user_id=101") != 1 {
+				if f.count("platform_course_assignments", "user_id=101") != 1 || f.count("platform_seat_assignments", "user_id=101") != 1 {
 					t.Fatal("enrolling again added a second assignment or seat")
 				}
-				if f.count("lms_seat_assignments", "user_id=101 AND status='active'") != 1 {
+				if f.count("platform_seat_assignments", "user_id=101 AND status='active'") != 1 {
 					t.Fatal("seat not active")
 				}
-				if f.count("lms_enrollment_requests", "user_id=101 AND status='succeeded'") != 1 {
+				if f.count("platform_enrollment_requests", "user_id=101 AND status='succeeded'") != 1 {
 					t.Fatal("request not succeeded")
 				}
 			})
@@ -82,7 +82,7 @@ func TestEnrollingAgainAfterWithdrawalReactivates(t *testing.T) {
 	}
 	var a models.CourseAssignment
 	f.db.Where("user_id=101").Take(&a)
-	if a.Desired != "active" || a.Observed != "active" || f.lms.state(a.EnrollmentID) != "active" {
+	if a.Desired != "active" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
 		t.Fatalf("%+v", a)
 	}
 }
@@ -93,11 +93,11 @@ func TestFailedReenrollmentIsRecorded(t *testing.T) {
 	f.approve("5")
 	f.enroll(101, "5")
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/residents/101/end-access", nil)
-	f.lms.failChange = true
+	f.remote.failChange = true
 	if status, _, _ := f.enroll(101, "5"); status == http.StatusOK {
-		t.Fatal("enrolled though the LMS refused")
+		t.Fatal("enrolled though the platform refused")
 	}
-	if f.count("lms_enrollment_requests", "user_id=101 AND status='failed'") != 1 {
+	if f.count("platform_enrollment_requests", "user_id=101 AND status='failed'") != 1 {
 		t.Fatal("failure not recorded")
 	}
 }
@@ -111,8 +111,8 @@ func TestEnrollmentFailedAfterTheClientLeftIsRecorded(t *testing.T) {
 	f.approve("5")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	f.lms.failCreate = true
-	f.lms.duringCall = func(op providers.Operation) {
+	f.remote.failCreate = true
+	f.remote.duringCall = func(op providers.Operation) {
 		if op == providers.OpCreateStudent {
 			cancel()
 		}
@@ -124,10 +124,10 @@ func TestEnrollmentFailedAfterTheClientLeftIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.h.ServeHTTP(httptest.NewRecorder(), req)
-	if f.count("lms_enrollment_requests", "user_id=101 AND status='failed'") != 1 {
+	if f.count("platform_enrollment_requests", "user_id=101 AND status='failed'") != 1 {
 		t.Fatal("failure not recorded")
 	}
-	if f.count("lms_seat_assignments", "user_id=101 AND status='reserved'") != 0 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='reserved'") != 0 {
 		t.Fatal("seat still held")
 	}
 }

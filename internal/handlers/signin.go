@@ -144,7 +144,7 @@ func enrollAtPlatform(ctx context.Context, conn providers.Connector, plan rules.
 		return result, nil
 	}
 	if !plan.Linked {
-		return providers.Enrollment{}, fail("LMS account link changed; retry the enrollment")
+		return providers.Enrollment{}, fail("Platform account link changed; retry the enrollment")
 	}
 	request := providers.EnrollmentRequest{StudentID: account.ExternalUserID, CourseID: course}
 	if plan.Role != "" {
@@ -152,10 +152,10 @@ func enrollAtPlatform(ctx context.Context, conn providers.Connector, plan rules.
 	}
 	result, e := conn.CreateEnrollment(ctx, request)
 	if e != nil {
-		return providers.Enrollment{}, providerFailed(providers.OpCreateEnrollment, e, "The LMS enrollment could not be created")
+		return providers.Enrollment{}, providerFailed(providers.OpCreateEnrollment, e, "The platform enrollment could not be created")
 	}
 	if result.ID == "" || result.State != "active" {
-		return providers.Enrollment{}, fail("The LMS did not confirm an active enrollment")
+		return providers.Enrollment{}, fail("The platform did not confirm an active enrollment")
 	}
 	return result, nil
 }

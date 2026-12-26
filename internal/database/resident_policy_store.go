@@ -29,5 +29,5 @@ func (db *DB) GetResidentPolicy(ctx context.Context, allocation uint) (models.Re
 // WithResidentLock it holds no transaction, so fn can call the platform, and
 // it doesn't block enrollments at the facility.
 func (db *DB) WithPolicyLock(ctx context.Context, allocation uint, fn func() error) error {
-	return db.withSessionLock(ctx, fmt.Sprintf("lms-policy/%d", allocation), fn)
+	return db.withSessionLock(ctx, fmt.Sprintf("platform-policy/%d", allocation), fn)
 }

@@ -173,7 +173,7 @@ func unresolvedHere(m []models.ResidentMapping, facility uint, approvedElsewhere
 // enrollments of approved courses are recorded.
 func (s *server) enable(ctx context.Context, p models.Platform, facility, actor uint, rv review) error {
 	if rv.Unresolved > 0 {
-		return fail("resolve unmapped or ambiguous LMS enrollments before enabling enforcement")
+		return fail("resolve unmapped or ambiguous platform enrollments before enabling enforcement")
 	}
 	courses := make([]rules.ReviewedCourse, 0, len(rv.Courses))
 	for _, c := range rv.Courses {

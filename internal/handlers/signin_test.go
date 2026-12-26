@@ -14,10 +14,10 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-// signInLMS creates a student's account at their first sign-in, like
+// signInPlatform creates a student's account at their first sign-in, like
 // Essential Education.
-type signInLMS struct {
-	*orgLMS
+type signInPlatform struct {
+	*orgPlatform
 	accounts map[string]string   // UnlockEd identity → account ID
 	products map[string][]string // account ID → products
 	inactive map[string]bool     // deactivated accounts
@@ -26,7 +26,7 @@ type signInLMS struct {
 	signInOnly map[string]bool
 }
 
-func (l *signInLMS) signIn(identity, product string) string {
+func (l *signInPlatform) signIn(identity, product string) string {
 	id, ok := l.accounts[identity]
 	if !ok {
 		id = fmt.Sprint(4810000 + len(l.accounts) + 1)
@@ -38,14 +38,14 @@ func (l *signInLMS) signIn(identity, product string) string {
 	return id
 }
 
-func (l *signInLMS) FindStudent(_ context.Context, identity string) (providers.User, bool, error) {
+func (l *signInPlatform) FindStudent(_ context.Context, identity string) (providers.User, bool, error) {
 	id, ok := l.accounts[identity]
 	return providers.User{ID: id, Username: identity + "@ee.unlockedlabs.org"}, ok, nil
 }
 
-func (l *signInLMS) EnrollmentID(student, course string) string { return course + ":" + student }
+func (l *signInPlatform) EnrollmentID(student, course string) string { return course + ":" + student }
 
-func (l *signInLMS) StudentEnrollments(_ context.Context, student string) ([]providers.Enrollment, error) {
+func (l *signInPlatform) StudentEnrollments(_ context.Context, student string) ([]providers.Enrollment, error) {
 	var out []providers.Enrollment
 	for _, p := range l.products[student] {
 		state := "active"
@@ -57,7 +57,7 @@ func (l *signInLMS) StudentEnrollments(_ context.Context, student string) ([]pro
 	return out, nil
 }
 
-func (l *signInLMS) ListEnrollments(ctx context.Context, q providers.EnrollmentQuery) ([]providers.Enrollment, error) {
+func (l *signInPlatform) ListEnrollments(ctx context.Context, q providers.EnrollmentQuery) ([]providers.Enrollment, error) {
 	var out []providers.Enrollment
 	for _, id := range l.accounts {
 		list, _ := l.StudentEnrollments(ctx, id)
@@ -70,7 +70,7 @@ func (l *signInLMS) ListEnrollments(ctx context.Context, q providers.EnrollmentQ
 	return out, nil
 }
 
-func (l *signInLMS) ChangeEnrollmentState(_ context.Context, r providers.EnrollmentStateRequest) (providers.Enrollment, error) {
+func (l *signInPlatform) ChangeEnrollmentState(_ context.Context, r providers.EnrollmentStateRequest) (providers.Enrollment, error) {
 	l.changes++
 	if _, ok := l.products[r.StudentID]; !ok {
 		return providers.Enrollment{}, fmt.Errorf("no account %s", r.StudentID)
@@ -93,7 +93,7 @@ func (l *signInLMS) ChangeEnrollmentState(_ context.Context, r providers.Enrollm
 	return providers.Enrollment{ID: l.EnrollmentID(r.StudentID, r.CourseID), StudentID: r.StudentID, CourseID: r.CourseID, State: r.State}, nil
 }
 
-func (l *signInLMS) DeactivateStudent(_ context.Context, r providers.StudentRef) (providers.OperationResult, error) {
+func (l *signInPlatform) DeactivateStudent(_ context.Context, r providers.StudentRef) (providers.OperationResult, error) {
 	l.changes++
 	if _, ok := l.products[r.StudentID]; !ok {
 		return providers.OperationResult{}, fmt.Errorf("no account %s", r.StudentID)
@@ -102,19 +102,21 @@ func (l *signInLMS) DeactivateStudent(_ context.Context, r providers.StudentRef)
 	return providers.OperationResult{Confirmed: true}, nil
 }
 
-func (l *signInLMS) has(id, product string) bool { return slices.Contains(l.products[id], product) }
+func (l *signInPlatform) has(id, product string) bool {
+	return slices.Contains(l.products[id], product)
+}
 
-// signInFixture registers signInLMS as platform 2, with facility 1 in school
+// signInFixture registers signInPlatform as platform 2, with facility 1 in school
 // 6592, two approved products and 5 seats.
-func signInFixture(t *testing.T) (*fixture, *signInLMS) {
+func signInFixture(t *testing.T) (*fixture, *signInPlatform) {
 	f, org := orgFixture(t)
 	org.schools["6592"] = []providers.Course{{ID: "GED_ACADEMY", Name: "GED Academy"}, {ID: "WORK_ESSENTIALS", Name: "Work Essentials"}}
-	lms := &signInLMS{orgLMS: org, accounts: map[string]string{}, products: map[string][]string{}, inactive: map[string]bool{}}
+	remote := &signInPlatform{orgPlatform: org, accounts: map[string]string{}, products: map[string][]string{}, inactive: map[string]bool{}}
 	registry, err := providers.NewRegistry(
-		providers.Registration{Descriptor: providers.Descriptor{ID: "canvas_oss", Name: "Test connector", Status: providers.StatusAvailable, Operations: f.lms.ops},
-			Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) { return f.lms, nil }},
+		providers.Registration{Descriptor: providers.Descriptor{ID: "canvas_oss", Name: "Test connector", Status: providers.StatusAvailable, Operations: f.remote.ops},
+			Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) { return f.remote, nil }},
 		providers.Registration{Descriptor: providers.Descriptor{ID: "essential_ed", Name: "Test sign-in platform", Status: providers.StatusAvailable, Operations: org.ops},
-			Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) { return lms, nil }},
+			Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) { return remote, nil }},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -130,8 +132,8 @@ func signInFixture(t *testing.T) (*fixture, *signInLMS) {
 	for _, product := range []string{"GED_ACADEMY", "WORK_ESSENTIALS"} {
 		f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/"+product+"/approval?facility_id=1", map[string]string{"decision": "approved"})
 	}
-	coreExec(t, f.owner, `INSERT INTO provider.lms_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (2,1,5,'unverified',true,9)`)
-	return f, lms
+	coreExec(t, f.owner, `INSERT INTO provider.platform_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (2,1,5,'unverified',true,9)`)
+	return f, remote
 }
 
 func (f *fixture) assignment(user uint, course string) models.CourseAssignment {
@@ -156,7 +158,7 @@ const (
 )
 
 func TestFirstSignInCreatesTheAccountAndLinksIt(t *testing.T) {
-	f, lms := signInFixture(t)
+	f, remote := signInFixture(t)
 	ged := map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"}
 
 	// Enrolling needs student sign-in, which is how accounts are created.
@@ -173,7 +175,7 @@ func TestFirstSignInCreatesTheAccountAndLinksIt(t *testing.T) {
 	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != database.ObservedAwaitingSignIn || a.EnrollmentID != "GED_ACADEMY:awaiting-sign-in:101" || a.Desired != "active" {
 		t.Fatal(a)
 	}
-	if lms.changes != 0 || len(lms.accounts) != 0 || f.count("provider_user_mappings", "provider_platform_id=2") != 0 {
+	if remote.changes != 0 || len(remote.accounts) != 0 || f.count("provider_user_mappings", "provider_platform_id=2") != 0 {
 		t.Fatal("enrolling a resident who hasn't signed in changed the platform")
 	}
 	if rec := f.raw(residentOne, "GET", launchGED); rec.Code != http.StatusOK {
@@ -197,7 +199,7 @@ func TestFirstSignInCreatesTheAccountAndLinksIt(t *testing.T) {
 
 	// The first sign-in creates the account; the sweep links it and
 	// confirms the course.
-	account := lms.signIn("k-101", "GED_ACADEMY")
+	account := remote.signIn("k-101", "GED_ACADEMY")
 	f.worker().Sweep(context.Background())
 	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "active" || a.EnrollmentID != "GED_ACADEMY:"+account {
 		t.Fatal(a)
@@ -206,14 +208,14 @@ func TestFirstSignInCreatesTheAccountAndLinksIt(t *testing.T) {
 	if f.db.Where("provider_platform_id=2 AND user_id=101").First(&link).Error != nil || link.ExternalUserID != account || link.ExternalLoginID == nil || *link.ExternalLoginID != "k-101@ee.unlockedlabs.org" {
 		t.Fatal(link)
 	}
-	if f.count("lms_course_events", "provider_id=2 AND user_id=101 AND action='sign_in_verified'") != 1 {
+	if f.count("platform_course_events", "provider_id=2 AND user_id=101 AND action='sign_in_verified'") != 1 {
 		t.Fatal("confirmation not recorded")
 	}
 
 	// With an account, the next product is added to it directly.
 	_ = json.Unmarshal(f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "WORK_ESSENTIALS"}), &req)
-	if req.Message != "Enrollment verified in the LMS" || !lms.has(account, "WORK_ESSENTIALS") || !lms.has(account, "GED_ACADEMY") {
-		t.Fatal(req, lms.products)
+	if req.Message != "Enrollment verified on the platform" || !remote.has(account, "WORK_ESSENTIALS") || !remote.has(account, "GED_ACADEMY") {
+		t.Fatal(req, remote.products)
 	}
 	if a := f.assignment(101, "WORK_ESSENTIALS"); a.Observed != "active" || a.EnrollmentID != "WORK_ESSENTIALS:"+account {
 		t.Fatal(a)
@@ -221,17 +223,17 @@ func TestFirstSignInCreatesTheAccountAndLinksIt(t *testing.T) {
 
 	// Ending access removes the resident's products from their account.
 	f.ok(warden, "POST", "/api/platform-provider/providers/2/residents/101/end-access", map[string]any{})
-	if len(lms.products[account]) != 0 {
-		t.Fatal("products remain", lms.products[account])
+	if len(remote.products[account]) != 0 {
+		t.Fatal("products remain", remote.products[account])
 	}
-	if f.count("lms_course_assignments", "provider_id=2 AND user_id=101 AND (desired<>'inactive' OR observed<>'inactive')") != 0 {
+	if f.count("platform_course_assignments", "provider_id=2 AND user_id=101 AND (desired<>'inactive' OR observed<>'inactive')") != 0 {
 		t.Fatal("assignments not closed")
 	}
 	f.refused(residentOne, "GET", launchGED, nil, "This course has not been approved and assigned to you")
 }
 
 func TestResidentWhoNeverSignedInLeavesNothingBehind(t *testing.T) {
-	f, lms := signInFixture(t)
+	f, remote := signInFixture(t)
 	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 102, "course_id": "GED_ACADEMY"})
 
@@ -239,11 +241,11 @@ func TestResidentWhoNeverSignedInLeavesNothingBehind(t *testing.T) {
 	if a := f.assignment(102, "GED_ACADEMY"); a.Desired != "inactive" || a.Observed != "inactive" {
 		t.Fatal(a)
 	}
-	if lms.changes != 0 || f.count("provider_user_mappings", "provider_platform_id=2") != 0 {
+	if remote.changes != 0 || f.count("provider_user_mappings", "provider_platform_id=2") != 0 {
 		t.Fatal("the platform was changed for a resident without an account")
 	}
 	var seat models.Seat
-	f.db.Joins("JOIN provider.lms_allocations al ON al.id=lms_seat_assignments.allocation_id").Where("al.provider_id=2 AND lms_seat_assignments.user_id=102").First(&seat)
+	f.db.Joins("JOIN provider.platform_allocations al ON al.id=platform_seat_assignments.allocation_id").Where("al.provider_id=2 AND platform_seat_assignments.user_id=102").First(&seat)
 	// The seat gave no access, so it's free again whatever the policy.
 	if seat.Status != "released" {
 		t.Fatal("seat not released", seat)
@@ -251,21 +253,21 @@ func TestResidentWhoNeverSignedInLeavesNothingBehind(t *testing.T) {
 }
 
 func TestWithdrawingAndResumingACourseAwaitingSignIn(t *testing.T) {
-	f, lms := signInFixture(t)
+	f, remote := signInFixture(t)
 	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
 	ged := "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1"
 
 	// Resident One has signed in; Resident Two hasn't.
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 102, "course_id": "GED_ACADEMY"})
-	account := lms.signIn("k-101", "GED_ACADEMY")
+	account := remote.signIn("k-101", "GED_ACADEMY")
 
 	// Withdrawing the course removes it from the account that exists, and
 	// closes the one that was never created.
 	f.ok(warden, "PATCH", ged, map[string]string{"decision": "withdrawn"})
 	f.drain()
-	if lms.has(account, "GED_ACADEMY") {
-		t.Fatal("product not removed", lms.products)
+	if remote.has(account, "GED_ACADEMY") {
+		t.Fatal("product not removed", remote.products)
 	}
 	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "inactive" || a.EnrollmentID != "GED_ACADEMY:"+account {
 		t.Fatal(a)
@@ -273,7 +275,7 @@ func TestWithdrawingAndResumingACourseAwaitingSignIn(t *testing.T) {
 	if a := f.assignment(102, "GED_ACADEMY"); a.Observed != "inactive" || a.Desired != "inactive" {
 		t.Fatal(a)
 	}
-	if n := f.count("lms_course_operations", "provider_id=2 AND status<>'confirmed'"); n != 0 {
+	if n := f.count("platform_course_operations", "provider_id=2 AND status<>'confirmed'"); n != 0 {
 		var ops []models.CourseOperation
 		f.db.Where("provider_id=2").Find(&ops)
 		t.Fatal("withdrawal not confirmed", ops)
@@ -284,8 +286,8 @@ func TestWithdrawingAndResumingACourseAwaitingSignIn(t *testing.T) {
 	f.ok(warden, "POST", "/api/platform-provider/providers/2/courses/GED_ACADEMY/resume/101?facility_id=1", map[string]any{})
 	f.ok(warden, "POST", "/api/platform-provider/providers/2/courses/GED_ACADEMY/resume/102?facility_id=1", map[string]any{})
 	f.drain()
-	if !lms.has(account, "GED_ACADEMY") {
-		t.Fatal("product not restored", lms.products)
+	if !remote.has(account, "GED_ACADEMY") {
+		t.Fatal("product not restored", remote.products)
 	}
 	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "active" || a.Desired != "active" {
 		t.Fatal(a)
@@ -293,7 +295,7 @@ func TestWithdrawingAndResumingACourseAwaitingSignIn(t *testing.T) {
 	if a := f.assignment(102, "GED_ACADEMY"); a.Observed != database.ObservedAwaitingSignIn || a.Desired != "active" {
 		t.Fatal(a)
 	}
-	if _, ok := lms.accounts["k-102"]; ok {
+	if _, ok := remote.accounts["k-102"]; ok {
 		t.Fatal("an account was created for a resident who never signed in")
 	}
 }
@@ -326,13 +328,13 @@ func TestSAMLPlatformSetupChecksItsSignIn(t *testing.T) {
 // TestCourseOnlyASignInCanAdd checks that such a course waits for an
 // existing account's next sign-in under its real enrollment ID.
 func TestCourseOnlyASignInCanAdd(t *testing.T) {
-	f, lms := signInFixture(t)
-	lms.schools["6592"] = append(lms.schools["6592"], providers.Course{ID: "TABE1314_PRACTICE_ACADEMY", Name: "TABE Practice"})
-	lms.signInOnly = map[string]bool{"TABE1314_PRACTICE_ACADEMY": true}
+	f, remote := signInFixture(t)
+	remote.schools["6592"] = append(remote.schools["6592"], providers.Course{ID: "TABE1314_PRACTICE_ACADEMY", Name: "TABE Practice"})
+	remote.signInOnly = map[string]bool{"TABE1314_PRACTICE_ACADEMY": true}
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/TABE1314_PRACTICE_ACADEMY/approval?facility_id=1", map[string]string{"decision": "approved"})
 	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
-	account := lms.signIn("k-101", "GED_ACADEMY")
+	account := remote.signIn("k-101", "GED_ACADEMY")
 	f.worker().Sweep(context.Background())
 
 	var req models.EnrollmentRequest
@@ -343,7 +345,7 @@ func TestCourseOnlyASignInCanAdd(t *testing.T) {
 	if a := f.assignment(101, "TABE1314_PRACTICE_ACADEMY"); a.Observed != database.ObservedAwaitingSignIn || a.EnrollmentID != "TABE1314_PRACTICE_ACADEMY:"+account || a.Desired != "active" {
 		t.Fatal(a)
 	}
-	if lms.has(account, "TABE1314_PRACTICE_ACADEMY") {
+	if remote.has(account, "TABE1314_PRACTICE_ACADEMY") {
 		t.Fatal("the platform was given a course it only adds at sign-in")
 	}
 	var mine struct {
@@ -360,7 +362,7 @@ func TestCourseOnlyASignInCanAdd(t *testing.T) {
 	if a := f.assignment(101, "TABE1314_PRACTICE_ACADEMY"); a.Observed != database.ObservedAwaitingSignIn {
 		t.Fatal("confirmed before the sign-in", a)
 	}
-	lms.signIn("k-101", "TABE1314_PRACTICE_ACADEMY")
+	remote.signIn("k-101", "TABE1314_PRACTICE_ACADEMY")
 	f.worker().Sweep(context.Background())
 	if a := f.assignment(101, "TABE1314_PRACTICE_ACADEMY"); a.Observed != "active" || a.EnrollmentID != "TABE1314_PRACTICE_ACADEMY:"+account {
 		t.Fatal(a)
@@ -371,15 +373,15 @@ func TestCourseOnlyASignInCanAdd(t *testing.T) {
 	// access holds the seat and says why; with it, the account is switched
 	// off in one change and access ends.
 	f.refused(warden, "POST", "/api/platform-provider/providers/2/residents/101/end-access", map[string]any{}, msgEndAccessRefused)
-	if f.count("lms_seat_assignments", "user_id=101 AND status='ending'") != 1 || lms.inactive[account] {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='ending'") != 1 || remote.inactive[account] {
 		t.Fatal("access ended without the platform confirming it")
 	}
-	lms.ops = append(lms.ops, providers.OpDeactivateStudent)
+	remote.ops = append(remote.ops, providers.OpDeactivateStudent)
 	f.ok(warden, "POST", "/api/platform-provider/providers/2/residents/101/end-access", map[string]any{})
-	if !lms.inactive[account] || f.count("lms_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
-		t.Fatal("account not switched off or seat not closed", lms.inactive)
+	if !remote.inactive[account] || f.count("platform_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
+		t.Fatal("account not switched off or seat not closed", remote.inactive)
 	}
-	if f.count("lms_course_assignments", "provider_id=2 AND user_id=101 AND (desired<>'inactive' OR observed<>'inactive')") != 0 {
+	if f.count("platform_course_assignments", "provider_id=2 AND user_id=101 AND (desired<>'inactive' OR observed<>'inactive')") != 0 {
 		t.Fatal("assignments not closed")
 	}
 	f.refused(residentOne, "GET", launchGED, nil, "This course has not been approved and assigned to you")
@@ -389,14 +391,14 @@ func TestCourseOnlyASignInCanAdd(t *testing.T) {
 // sign-in can't be confirmed, here because they have two account links,
 // doesn't stop the sweep confirming others or a withdrawal of the course.
 func TestOneResidentsSignInFailureHoldsUpNoOneElse(t *testing.T) {
-	f, lms := signInFixture(t)
+	f, remote := signInFixture(t)
 	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 102, "course_id": "GED_ACADEMY"})
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
 	for _, id := range []string{"x1", "x2"} {
 		coreExec(t, f.owner, `INSERT INTO provider.provider_user_mappings(user_id,provider_platform_id,external_user_id,external_username) VALUES (102,2,$1,$1)`, id)
 	}
-	account := lms.signIn("k-101", "GED_ACADEMY")
+	account := remote.signIn("k-101", "GED_ACADEMY")
 	f.worker().Sweep(context.Background())
 	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "active" || a.EnrollmentID != "GED_ACADEMY:"+account {
 		t.Fatal("another resident's failure stopped this sign-in being confirmed", a)
@@ -451,43 +453,43 @@ func TestUncheckedSignInFailsOnlyItsOwnCourse(t *testing.T) {
 // refusingAccount sets up Resident One signed in with GED Academy and a
 // practice product the platform adds only at sign-in, which the facility
 // hasn't approved, on a platform that can switch accounts off.
-func refusingAccount(t *testing.T) (*fixture, *signInLMS, string) {
-	f, lms := signInFixture(t)
-	lms.signInOnly = map[string]bool{"TABE1314_PRACTICE_ACADEMY": true}
-	lms.ops = append(lms.ops, providers.OpDeactivateStudent)
+func refusingAccount(t *testing.T) (*fixture, *signInPlatform, string) {
+	f, remote := signInFixture(t)
+	remote.signInOnly = map[string]bool{"TABE1314_PRACTICE_ACADEMY": true}
+	remote.ops = append(remote.ops, providers.OpDeactivateStudent)
 	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
-	account := lms.signIn("k-101", "GED_ACADEMY")
-	lms.signIn("k-101", "TABE1314_PRACTICE_ACADEMY")
+	account := remote.signIn("k-101", "GED_ACADEMY")
+	remote.signIn("k-101", "TABE1314_PRACTICE_ACADEMY")
 	f.worker().Sweep(context.Background())
 	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "active" {
 		t.Fatal(a)
 	}
-	return f, lms, account
+	return f, remote, account
 }
 
 // TestEndAccessKeepsAnAccountAnotherFacilityStillUses checks that ending a
 // resident's access at one facility removes that facility's course but
 // doesn't switch off an account another facility still has a course on.
 func TestEndAccessKeepsAnAccountAnotherFacilityStillUses(t *testing.T) {
-	f, lms := signInFixture(t)
-	lms.ops = append(lms.ops, providers.OpDeactivateStudent)
+	f, remote := signInFixture(t)
+	remote.ops = append(remote.ops, providers.OpDeactivateStudent)
 	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
-	account := lms.signIn("k-101", "GED_ACADEMY")
+	account := remote.signIn("k-101", "GED_ACADEMY")
 	f.worker().Sweep(context.Background())
 	// Facility 2 has its own course on the same account.
-	lms.signIn("k-101", "WORK_ESSENTIALS")
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (2,2,'WORK_ESSENTIALS',101,$1,'active','active',now())`, lms.EnrollmentID(account, "WORK_ESSENTIALS"))
+	remote.signIn("k-101", "WORK_ESSENTIALS")
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (2,2,'WORK_ESSENTIALS',101,$1,'active','active',now())`, remote.EnrollmentID(account, "WORK_ESSENTIALS"))
 
 	f.ok(warden, "POST", "/api/platform-provider/providers/2/residents/101/end-access", map[string]any{})
-	if lms.inactive[account] {
+	if remote.inactive[account] {
 		t.Fatal("switched off an account facility 2 still uses")
 	}
-	if lms.has(account, "GED_ACADEMY") || !lms.has(account, "WORK_ESSENTIALS") {
-		t.Fatal(lms.products[account])
+	if remote.has(account, "GED_ACADEMY") || !remote.has(account, "WORK_ESSENTIALS") {
+		t.Fatal(remote.products[account])
 	}
-	if f.count("lms_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
 		t.Fatal("seat not closed")
 	}
 }
@@ -496,20 +498,20 @@ func TestEndAccessKeepsAnAccountAnotherFacilityStillUses(t *testing.T) {
 // account isn't switched off while another facility's course on it still
 // waits for the resident's sign-in: that course isn't on the account yet.
 func TestEndAccessKeepsAnAccountAnotherFacilityIsWaitingOn(t *testing.T) {
-	f, lms := signInFixture(t)
-	lms.ops = append(lms.ops, providers.OpDeactivateStudent)
+	f, remote := signInFixture(t)
+	remote.ops = append(remote.ops, providers.OpDeactivateStudent)
 	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
-	account := lms.signIn("k-101", "GED_ACADEMY")
+	account := remote.signIn("k-101", "GED_ACADEMY")
 	f.worker().Sweep(context.Background())
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (2,2,'WORK_ESSENTIALS',101,'WORK_ESSENTIALS:awaiting-sign-in:101','active',$1,now())`, database.ObservedAwaitingSignIn)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (2,2,'WORK_ESSENTIALS',101,'WORK_ESSENTIALS:awaiting-sign-in:101','active',$1,now())`, database.ObservedAwaitingSignIn)
 
 	f.ok(warden, "POST", "/api/platform-provider/providers/2/residents/101/end-access", map[string]any{})
-	if lms.inactive[account] {
+	if remote.inactive[account] {
 		t.Fatal("switched off an account facility 2 is waiting on")
 	}
-	if lms.has(account, "GED_ACADEMY") {
-		t.Fatal(lms.products[account])
+	if remote.has(account, "GED_ACADEMY") {
+		t.Fatal(remote.products[account])
 	}
 }
 
@@ -519,22 +521,22 @@ func TestEndAccessKeepsAnAccountAnotherFacilityIsWaitingOn(t *testing.T) {
 // the account can't be switched off, End access says so instead of
 // reporting an unconfirmed change, and the seat stays assigned.
 func TestEndAccessSaysWhyEssentialEducationKeepsTheCourse(t *testing.T) {
-	f, lms := signInFixture(t)
-	lms.signInOnly = map[string]bool{"TABE1314_PRACTICE_ACADEMY": true}
-	lms.ops = append(lms.ops, providers.OpDeactivateStudent)
+	f, remote := signInFixture(t)
+	remote.signInOnly = map[string]bool{"TABE1314_PRACTICE_ACADEMY": true}
+	remote.ops = append(remote.ops, providers.OpDeactivateStudent)
 	f.ok(central, "PUT", signInSetup, map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs"})
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "GED_ACADEMY"})
-	account := lms.signIn("k-101", "GED_ACADEMY")
+	account := remote.signIn("k-101", "GED_ACADEMY")
 	f.worker().Sweep(context.Background())
-	lms.signIn("k-101", "TABE1314_PRACTICE_ACADEMY")
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (2,2,'TABE1314_PRACTICE_ACADEMY',101,$1,'active','active',now())`, lms.EnrollmentID(account, "TABE1314_PRACTICE_ACADEMY"))
+	remote.signIn("k-101", "TABE1314_PRACTICE_ACADEMY")
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (2,2,'TABE1314_PRACTICE_ACADEMY',101,$1,'active','active',now())`, remote.EnrollmentID(account, "TABE1314_PRACTICE_ACADEMY"))
 
 	end := "/api/platform-provider/providers/2/residents/101/end-access"
 	f.refused(warden, "POST", end, map[string]any{}, msgEndAccessRefusedElsewhere)
-	if lms.inactive[account] || !lms.has(account, "GED_ACADEMY") || !lms.has(account, "TABE1314_PRACTICE_ACADEMY") {
-		t.Fatal(lms.inactive[account], lms.products[account])
+	if remote.inactive[account] || !remote.has(account, "GED_ACADEMY") || !remote.has(account, "TABE1314_PRACTICE_ACADEMY") {
+		t.Fatal(remote.inactive[account], remote.products[account])
 	}
-	if f.count("lms_seat_assignments", "user_id=101 AND status='ending' AND end_error=?", msgEndAccessRefusedElsewhere) != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='ending' AND end_error=?", msgEndAccessRefusedElsewhere) != 1 {
 		t.Fatal("seat not left ending with the reason")
 	}
 }
@@ -544,19 +546,19 @@ func TestEndAccessSaysWhyEssentialEducationKeepsTheCourse(t *testing.T) {
 // account holds nothing else the facility approves, the account is switched
 // off, as End access does, and that's recorded.
 func TestRefusedWithdrawalSwitchesOffAnAccountWithNothingElseApproved(t *testing.T) {
-	f, lms, account := refusingAccount(t)
+	f, remote, account := refusingAccount(t)
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "withdrawn"})
 	f.drain()
-	if !lms.inactive[account] {
+	if !remote.inactive[account] {
 		t.Fatal("account not switched off")
 	}
 	if a := f.assignment(101, "GED_ACADEMY"); a.Observed != "inactive" || a.Desired != "inactive" {
 		t.Fatal(a)
 	}
-	if f.count("lms_course_operations", "provider_id=2 AND course_id='GED_ACADEMY' AND status='confirmed'") != 1 {
+	if f.count("platform_course_operations", "provider_id=2 AND course_id='GED_ACADEMY' AND status='confirmed'") != 1 {
 		t.Fatal("withdrawal not confirmed")
 	}
-	if f.count("lms_course_events", "provider_id=2 AND user_id=101 AND course_id='GED_ACADEMY' AND action='platform_account_deactivated'") != 1 {
+	if f.count("platform_course_events", "provider_id=2 AND user_id=101 AND course_id='GED_ACADEMY' AND action='platform_account_deactivated'") != 1 {
 		t.Fatal("switching the account off not recorded")
 	}
 }
@@ -567,7 +569,7 @@ func TestRefusedWithdrawalSwitchesOffAnAccountWithNothingElseApproved(t *testing
 // ending the resident's access then closes it, so a deleted resident's links
 // aren't kept forever by it.
 func TestRefusedWithdrawalFailsOnceWhileTheAccountKeepsApprovedCourses(t *testing.T) {
-	f, lms, account := refusingAccount(t)
+	f, remote, account := refusingAccount(t)
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "WORK_ESSENTIALS"})
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "withdrawn"})
 	f.drain()
@@ -579,25 +581,25 @@ func TestRefusedWithdrawalFailsOnceWhileTheAccountKeepsApprovedCourses(t *testin
 	if op.Status != "failed" || op.Message != want || op.Attempts != 5 {
 		t.Fatal(op)
 	}
-	if lms.inactive[account] || !lms.has(account, "GED_ACADEMY") || !lms.has(account, "WORK_ESSENTIALS") {
-		t.Fatal("the account changed", lms.products, lms.inactive)
+	if remote.inactive[account] || !remote.has(account, "GED_ACADEMY") || !remote.has(account, "WORK_ESSENTIALS") {
+		t.Fatal("the account changed", remote.products, remote.inactive)
 	}
-	changes := lms.changes
-	coreExec(t, f.owner, `UPDATE provider.lms_course_operations SET next_at=now() - interval '1 hour' WHERE id=$1`, op.ID)
-	if f.worker().ProcessOne(context.Background()) || lms.changes != changes {
+	changes := remote.changes
+	coreExec(t, f.owner, `UPDATE provider.platform_course_operations SET next_at=now() - interval '1 hour' WHERE id=$1`, op.ID)
+	if f.worker().ProcessOne(context.Background()) || remote.changes != changes {
 		t.Fatal("a refused withdrawal was retried")
 	}
 
 	// A resident's own suspension refused the same way is cancelled once
 	// their access ends, which switches the account off, so a deleted
 	// resident's account link can then go.
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,actor_id,status,attempts,message,next_at) VALUES ('suspend/101/1',2,1,'GED_ACADEMY',101,'suspend',1,9,'failed',5,$1,now())`, want)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,actor_id,status,attempts,message,next_at) VALUES ('suspend/101/1',2,1,'GED_ACADEMY',101,'suspend',1,9,'failed',5,$1,now())`, want)
 	coreExec(t, f.owner, "UPDATE public.users SET deleted_at=now() WHERE id=101")
 	f.worker().EndDepartedAccess(context.Background())
-	if !lms.inactive[account] || f.count("lms_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
-		t.Fatal("access not ended", lms.inactive)
+	if !remote.inactive[account] || f.count("platform_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
+		t.Fatal("access not ended", remote.inactive)
 	}
-	if f.count("lms_course_operations", "user_id=101 AND status='cancelled' AND message='Cancelled because the resident''s platform access ended'") != 1 {
+	if f.count("platform_course_operations", "user_id=101 AND status='cancelled' AND message='Cancelled because the resident''s platform access ended'") != 1 {
 		t.Fatal("the resident's refused suspension not cancelled")
 	}
 	if f.count("provider_user_mappings", "provider_platform_id=2 AND user_id=101 AND deleted_at IS NULL") != 0 {
@@ -609,9 +611,9 @@ func TestRefusedWithdrawalFailsOnceWhileTheAccountKeepsApprovedCourses(t *testin
 // refused withdrawal that also met an account nobody is linked to is
 // retried, since linking that account lets a retry close it.
 func TestRefusedWithdrawalIsRetriedWhileEnrollmentsAreUnlinked(t *testing.T) {
-	f, lms, _ := refusingAccount(t)
+	f, remote, _ := refusingAccount(t)
 	f.ok(warden, "POST", enrollEE, map[string]any{"user_id": 101, "course_id": "WORK_ESSENTIALS"})
-	lms.signIn("k-nobody", "GED_ACADEMY")
+	remote.signIn("k-nobody", "GED_ACADEMY")
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "withdrawn"})
 	f.worker().ProcessOne(context.Background())
 	var op models.CourseOperation

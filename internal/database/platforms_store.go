@@ -84,7 +84,7 @@ func (q *Queries) CreatePlatform(p *models.Platform) error {
 
 // UpdatePlatform saves changes to platform id. With clearSignIn its resident
 // sign-in settings go too: its SAML settings and the sign-on provider
-// recorded in the LMS.
+// recorded on the platform.
 func (q *Queries) UpdatePlatform(id uint, changes map[string]any, clearSignIn bool) error {
 	if clearSignIn {
 		if err := q.tx.Where("provider_id = ?", id).Delete(&models.SAMLServiceProvider{}).Error; err != nil {
@@ -113,7 +113,7 @@ func (db *DB) DeletePlatform(ctx context.Context, id uint) error {
 	})
 }
 
-// SetPlatformAuthProvider records the platform's sign-on provider in the LMS
+// SetPlatformAuthProvider records the platform's sign-on provider on the platform
 // (Canvas's authentication provider ID).
 func (db *DB) SetPlatformAuthProvider(ctx context.Context, id uint, external string) error {
 	err := db.WithContext(ctx).Model(&models.Platform{}).Where("id = ?", id).

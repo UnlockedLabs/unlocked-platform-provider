@@ -1,5 +1,5 @@
 -- +goose Up
--- Provider Platforms' tables and the LMS jobs' cron_jobs and runnable_tasks
+-- Provider Platforms' tables and the platform jobs' cron_jobs and runnable_tasks
 -- move into their own schema, and its queries run as the provider role, which
 -- can write only that schema and read only core's users (EN-199). Goose runs
 -- this in one transaction, so a failure leaves the database as it was.

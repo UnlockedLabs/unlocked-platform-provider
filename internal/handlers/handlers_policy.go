@@ -55,11 +55,11 @@ func restrictions(p models.ResidentPolicy) map[string]string {
 	}
 }
 
-// handleResidentPolicyApply saves the desired revision before any LMS change,
+// handleResidentPolicyApply saves the desired revision before any platform change,
 // so an interrupted apply stays blocked and can be retried. Enrollment and
 // launch stay blocked until the connector reports the restrictions verified.
 // The platform is called with no transaction open; the allocation's policy
-// lock keeps overlapping revisions reaching the LMS in order, and only the
+// lock keeps overlapping revisions reaching the platform in order, and only the
 // current one is saved.
 func (s *server) handleResidentPolicyApply(w http.ResponseWriter, r *http.Request) error {
 	a, e := s.policyAllocation(r)

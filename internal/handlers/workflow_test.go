@@ -94,7 +94,7 @@ func TestSetupCheckReportsWithoutSaving(t *testing.T) {
 	if !found {
 		t.Fatalf("connector configuration check missing: %+v", out.Checks)
 	}
-	if f.count("lms_subscriptions", "true") != 0 {
+	if f.count("platform_subscriptions", "true") != 0 {
 		t.Fatal("setup check saved an agreement")
 	}
 }
@@ -117,16 +117,16 @@ func TestEnrollmentCreatesAccountOnceAndRecordsEverything(t *testing.T) {
 	f.db.Where("provider_platform_id=1 AND user_id=101").Take(&account)
 	var username string
 	f.db.Raw("SELECT username FROM users WHERE id=101").Scan(&username)
-	if account.ExternalUserID == "" || account.ExternalUsername != username || account.AuthenticationProviderStatus != "none" || account.CreateUserID == nil || *account.CreateUserID != warden.UserID || f.lms.created != 1 {
-		t.Fatalf("%+v created=%d", account, f.lms.created)
+	if account.ExternalUserID == "" || account.ExternalUsername != username || account.AuthenticationProviderStatus != "none" || account.CreateUserID == nil || *account.CreateUserID != warden.UserID || f.remote.created != 1 {
+		t.Fatalf("%+v created=%d", account, f.remote.created)
 	}
-	if f.count("lms_seat_assignments", "user_id=101 AND status='active'") != 1 || f.count("lms_course_assignments", "user_id=101 AND observed='active'") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='active'") != 1 || f.count("platform_course_assignments", "user_id=101 AND observed='active'") != 1 {
 		t.Fatal("seat or assignment not recorded")
 	}
 	if code, msg, _ := f.enroll(101, "6"); code != 200 {
 		t.Fatal(code, msg)
 	}
-	if f.lms.created != 1 || f.count("lms_seat_assignments", "user_id=101") != 1 {
+	if f.remote.created != 1 || f.count("platform_seat_assignments", "user_id=101") != 1 {
 		t.Fatal("second course created another account or seat")
 	}
 }
@@ -139,7 +139,7 @@ func TestNewAccountUsesThePlatformsSignOnProvider(t *testing.T) {
 	if code, msg, _ := f.enroll(101, "5"); code != 200 {
 		t.Fatal(code, msg)
 	}
-	if r := f.lms.lastStudent; r.ExternalID != "k-101" || r.Username != "residentone" || r.Options["authentication_provider_id"] != "4" {
+	if r := f.remote.lastStudent; r.ExternalID != "k-101" || r.Username != "residentone" || r.Options["authentication_provider_id"] != "4" {
 		t.Fatalf("%+v", r)
 	}
 	var account models.UserMapping
@@ -164,8 +164,8 @@ func TestEnrollmentUsesExistingAccountLink(t *testing.T) {
 	if code, msg, _ := f.enroll(101, "5"); code != 200 {
 		t.Fatal(code, msg)
 	}
-	if f.lms.created != 0 || f.lms.lastEnroll.StudentID != "777" || f.count("provider_user_mappings", "user_id=101") != 3 {
-		t.Fatalf("created=%d enrolled=%s", f.lms.created, f.lms.lastEnroll.StudentID)
+	if f.remote.created != 0 || f.remote.lastEnroll.StudentID != "777" || f.count("provider_user_mappings", "user_id=101") != 3 {
+		t.Fatalf("created=%d enrolled=%s", f.remote.created, f.remote.lastEnroll.StudentID)
 	}
 }
 
@@ -178,13 +178,13 @@ func TestAmbiguousAccountLinksAreRefused(t *testing.T) {
 	if code, msg, _ := f.enroll(101, "5"); code != http.StatusBadRequest || !strings.Contains(msg, "more than one account link") {
 		t.Fatal(code, msg)
 	}
-	// An account the LMS returns that already belongs to another resident.
+	// An account the platform returns that already belongs to another resident.
 	f.link(1, 103, "1")
-	f.lms.nextID = 0
+	f.remote.nextID = 0
 	if code, msg, _ := f.enroll(102, "5"); code != http.StatusBadRequest || !strings.Contains(msg, "ambiguous") {
 		t.Fatal(code, msg)
 	}
-	if f.lms.created != 1 || f.count("provider_user_mappings", "user_id=102") != 0 {
+	if f.remote.created != 1 || f.count("provider_user_mappings", "user_id=102") != 0 {
 		t.Fatal("shared account was linked")
 	}
 }
@@ -193,9 +193,9 @@ func TestFailedEnrollmentKeepsAccountAndSeatAndRetriesCleanly(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
-	f.lms.failEnroll = true
+	f.remote.failEnroll = true
 	code, msg, _ := f.enroll(101, "5")
-	if code != http.StatusBadRequest || msg != "The LMS enrollment could not be created" {
+	if code != http.StatusBadRequest || msg != "The platform enrollment could not be created" {
 		t.Fatal(code, msg)
 	}
 	if strings.Contains(msg, "secret") {
@@ -210,15 +210,15 @@ func TestFailedEnrollmentKeepsAccountAndSeatAndRetriesCleanly(t *testing.T) {
 	// happened there: the account link and the seat are kept for the retry
 	// or End access (a failure before the platform is asked gives the seat
 	// back; see TestSeatsAreNotStrandedByFailedEnrollments).
-	if f.count("provider_user_mappings", "user_id=101") != 1 || f.count("lms_seat_assignments", "user_id=101 AND status='reserved'") != 1 {
+	if f.count("provider_user_mappings", "user_id=101") != 1 || f.count("platform_seat_assignments", "user_id=101 AND status='reserved'") != 1 {
 		t.Fatal("account link or reserved seat lost on failure")
 	}
-	f.lms.failEnroll = false
+	f.remote.failEnroll = false
 	if code, msg, _ := f.enroll(101, "5"); code != 200 {
 		t.Fatal(code, msg)
 	}
-	if f.lms.created != 1 {
-		t.Fatal("retry created a second LMS account", f.lms.created)
+	if f.remote.created != 1 {
+		t.Fatal("retry created a second platform account", f.remote.created)
 	}
 }
 
@@ -290,9 +290,9 @@ func TestWithdrawalSuspendsMatchingEnrollmentsOnly(t *testing.T) {
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	f.enroll(101, "5")
-	// Resident 103 at facility 2 also takes course 5 in the LMS.
+	// Resident 103 at facility 2 also takes course 5 in the platform.
 	f.link(1, 103, "900")
-	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("900x", "900", "5", "active"))
+	f.remote.enrollments = append(f.remote.enrollments, providersEnrollment("900x", "900", "5", "active"))
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	w := f.worker()
 	if !w.ProcessOne(context.Background()) {
@@ -305,10 +305,10 @@ func TestWithdrawalSuspendsMatchingEnrollmentsOnly(t *testing.T) {
 	}
 	var a models.CourseAssignment
 	f.db.Where("user_id=101").Take(&a)
-	if a.Observed != "inactive" || f.lms.state(a.EnrollmentID) != "inactive" {
+	if a.Observed != "inactive" || f.remote.state(a.EnrollmentID) != "inactive" {
 		t.Fatalf("%+v", a)
 	}
-	if f.lms.state("900x") != "active" {
+	if f.remote.state("900x") != "active" {
 		t.Fatal("suspended another facility's resident")
 	}
 }
@@ -324,8 +324,8 @@ func TestUnmappedEnrollmentBlocksOnlyItsOwnOperations(t *testing.T) {
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	w := f.worker()
 	w.ProcessOne(context.Background())
-	// Someone UnlockEd doesn't know takes course 5 in the LMS.
-	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("999x", "999", "5", "active"))
+	// Someone UnlockEd doesn't know takes course 5 in the platform.
+	f.remote.enrollments = append(f.remote.enrollments, providersEnrollment("999x", "999", "5", "active"))
 	f.approve("5")
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
 	w.ProcessOne(context.Background())
@@ -353,7 +353,7 @@ func TestUnmappedEnrollmentApprovedElsewhereDoesntBlockAWithdrawal(t *testing.T)
 	f.approve("5")
 	f.enroll(101, "5")
 	f.ok(central, "PATCH", "/api/platform-provider/providers/1/courses/5/approval?facility_id=2", map[string]string{"decision": "approved"})
-	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("999x", "999", "5", "active"))
+	f.remote.enrollments = append(f.remote.enrollments, providersEnrollment("999x", "999", "5", "active"))
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	f.worker().ProcessOne(context.Background())
 	var op models.CourseOperation
@@ -363,12 +363,12 @@ func TestUnmappedEnrollmentApprovedElsewhereDoesntBlockAWithdrawal(t *testing.T)
 	}
 	var a models.CourseAssignment
 	f.db.Where("user_id=101").Take(&a)
-	if a.Observed != "inactive" || f.lms.state("999x") != "active" {
-		t.Fatalf("%+v unmapped=%q", a, f.lms.state("999x"))
+	if a.Observed != "inactive" || f.remote.state("999x") != "active" {
+		t.Fatalf("%+v unmapped=%q", a, f.remote.state("999x"))
 	}
 }
 
-// TestAmbiguousEnrollmentAtAnotherFacility checks an LMS enrollment linked
+// TestAmbiguousEnrollmentAtAnotherFacility checks a platform enrollment linked
 // to more than one resident doesn't fail a facility's withdrawal when every
 // one of them is at another facility, and does when one is at this one.
 func TestAmbiguousEnrollmentAtAnotherFacility(t *testing.T) {
@@ -376,11 +376,11 @@ func TestAmbiguousEnrollmentAtAnotherFacility(t *testing.T) {
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	f.enroll(101, "5")
-	// LMS account 777 is linked twice, both times to resident 103, at
+	// platform account 777 is linked twice, both times to resident 103, at
 	// facility 2; 888 to residents 101 and 102, at facility 1.
 	f.link(1, 103, "777")
 	f.link(1, 103, "777")
-	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("777x", "777", "5", "active"))
+	f.remote.enrollments = append(f.remote.enrollments, providersEnrollment("777x", "777", "5", "active"))
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	w := f.worker()
 	w.ProcessOne(context.Background())
@@ -391,7 +391,7 @@ func TestAmbiguousEnrollmentAtAnotherFacility(t *testing.T) {
 	}
 	f.link(1, 101, "888")
 	f.link(1, 102, "888")
-	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("888x", "888", "5", "active"))
+	f.remote.enrollments = append(f.remote.enrollments, providersEnrollment("888x", "888", "5", "active"))
 	f.approve("5")
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	w.ProcessOne(context.Background())
@@ -415,7 +415,7 @@ func TestAmbiguousEnrollmentWithNoFacility(t *testing.T) {
 	f.enroll(101, "5")
 	f.link(1, 104, "999")
 	f.link(1, 105, "999")
-	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("999x", "999", "5", "active"))
+	f.remote.enrollments = append(f.remote.enrollments, providersEnrollment("999x", "999", "5", "active"))
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	f.worker().ProcessOne(context.Background())
 	var op models.CourseOperation
@@ -435,10 +435,10 @@ func TestResumeSaysWhyTheSeatCantBeUsed(t *testing.T) {
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	f.worker().ProcessOne(context.Background())
 	f.approve("5")
-	f.db.Exec("UPDATE lms_subscriptions SET starts_at=now()-interval '400 days', ends_at=now()-interval '1 day', verified_on=now()-interval '400 days'")
+	f.db.Exec("UPDATE platform_subscriptions SET starts_at=now()-interval '400 days', ends_at=now()-interval '1 day', verified_on=now()-interval '400 days'")
 	f.refused(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil,
 		"The resident's seat is outside its license or agreement term, so access can't be resumed.")
-	f.db.Exec("UPDATE lms_seat_assignments SET status='released'")
+	f.db.Exec("UPDATE platform_seat_assignments SET status='released'")
 	f.refused(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil,
 		"This resident has no active seat. Enroll them in the course again instead.")
 }
@@ -455,12 +455,12 @@ func TestOneFailedSuspensionDoesNotStopTheOthers(t *testing.T) {
 	var first, second models.CourseAssignment
 	f.db.Where("user_id=101").Take(&first)
 	f.db.Where("user_id=102").Take(&second)
-	f.lms.mu.Lock()
-	f.lms.failChangeFor = first.EnrollmentID
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.failChangeFor = first.EnrollmentID
+	f.remote.mu.Unlock()
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	f.worker().ProcessOne(context.Background())
-	if f.lms.state(second.EnrollmentID) != "inactive" {
+	if f.remote.state(second.EnrollmentID) != "inactive" {
 		t.Fatal("one resident's failure stopped another's suspension")
 	}
 	var op models.CourseOperation
@@ -477,17 +477,17 @@ func TestOldFailedWithdrawalDoesNotBlockEnrolling(t *testing.T) {
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	f.enroll(101, "5")
-	f.lms.mu.Lock()
-	f.lms.failChange = true
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.failChange = true
+	f.remote.mu.Unlock()
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	f.worker().ProcessOne(context.Background())
-	if f.count("lms_course_operations", "action='suspend' AND status='failed'") != 1 {
+	if f.count("platform_course_operations", "action='suspend' AND status='failed'") != 1 {
 		t.Fatal("withdrawal didn't fail")
 	}
-	f.lms.mu.Lock()
-	f.lms.failChange = false
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.failChange = false
+	f.remote.mu.Unlock()
 	f.approve("5")
 	if code, msg, _ := f.enroll(102, "5"); code != 200 {
 		t.Fatal("an old failed withdrawal blocked enrolling:", msg)
@@ -499,7 +499,7 @@ func TestLostReplyReconcilesWithoutRepeatingTheChange(t *testing.T) {
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	f.enroll(101, "5")
-	f.lms.loseReply = true
+	f.remote.loseReply = true
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	w := f.worker()
 	w.ProcessOne(context.Background())
@@ -508,12 +508,12 @@ func TestLostReplyReconcilesWithoutRepeatingTheChange(t *testing.T) {
 	if op.Status != "failed" || strings.Contains(op.Message, "lost") {
 		t.Fatalf("%+v", op)
 	}
-	f.lms.loseReply = false
+	f.remote.loseReply = false
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/operations/"+itoa(op.ID)+"/retry", nil)
 	w.ProcessOne(context.Background())
 	f.db.Where("action='suspend'").Take(&op)
-	if op.Status != "confirmed" || f.lms.changes != 1 {
-		t.Fatalf("retry repeated a successful change: %+v changes=%d", op, f.lms.changes)
+	if op.Status != "confirmed" || f.remote.changes != 1 {
+		t.Fatalf("retry repeated a successful change: %+v changes=%d", op, f.remote.changes)
 	}
 }
 
@@ -523,13 +523,13 @@ func TestInterruptedWorkerLeaseIsRecovered(t *testing.T) {
 	f.approve("5")
 	f.enroll(101, "5")
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
-	f.db.Exec("UPDATE lms_course_operations SET status='running', updated_at=now()-interval '4 minutes'")
+	f.db.Exec("UPDATE platform_course_operations SET status='running', updated_at=now()-interval '4 minutes'")
 	w := f.worker()
 	w.Sweep(context.Background())
 	if !w.ProcessOne(context.Background()) {
 		t.Fatal("interrupted operation not recovered")
 	}
-	if f.count("lms_course_operations", "status='confirmed'") != 1 {
+	if f.count("platform_course_operations", "status='confirmed'") != 1 {
 		t.Fatal("not confirmed")
 	}
 }
@@ -547,14 +547,14 @@ func TestResumeRequiresActiveSeatAndCancelsWhenWithdrawn(t *testing.T) {
 	// Withdrawn again before the resume runs: the resume is cancelled.
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	w.ProcessOne(context.Background())
-	if f.count("lms_course_operations", "action='resume' AND status='cancelled'") != 1 {
+	if f.count("platform_course_operations", "action='resume' AND status='cancelled'") != 1 {
 		var ops []models.CourseOperation
 		f.db.Find(&ops)
 		t.Fatalf("resume not cancelled: %+v", ops)
 	}
 	f.approve("5")
 	for _, state := range []string{"ending", "consumed", "released"} {
-		f.db.Exec("UPDATE lms_seat_assignments SET status=?", state)
+		f.db.Exec("UPDATE platform_seat_assignments SET status=?", state)
 		f.refused(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil, "")
 	}
 }
@@ -566,18 +566,18 @@ func TestEndAccessSuspendsThenConsumesOrReleases(t *testing.T) {
 			f.subscribe(policy, 3)
 			f.approve("5")
 			f.enroll(101, "5")
-			f.lms.failChange = true
-			f.refused(warden, "POST", "/api/platform-provider/providers/1/residents/101/end-access", nil, "LMS suspension is not confirmed; the seat remains assigned")
-			if f.count("lms_seat_assignments", "user_id=101 AND status='ending'") != 1 {
+			f.remote.failChange = true
+			f.refused(warden, "POST", "/api/platform-provider/providers/1/residents/101/end-access", nil, "Platform suspension is not confirmed; the seat remains assigned")
+			if f.count("platform_seat_assignments", "user_id=101 AND status='ending'") != 1 {
 				t.Fatal("seat not held while closing")
 			}
 			if _, msg, _ := f.enroll(101, "6"); msg != "The course must be approved for this facility" {
 				t.Fatal(msg)
 			}
-			f.lms.failChange = false
+			f.remote.failChange = false
 			var out map[string]string
 			_ = json.Unmarshal(f.ok(warden, "POST", "/api/platform-provider/providers/1/residents/101/end-access", nil), &out)
-			if out["status"] != want || f.count("lms_course_assignments", "user_id=101 AND observed='inactive'") != 1 {
+			if out["status"] != want || f.count("platform_course_assignments", "user_id=101 AND observed='inactive'") != 1 {
 				t.Fatalf("%v", out)
 			}
 		})
@@ -588,27 +588,27 @@ func TestReviewAndEnableEnforcement(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)
 	f.link(1, 101, "500")
-	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "500", "5", "active"), providersEnrollment("e2", "unknown", "6", "active")}
+	f.remote.enrollments = []providersEnrollmentT{providersEnrollment("e1", "500", "5", "active"), providersEnrollment("e2", "unknown", "6", "active")}
 	var rv review
 	_ = json.Unmarshal(f.ok(warden, "POST", "/api/platform-provider/providers/1/access/review", nil), &rv)
 	if rv.Unresolved != 1 || rv.Token == "" {
 		t.Fatalf("%+v", rv)
 	}
 	f.refused(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": "stale", "confirm": true}, "Course approvals or enrollments changed; review again")
-	f.refused(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": rv.Token, "confirm": true}, "resolve unmapped or ambiguous LMS enrollments before enabling enforcement")
-	f.lms.enrollments = f.lms.enrollments[:1]
+	f.refused(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": rv.Token, "confirm": true}, "resolve unmapped or ambiguous platform enrollments before enabling enforcement")
+	f.remote.enrollments = f.remote.enrollments[:1]
 	f.approve("5")
 	_ = json.Unmarshal(f.ok(warden, "POST", "/api/platform-provider/providers/1/access/review", nil), &rv)
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": rv.Token, "confirm": true})
-	if f.count("lms_course_assignments", "user_id=101 AND enrollment_id='e1' AND desired='active'") != 1 {
+	if f.count("platform_course_assignments", "user_id=101 AND enrollment_id='e1' AND desired='active'") != 1 {
 		t.Fatal("approved enrollment not adopted")
 	}
 	// Restrictions are already verified, so the enrollment recorded here
 	// is moved to the resident role.
-	if f.count("lms_course_operations", "user_id=101 AND course_id='5' AND action='move_role'") != 1 {
+	if f.count("platform_course_operations", "user_id=101 AND course_id='5' AND action='move_role'") != 1 {
 		t.Fatal("recorded enrollment not moved to the resident role")
 	}
-	if f.count("lms_course_policies", "course_id='6' AND decision='withdrawn'") != 1 || f.count("lms_course_operations", "course_id='6' AND action='suspend'") != 1 {
+	if f.count("platform_course_policies", "course_id='6' AND decision='withdrawn'") != 1 || f.count("platform_course_operations", "course_id='6' AND action='suspend'") != 1 {
 		t.Fatal("unreviewed course not withdrawn")
 	}
 }
@@ -631,7 +631,7 @@ func TestAnotherFacilitysUnresolvedEnrollmentsDontBlockEnabling(t *testing.T) {
 	f.link(1, 103, "700")
 	f.approve("5")
 	f.ok(central, "PATCH", "/api/platform-provider/providers/1/courses/6/approval?facility_id=2", map[string]string{"decision": "approved"})
-	f.lms.enrollments = []providersEnrollmentT{
+	f.remote.enrollments = []providersEnrollmentT{
 		providersEnrollment("e1", "600", "5", "active"),
 		providersEnrollment("e2", "700", "5", "active"),
 		providersEnrollment("e3", "unknown", "6", "active"),
@@ -647,16 +647,16 @@ func TestAnotherFacilitysUnresolvedEnrollmentsDontBlockEnabling(t *testing.T) {
 	if rv.Unresolved != 2 || rv.Elsewhere != 2 {
 		t.Fatalf("%+v", rv)
 	}
-	f.refused(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": rv.Token, "confirm": true}, "resolve unmapped or ambiguous LMS enrollments before enabling enforcement")
+	f.refused(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": rv.Token, "confirm": true}, "resolve unmapped or ambiguous platform enrollments before enabling enforcement")
 
 	// With those enrollments gone, the other facility's don't hold it back.
-	f.lms.enrollments = []providersEnrollmentT{f.lms.enrollments[0], f.lms.enrollments[2]}
+	f.remote.enrollments = []providersEnrollmentT{f.remote.enrollments[0], f.remote.enrollments[2]}
 	rv = review()
 	if rv.Unresolved != 0 || rv.Elsewhere != 2 {
 		t.Fatalf("%+v", rv)
 	}
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/access/enable", map[string]any{"token": rv.Token, "confirm": true})
-	if f.count("lms_course_settings", "provider_id=1 AND facility_id=1 AND enabled") != 1 {
+	if f.count("platform_course_settings", "provider_id=1 AND facility_id=1 AND enabled") != 1 {
 		t.Fatal("enforcement not enabled")
 	}
 }
@@ -667,12 +667,12 @@ func TestReviewReadsThePlatformWithNoFacilityLock(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)
 	f.link(1, 101, "500")
-	f.lms.enrollments = []providersEnrollmentT{providersEnrollment("e1", "500", "5", "active")}
+	f.remote.enrollments = []providersEnrollmentT{providersEnrollment("e1", "500", "5", "active")}
 	f.approve("5")
 	var rv review
 	_ = json.Unmarshal(f.ok(warden, "POST", "/api/platform-provider/providers/1/access/review", nil), &rv)
 	calls, held := 0, 0
-	f.lms.duringList = func() {
+	f.remote.duringList = func() {
 		calls++
 		tx, err := f.owner.Begin()
 		if err != nil {
@@ -681,11 +681,11 @@ func TestReviewReadsThePlatformWithNoFacilityLock(t *testing.T) {
 		}
 		defer func() { _ = tx.Rollback() }()
 		var got bool
-		if err := tx.QueryRow("SELECT pg_try_advisory_lock(hashtextextended('lms-access/1/1',0))").Scan(&got); err != nil {
+		if err := tx.QueryRow("SELECT pg_try_advisory_lock(hashtextextended('platform-access/1/1',0))").Scan(&got); err != nil {
 			t.Error(err)
 		}
 		if got {
-			_, _ = tx.Exec("SELECT pg_advisory_unlock(hashtextextended('lms-access/1/1',0))")
+			_, _ = tx.Exec("SELECT pg_advisory_unlock(hashtextextended('platform-access/1/1',0))")
 		} else {
 			held++
 		}
@@ -703,7 +703,7 @@ func TestCourseAccessDatabaseFailureIsNotAUserMessage(t *testing.T) {
 	f := newFixture(t)
 	retry := "/api/platform-provider/providers/1/operations/999/retry"
 	f.refused(warden, "POST", retry, nil, "Failed operation not found in this facility")
-	coreExec(t, f.owner, "ALTER TABLE provider.lms_course_operations RENAME TO lms_course_operations_gone")
+	coreExec(t, f.owner, "ALTER TABLE provider.platform_course_operations RENAME TO platform_course_operations_gone")
 	code, msg, _ := f.call(warden, "POST", retry, nil)
 	if code != http.StatusInternalServerError || msg == "Failed operation not found in this facility" {
 		t.Fatalf("retry: got %d %q, want a 500", code, msg)
@@ -721,7 +721,7 @@ func TestResidentRestrictionsGateEnrollmentAndLaunch(t *testing.T) {
 	f := newFixture(t)
 	alloc := f.subscribe("non_reusable", 3)
 	f.approve("5")
-	f.lms.restriction = providers_RestrictionResult("role-7", []string{"discussions", "messaging", "roster", "collaborations"}, []string{"conferences"}, true)
+	f.remote.restriction = providers_RestrictionResult("role-7", []string{"discussions", "messaging", "roster", "collaborations"}, []string{"conferences"}, true)
 	var p models.ResidentPolicy
 	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"}), &p)
 	if p.Status != "needs_attention" || !strings.Contains(p.Message, "cannot enforce the conferences restriction") {
@@ -730,7 +730,7 @@ func TestResidentRestrictionsGateEnrollmentAndLaunch(t *testing.T) {
 	if _, msg, _ := f.enroll(101, "5"); msg != "Central office must resolve resident feature restrictions before enrollment or launch" {
 		t.Fatal(msg)
 	}
-	f.lms.restriction = providers_RestrictionResult("role-7", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	f.remote.restriction = providers_RestrictionResult("role-7", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
 	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "read_only"}), &p)
 	if p.Status != "verified" || p.RoleID != "role-7" {
 		t.Fatalf("%+v", p)
@@ -738,13 +738,13 @@ func TestResidentRestrictionsGateEnrollmentAndLaunch(t *testing.T) {
 	if code, msg, _ := f.enroll(101, "5"); code != 200 {
 		t.Fatal(msg)
 	}
-	if f.lms.lastEnroll.Options[RestrictionReferenceOption] != "role-7" {
-		t.Fatalf("restriction reference not passed: %+v", f.lms.lastEnroll)
+	if f.remote.lastEnroll.Options[RestrictionReferenceOption] != "role-7" {
+		t.Fatalf("restriction reference not passed: %+v", f.remote.lastEnroll)
 	}
 	// With an enrollment recorded, applying again updates the same role in
 	// place, which the enrollment already has, so it stays verified.
 	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"}), &p)
-	if p.Status != "verified" || p.RoleID != "role-7" || f.count("lms_resident_policy_events", "true") != 6 {
+	if p.Status != "verified" || p.RoleID != "role-7" || f.count("platform_resident_policy_events", "true") != 6 {
 		t.Fatalf("%+v", p)
 	}
 	if code, msg, _ := f.enroll(102, "5"); code != 200 {
@@ -752,30 +752,30 @@ func TestResidentRestrictionsGateEnrollmentAndLaunch(t *testing.T) {
 	}
 	// A different role doesn't reach the enrollments made with the old one,
 	// so they're moved to it without holding up the facility.
-	f.lms.restriction = providers_RestrictionResult("role-8", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	f.remote.restriction = providers_RestrictionResult("role-8", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
 	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"}), &p)
-	if p.Status != "verified" || p.RoleID != "role-8" || !strings.Contains(p.Message, "2 existing enrollments are being moved") || f.count("lms_course_operations", "action='move_role'") != 2 {
+	if p.Status != "verified" || p.RoleID != "role-8" || !strings.Contains(p.Message, "2 existing enrollments are being moved") || f.count("platform_course_operations", "action='move_role'") != 2 {
 		t.Fatalf("%+v", p)
 	}
-	f.lms.restriction = providers_RestrictionResult("role-7", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	f.remote.restriction = providers_RestrictionResult("role-7", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
 	f.refused(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "loud"}, "Choose a valid discussion restriction")
 	// Platform-wide restrictions (no reference, as Kolibri's) cover existing
 	// enrollments, so applying them again with enrollments recorded verifies.
-	f.lms.restriction = providers_RestrictionResult("", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	f.remote.restriction = providers_RestrictionResult("", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
 	_ = json.Unmarshal(f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"}), &p)
 	if p.Status != "verified" {
 		t.Fatalf("%+v", p)
 	}
 }
 
-// TestApplyingRestrictionsHoldsNoFacilityLock checks the LMS applies
+// TestApplyingRestrictionsHoldsNoFacilityLock checks the platform applies
 // restrictions with no transaction holding the facility's scope lock, under
 // the allocation's policy lock, and that a revision saved meanwhile keeps
 // the older apply from being recorded.
 func TestApplyingRestrictionsHoldsNoFacilityLock(t *testing.T) {
 	f := newFixture(t)
 	alloc := f.subscribe("non_reusable", 3)
-	f.lms.restriction = providers_RestrictionResult("role-7", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	f.remote.restriction = providers_RestrictionResult("role-7", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
 	try := func(key string) bool {
 		tx, err := f.owner.Begin()
 		if err != nil {
@@ -793,27 +793,27 @@ func TestApplyingRestrictionsHoldsNoFacilityLock(t *testing.T) {
 		return got
 	}
 	var scopeFree, policyFree bool
-	f.lms.duringApply = func() {
-		scopeFree = try("lms-access/1/1")
-		policyFree = try("lms-policy/" + itoa(alloc))
+	f.remote.duringApply = func() {
+		scopeFree = try("platform-access/1/1")
+		policyFree = try("platform-policy/" + itoa(alloc))
 	}
 	path := "/api/platform-provider/allocations/" + itoa(alloc) + "/resident-policy"
 	var p models.ResidentPolicy
 	_ = json.Unmarshal(f.ok(central, "PUT", path, map[string]any{"discussions": "off"}), &p)
 	if !scopeFree {
-		t.Fatal("facility scope lock held during the LMS call")
+		t.Fatal("facility scope lock held during the platform call")
 	}
 	if policyFree {
-		t.Fatal("policy lock not held during the LMS call")
+		t.Fatal("policy lock not held during the platform call")
 	}
 	if p.Status != "verified" || p.RoleID != "role-7" {
 		t.Fatalf("%+v", p)
 	}
-	f.lms.duringApply = func() {
-		coreExec(t, f.owner, "UPDATE provider.lms_resident_policies SET revision=revision+1 WHERE allocation_id=$1", alloc)
+	f.remote.duringApply = func() {
+		coreExec(t, f.owner, "UPDATE provider.platform_resident_policies SET revision=revision+1 WHERE allocation_id=$1", alloc)
 	}
 	f.refused(central, "PUT", path, map[string]any{"discussions": "read_only"}, "A newer policy revision is already being applied")
-	if f.count("lms_resident_policies", "allocation_id=? AND status='applying'", alloc) != 1 {
+	if f.count("platform_resident_policies", "allocation_id=? AND status='applying'", alloc) != 1 {
 		t.Fatal("older apply was recorded over the newer revision")
 	}
 }
@@ -824,7 +824,7 @@ func TestRestrictionsDatabaseFailureIsNotAUserMessage(t *testing.T) {
 	f := newFixture(t)
 	alloc := f.subscribe("non_reusable", 3)
 	f.refused(central, "GET", "/api/platform-provider/allocations/999/resident-policy", nil, "Facility allocation not found")
-	coreExec(t, f.owner, "ALTER TABLE provider.lms_allocations RENAME TO lms_allocations_gone")
+	coreExec(t, f.owner, "ALTER TABLE provider.platform_allocations RENAME TO platform_allocations_gone")
 	code, msg, _ := f.call(central, "GET", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", nil)
 	if code != http.StatusInternalServerError || msg == "Facility allocation not found" {
 		t.Fatalf("got %d %q, want a 500", code, msg)
@@ -842,34 +842,34 @@ func TestMyLearningLaunchAndProgress(t *testing.T) {
 		Available []map[string]any `json:"available_courses"`
 	}
 	_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/my-learning", nil), &out)
-	if len(out.Courses) != 1 || out.Courses[0]["course_name"] != "Carpentry" || out.Courses[0]["launch_ready"] != false || out.Courses[0]["platform"] != "Demo LMS" {
+	if len(out.Courses) != 1 || out.Courses[0]["course_name"] != "Carpentry" || out.Courses[0]["launch_ready"] != false || out.Courses[0]["platform"] != "Demo Platform" {
 		t.Fatalf("%+v", out.Courses)
 	}
 	if len(out.Available) != 1 || out.Available[0]["course_name"] != "Welding" {
 		t.Fatalf("%+v", out.Available)
 	}
 	f.refused(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch", nil, "Staff must finish configuring platform launch")
-	f.refused(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "http://lms.example.org"}, "Enter the public HTTPS LMS origin, without a path; HTTP is accepted only for a local loopback demonstration")
-	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": lmsOrigin})
+	f.refused(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "http://lms.example.org"}, "Enter the public HTTPS platform origin, without a path; HTTP is accepted only for a local loopback demonstration")
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": platformOrigin})
 	_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/my-learning", nil), &out)
 	if out.Courses[0]["launch_ready"] != true {
 		t.Fatalf("%+v", out.Courses)
 	}
 	f.setPlatform(1, map[string]any{"external_auth_provider_id": "4"})
 	w := f.raw(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch")
-	if o := f.lms.lastLaunch.Options; o["browser_origin"] != lmsOrigin || o["authentication_provider_id"] != "4" || f.lms.lastLaunch.CourseID != "5" {
-		t.Fatalf("launch options %+v", f.lms.lastLaunch)
+	if o := f.remote.lastLaunch.Options; o["browser_origin"] != platformOrigin || o["authentication_provider_id"] != "4" || f.remote.lastLaunch.CourseID != "5" {
+		t.Fatalf("launch options %+v", f.remote.lastLaunch)
 	}
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != f.lms.launchURL {
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != f.remote.launchURL {
 		t.Fatal(w.Code, w.Header())
 	}
-	f.lms.launchURL = "https://phish.example.net/x"
+	f.remote.launchURL = "https://phish.example.net/x"
 	f.refused(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch", nil, "Invalid platform launch destination")
 	f.refused(residentOne, "GET", "/api/platform-provider/providers/1/courses/6/launch", nil, "This course has not been approved and assigned to you")
 	other := &identity.Claims{UserID: 102, Role: users.Student, FacilityID: 1}
 	f.refused(other, "GET", "/api/platform-provider/providers/1/courses/5/progress", nil, "This course has not been approved and assigned to you")
 	done, total := 3, 4
-	f.lms.progress = providersProgress(true, &done, &total)
+	f.remote.progress = providersProgress(true, &done, &total)
 	var progress courseProgress
 	_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/progress", nil), &progress)
 	if !progress.Available || progress.Completed != 3 || progress.Total != 4 {
@@ -879,28 +879,28 @@ func TestMyLearningLaunchAndProgress(t *testing.T) {
 	// on, so levels begun but not finished count; one out of range is left
 	// out.
 	zero, six, pct := 0, 6, 90.0
-	f.lms.progress = providersProgress(true, &zero, &six)
-	f.lms.progress.Percent = &pct
+	f.remote.progress = providersProgress(true, &zero, &six)
+	f.remote.progress.Percent = &pct
 	progress = courseProgress{}
 	_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/progress", nil), &progress)
 	if !progress.Available || progress.Completed != 0 || progress.Total != 6 || progress.Percent == nil || *progress.Percent != 90 {
 		t.Fatalf("percent not passed on: %+v", progress)
 	}
 	over := 140.0
-	f.lms.progress.Percent = &over
+	f.remote.progress.Percent = &over
 	progress = courseProgress{}
 	_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/progress", nil), &progress)
 	if !progress.Available || progress.Percent != nil {
 		t.Fatalf("out-of-range percent shown: %+v", progress)
 	}
-	f.lms.progress.Percent = nil
+	f.remote.progress.Percent = nil
 	progress = courseProgress{}
 	raw := f.ok(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/progress", nil)
 	if strings.Contains(string(raw), "percent") {
 		t.Fatal("unknown percent not omitted:", string(raw))
 	}
 	bad := 9
-	f.lms.progress = providersProgress(true, &bad, &total)
+	f.remote.progress = providersProgress(true, &bad, &total)
 	_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/progress", nil), &progress)
 	if progress.Available {
 		t.Fatal("inconsistent progress shown")
@@ -919,7 +919,7 @@ func TestInstitutionView(t *testing.T) {
 		Requests  []map[string]any `json:"requests"`
 	}
 	_ = json.Unmarshal(f.ok(warden, "GET", "/api/platform-provider/institution", nil), &out)
-	if len(out.Platforms) != 1 || out.Platforms[0]["name"] != "Demo LMS" || out.Platforms[0]["used"] != float64(1) || out.Platforms[0]["available"] != float64(1) {
+	if len(out.Platforms) != 1 || out.Platforms[0]["name"] != "Demo Platform" || out.Platforms[0]["used"] != float64(1) || out.Platforms[0]["available"] != float64(1) {
 		t.Fatalf("%+v", out.Platforms)
 	}
 	if len(out.Residents) != 2 || len(out.Seats) != 1 || len(out.Requests) != 1 {
@@ -929,7 +929,7 @@ func TestInstitutionView(t *testing.T) {
 		t.Fatal("login identity exposed")
 	}
 	// A seat that no longer gives access isn't listed.
-	coreExec(t, f.owner, "UPDATE provider.lms_seat_assignments SET status='consumed' WHERE user_id=101")
+	coreExec(t, f.owner, "UPDATE provider.platform_seat_assignments SET status='consumed' WHERE user_id=101")
 	out.Seats = nil
 	_ = json.Unmarshal(f.ok(warden, "GET", "/api/platform-provider/institution", nil), &out)
 	if len(out.Seats) != 0 {
@@ -961,7 +961,7 @@ func TestProviderRoleCannotWriteCoreTables(t *testing.T) {
 		t.Fatal("provider role wrote core's users table")
 	}
 	var schema string
-	f.db.Raw("SELECT table_schema FROM information_schema.tables WHERE table_name='lms_allocations'").Scan(&schema)
+	f.db.Raw("SELECT table_schema FROM information_schema.tables WHERE table_name='platform_allocations'").Scan(&schema)
 	if schema != "provider" {
 		t.Fatal("workflow tables outside the provider schema:", schema)
 	}
@@ -995,7 +995,7 @@ func TestPasswordSignInLaunch(t *testing.T) {
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	f.enroll(101, "5")
-	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": lmsOrigin})
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": platformOrigin})
 	var mine struct {
 		Courses []map[string]any `json:"courses"`
 	}
@@ -1003,10 +1003,10 @@ func TestPasswordSignInLaunch(t *testing.T) {
 	if len(mine.Courses) != 1 || mine.Courses[0]["sign_in_launch"] != true {
 		t.Fatal("My Learning must say the launch signs in with a form post", mine.Courses)
 	}
-	f.lms.signIn = &providers.SignInForm{Action: lmsOrigin + "/api/auth/session/", Fields: map[string]string{"username": "ue101", "password": `one"time<pw>`}}
+	f.remote.signIn = &providers.SignInForm{Action: platformOrigin + "/api/auth/session/", Fields: map[string]string{"username": "ue101", "password": `one"time<pw>`}}
 	w := f.raw(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch")
 	body := w.Body.String()
-	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(body, `action="`+lmsOrigin+`/api/auth/session/"`) || !strings.Contains(body, `name="username" value="ue101"`) || !strings.Contains(body, "unlocked-lms-launch") || !strings.Contains(body, f.lms.launchURL) {
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(body, `action="`+platformOrigin+`/api/auth/session/"`) || !strings.Contains(body, `name="username" value="ue101"`) || !strings.Contains(body, "unlocked-lms-launch") || !strings.Contains(body, f.remote.launchURL) {
 		t.Fatalf("%d %s", w.Code, body)
 	}
 	if strings.Contains(body, `one"time<pw>`) || !strings.Contains(body, "one&#34;time&lt;pw&gt;") {
@@ -1014,7 +1014,7 @@ func TestPasswordSignInLaunch(t *testing.T) {
 	}
 	// A sign-in form posting anywhere but the platform's browser address is
 	// refused.
-	f.lms.signIn.Action = "https://phish.example.net/api/auth/session/"
+	f.remote.signIn.Action = "https://phish.example.net/api/auth/session/"
 	f.refused(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch", nil, "Invalid platform launch destination")
 }
 
@@ -1025,11 +1025,11 @@ func TestRestrictionsRequiredBeforeEnrollAndLaunch(t *testing.T) {
 	f := newFixture(t)
 	f.approve("5")
 	f.subscribe("non_reusable", 3)
-	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": lmsOrigin})
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": platformOrigin})
 	if code, msg, _ := f.enroll(101, "5"); code != 200 {
 		t.Fatal(msg)
 	}
-	f.db.Exec("DELETE FROM lms_resident_policies")
+	f.db.Exec("DELETE FROM platform_resident_policies")
 	want := "Apply resident restrictions for this facility on Platform Setup before enrolling residents or opening courses"
 	if code, msg, _ := f.enroll(102, "5"); code == 200 || msg != want {
 		t.Fatal(code, msg)
@@ -1046,21 +1046,21 @@ func TestSeatsAreNotStrandedByFailedEnrollments(t *testing.T) {
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	// The account can't be created: no link, and the seat comes back.
-	f.lms.failCreate = true
+	f.remote.failCreate = true
 	if code, _, _ := f.enroll(101, "5"); code == 200 {
 		t.Fatal("enrolled without an account")
 	}
-	if f.count("lms_seat_assignments", "user_id=101 AND status='reserved'") != 0 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='reserved'") != 0 {
 		t.Fatal("failed enrollment left the seat reserved")
 	}
 	// A seat left reserved by an older failure, with no account link, is
 	// released by End access instead of sticking in "ending".
-	coreExec(t, f.owner, "UPDATE provider.lms_seat_assignments SET status='reserved' WHERE user_id=101")
+	coreExec(t, f.owner, "UPDATE provider.platform_seat_assignments SET status='reserved' WHERE user_id=101")
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/residents/101/end-access", map[string]any{})
-	if f.count("lms_seat_assignments", "user_id=101 AND status='released'") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='released'") != 1 {
 		t.Fatal("End access didn't release a seat that never reached the platform")
 	}
-	f.lms.failCreate = false
+	f.remote.failCreate = false
 	if code, msg, _ := f.enroll(101, "5"); code != 200 {
 		t.Fatal("couldn't enroll after the seat was released:", msg)
 	}
@@ -1076,15 +1076,15 @@ func TestChangedPlatformSettingsPauseEnrollment(t *testing.T) {
 	f.subscribe("non_reusable", 3)
 	ctx := context.Background()
 	f.worker().Sweep(ctx)
-	if f.count("lms_resident_policies", "status='verified'") != 1 {
+	if f.count("platform_resident_policies", "status='verified'") != 1 {
 		t.Fatal("unchanged settings unverified the restrictions")
 	}
-	f.lms.drift = []string{"learners can sign in without a password"}
+	f.remote.drift = []string{"learners can sign in without a password"}
 	f.worker().Sweep(ctx)
-	if f.count("lms_resident_policies", "status='needs_attention' AND message LIKE '%sign in without a password%'") != 1 {
+	if f.count("platform_resident_policies", "status='needs_attention' AND message LIKE '%sign in without a password%'") != 1 {
 		t.Fatal("changed settings not caught")
 	}
-	if f.count("lms_resident_policy_events", "status='needs_attention'") != 1 {
+	if f.count("platform_resident_policy_events", "status='needs_attention'") != 1 {
 		t.Fatal("change not recorded")
 	}
 	if _, msg, _ := f.enroll(101, "5"); msg != "Central office must resolve resident feature restrictions before enrollment or launch" {
@@ -1102,10 +1102,10 @@ func TestResumeWaitsForRestrictions(t *testing.T) {
 	if code, msg, _ := f.enroll(101, "5"); code != 200 {
 		t.Fatal(msg)
 	}
-	coreExec(t, f.owner, "DELETE FROM provider.lms_resident_policies")
-	coreExec(t, f.owner, "INSERT INTO provider.lms_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,status,actor_id) VALUES ('test-resume',1,1,'5',101,'resume',1,'pending',9)")
+	coreExec(t, f.owner, "DELETE FROM provider.platform_resident_policies")
+	coreExec(t, f.owner, "INSERT INTO provider.platform_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,status,actor_id) VALUES ('test-resume',1,1,'5',101,'resume',1,'pending',9)")
 	f.worker().ProcessOne(context.Background())
-	if f.count("lms_course_operations", "operation_key='test-resume' AND status='cancelled'") != 0 {
+	if f.count("platform_course_operations", "operation_key='test-resume' AND status='cancelled'") != 0 {
 		t.Fatal("missing restrictions cancelled a queued resume")
 	}
 	want := "Apply resident restrictions for this facility on Platform Setup before enrolling residents or opening courses"
@@ -1136,7 +1136,7 @@ func TestInstitutionSaysWhyEnrollingIsBlocked(t *testing.T) {
 	if v := read(); v.Platforms[0].EnrollmentBlocked != "" || v.Platforms[0].Available == 0 {
 		t.Fatal(v)
 	}
-	f.db.Exec("UPDATE lms_subscriptions SET starts_at=now()-interval '400 days', ends_at=now()-interval '1 day', verified_on=now()-interval '400 days'")
+	f.db.Exec("UPDATE platform_subscriptions SET starts_at=now()-interval '400 days', ends_at=now()-interval '1 day', verified_on=now()-interval '400 days'")
 	v := read()
 	if v.Platforms[0].Available != 0 || v.Platforms[0].EnrollmentBlocked != "The configured agreement term is not active. Residents can't be enrolled until a system administrator updates it in Platform Setup." {
 		t.Fatal(v)
@@ -1150,20 +1150,20 @@ func TestEndAccessReleasesASeatNeverUsed(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
-	f.lms.mu.Lock()
-	f.lms.failEnroll = true
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.failEnroll = true
+	f.remote.mu.Unlock()
 	if code, _, _ := f.enroll(101, "5"); code == 200 {
 		t.Fatal("enrollment should have failed")
 	}
-	if f.count("provider_user_mappings", "user_id=101") != 1 || f.count("lms_seat_assignments", "user_id=101 AND status='reserved'") != 1 {
+	if f.count("provider_user_mappings", "user_id=101") != 1 || f.count("platform_seat_assignments", "user_id=101 AND status='reserved'") != 1 {
 		t.Fatal("expected the account link made and the seat still reserved")
 	}
-	f.lms.mu.Lock()
-	f.lms.failEnroll = false
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.failEnroll = false
+	f.remote.mu.Unlock()
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/residents/101/end-access", map[string]any{})
-	if f.count("lms_seat_assignments", "user_id=101 AND status='released'") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='released'") != 1 {
 		var st models.Seat
 		f.db.Where("user_id=101").Take(&st)
 		t.Fatalf("seat that gave no access not released: %+v", st)
@@ -1184,14 +1184,14 @@ func TestEndAccessKeepsAUsedSeatUsed(t *testing.T) {
 	// the platform, as on Kolibri.
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 	f.worker().ProcessOne(context.Background())
-	if f.count("lms_course_assignments", "user_id=101 AND observed='inactive'") != 1 {
+	if f.count("platform_course_assignments", "user_id=101 AND observed='inactive'") != 1 {
 		t.Fatal("withdrawal not applied")
 	}
-	f.lms.mu.Lock()
-	f.lms.enrollments = nil
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.enrollments = nil
+	f.remote.mu.Unlock()
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/residents/101/end-access", map[string]any{})
-	if f.count("lms_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
 		var st models.Seat
 		f.db.Where("user_id=101").Take(&st)
 		t.Fatalf("a used seat was given back: %+v", st)
@@ -1207,15 +1207,15 @@ func TestRestrictionsMoveExistingEnrollments(t *testing.T) {
 	f := newFixture(t)
 	alloc := f.subscribe("non_reusable", 3)
 	f.approve("5")
-	coreExec(t, f.owner, `DELETE FROM provider.lms_resident_policies`)
+	coreExec(t, f.owner, `DELETE FROM provider.platform_resident_policies`)
 	f.link(1, 101, "777")
-	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("70", "777", "5", "active"))
-	f.lms.roles["70"] = "student"
+	f.remote.enrollments = append(f.remote.enrollments, providersEnrollment("70", "777", "5", "active"))
+	f.remote.roles["70"] = "student"
 	// Recorded before any restriction role, as turning on enforcement
 	// records existing enrollments.
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,1,'5',101,'70','active','active',now())`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(alloc)+`,101,'active',9)`)
-	f.lms.restriction = providers_RestrictionResult("role-9", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,1,'5',101,'70','active','active',now())`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(alloc)+`,101,'active',9)`)
+	f.remote.restriction = providers_RestrictionResult("role-9", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
 	policy := "/api/platform-provider/allocations/" + itoa(alloc) + "/resident-policy"
 	for n := 1; n <= 2; n++ {
 		var p models.ResidentPolicy
@@ -1227,23 +1227,23 @@ func TestRestrictionsMoveExistingEnrollments(t *testing.T) {
 			t.Fatalf("apply %d: %q", n, p.Message)
 		}
 	}
-	if f.count("lms_course_operations", "action='move_role' AND user_id=101 AND course_id='5'") != 1 {
+	if f.count("platform_course_operations", "action='move_role' AND user_id=101 AND course_id='5'") != 1 {
 		t.Fatal("move not queued once")
 	}
 	// The facility isn't blocked: another resident is enrolled.
 	if status, msg, _ := f.enroll(102, "5"); status != http.StatusOK {
 		t.Fatal(status, msg)
 	}
-	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": lmsOrigin})
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": platformOrigin})
 	launch := "/api/platform-provider/providers/1/courses/5/launch"
 	if w := f.raw(residentOne, "GET", launch); w.Code == http.StatusSeeOther || !strings.Contains(w.Body.String(), ruleMessages[database.ErrRoleMovePending]) {
 		t.Fatalf("launched before the move: %d %s", w.Code, w.Body.String())
 	}
 
 	// A failed move keeps the resident waiting until it's retried.
-	f.lms.mu.Lock()
-	f.lms.failChangeFor = "70"
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.failChangeFor = "70"
+	f.remote.mu.Unlock()
 	f.drain()
 	var op models.CourseOperation
 	f.db.Where("action='move_role'").Take(&op)
@@ -1251,9 +1251,9 @@ func TestRestrictionsMoveExistingEnrollments(t *testing.T) {
 		t.Fatalf("%+v", op)
 	}
 	ops := "/api/platform-provider/providers/1/operations/"
-	f.lms.mu.Lock()
-	f.lms.failChangeFor = ""
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.failChangeFor = ""
+	f.remote.mu.Unlock()
 	f.ok(warden, "POST", ops+itoa(op.ID)+"/retry", nil)
 	f.drain()
 	f.db.Where("id=?", op.ID).Take(&op)
@@ -1262,10 +1262,10 @@ func TestRestrictionsMoveExistingEnrollments(t *testing.T) {
 	}
 	var rows []models.CourseAssignment
 	f.db.Where("user_id=101 AND course_id='5'").Find(&rows)
-	if len(rows) != 1 || rows[0].EnrollmentID == "70" || rows[0].Desired != "active" || rows[0].Observed != "active" || f.lms.roles[rows[0].EnrollmentID] != "role-9" {
+	if len(rows) != 1 || rows[0].EnrollmentID == "70" || rows[0].Desired != "active" || rows[0].Observed != "active" || f.remote.roles[rows[0].EnrollmentID] != "role-9" {
 		t.Fatalf("%+v", rows)
 	}
-	if old := f.lms.state("70"); old != "completed" {
+	if old := f.remote.state("70"); old != "completed" {
 		t.Fatalf("old enrollment left %q", old)
 	}
 	if w := f.raw(residentOne, "GET", launch); w.Code != http.StatusSeeOther {
@@ -1282,17 +1282,17 @@ func TestDismissingAFailedMoveEndsTheCourse(t *testing.T) {
 	f := newFixture(t)
 	alloc := f.subscribe("non_reusable", 3)
 	f.approve("5")
-	coreExec(t, f.owner, `DELETE FROM provider.lms_resident_policies`)
+	coreExec(t, f.owner, `DELETE FROM provider.platform_resident_policies`)
 	f.link(1, 101, "777")
-	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("70", "777", "5", "active"))
-	f.lms.roles["70"] = "student"
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,1,'5',101,'70','active','active',now())`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(alloc)+`,101,'active',9)`)
-	f.lms.restriction = providers_RestrictionResult("role-9", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	f.remote.enrollments = append(f.remote.enrollments, providersEnrollment("70", "777", "5", "active"))
+	f.remote.roles["70"] = "student"
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,1,'5',101,'70','active','active',now())`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_seat_assignments(allocation_id,user_id,status,actor_id) VALUES (`+itoa(alloc)+`,101,'active',9)`)
+	f.remote.restriction = providers_RestrictionResult("role-9", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
 	f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"})
-	f.lms.mu.Lock()
-	f.lms.failChangeFor = "70"
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.failChangeFor = "70"
+	f.remote.mu.Unlock()
 	f.drain()
 	var move models.CourseOperation
 	f.db.Where("action='move_role'").Take(&move)
@@ -1319,16 +1319,16 @@ func TestDismissingAFailedMoveEndsTheCourse(t *testing.T) {
 	if closing.Status != "failed" || !blocked() {
 		t.Fatalf("launch allowed while the enrollment is open: %+v", closing)
 	}
-	f.lms.mu.Lock()
-	f.lms.failChangeFor = ""
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.failChangeFor = ""
+	f.remote.mu.Unlock()
 	f.ok(warden, "POST", ops+itoa(closing.ID)+"/retry", nil)
 	f.drain()
 	f.db.Where("id=?", closing.ID).Take(&closing)
-	if closing.Status != "confirmed" || f.lms.state("70") != "inactive" || blocked() {
-		t.Fatalf("resident still blocked once the enrollment closed: %+v %q", closing, f.lms.state("70"))
+	if closing.Status != "confirmed" || f.remote.state("70") != "inactive" || blocked() {
+		t.Fatalf("resident still blocked once the enrollment closed: %+v %q", closing, f.remote.state("70"))
 	}
-	if f.lms.roles["70"] != "student" {
+	if f.remote.roles["70"] != "student" {
 		t.Fatal("the dismissed move was made anyway")
 	}
 }
@@ -1339,19 +1339,19 @@ func TestMoveSkipsAnEnrollmentNoLongerActive(t *testing.T) {
 	f := newFixture(t)
 	alloc := f.subscribe("non_reusable", 3)
 	f.approve("5")
-	coreExec(t, f.owner, `DELETE FROM provider.lms_resident_policies`)
+	coreExec(t, f.owner, `DELETE FROM provider.platform_resident_policies`)
 	f.link(1, 101, "777")
-	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("70", "777", "5", "active"))
-	f.lms.roles["70"] = "student"
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,1,'5',101,'70','active','active',now())`)
-	f.lms.restriction = providers_RestrictionResult("role-9", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
+	f.remote.enrollments = append(f.remote.enrollments, providersEnrollment("70", "777", "5", "active"))
+	f.remote.roles["70"] = "student"
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,1,'5',101,'70','active','active',now())`)
+	f.remote.restriction = providers_RestrictionResult("role-9", []string{"discussions", "messaging", "roster", "collaborations", "conferences"}, nil, true)
 	f.ok(central, "PUT", "/api/platform-provider/allocations/"+itoa(alloc)+"/resident-policy", map[string]any{"discussions": "off"})
-	coreExec(t, f.owner, `UPDATE provider.lms_course_assignments SET desired='inactive' WHERE enrollment_id='70'`)
+	coreExec(t, f.owner, `UPDATE provider.platform_course_assignments SET desired='inactive' WHERE enrollment_id='70'`)
 	f.drain()
 	var op models.CourseOperation
 	f.db.Where("action='move_role'").Take(&op)
-	if op.Status != "confirmed" || f.lms.state("70") != "active" || f.lms.roles["70"] != "student" {
-		t.Fatalf("%+v %s", op, f.lms.state("70"))
+	if op.Status != "confirmed" || f.remote.state("70") != "active" || f.remote.roles["70"] != "student" {
+		t.Fatalf("%+v %s", op, f.remote.state("70"))
 	}
 }
 
@@ -1364,9 +1364,9 @@ func TestFailedOperationCanBeDismissed(t *testing.T) {
 	f.approve("5")
 	f.enroll(101, "5")
 	fail := func(on bool) {
-		f.lms.mu.Lock()
-		f.lms.failChange = on
-		f.lms.mu.Unlock()
+		f.remote.mu.Lock()
+		f.remote.failChange = on
+		f.remote.mu.Unlock()
 	}
 	ops := "/api/platform-provider/providers/1/operations/"
 	fail(true)
@@ -1396,28 +1396,28 @@ func TestFailedOperationCanBeDismissed(t *testing.T) {
 	f.refused(central, "POST", dismiss+"?facility_id=2", nil, "Failed operation not found in this facility")
 	f.ok(warden, "POST", dismiss, nil)
 	f.db.Where("id=?", op.ID).Take(&op)
-	if op.Status != "cancelled" || op.Message != msgOperationDismissed || f.count("lms_course_events", "action='operation_dismissed'") != 1 {
+	if op.Status != "cancelled" || op.Message != msgOperationDismissed || f.count("platform_course_events", "action='operation_dismissed'") != 1 {
 		t.Fatalf("%+v", op)
 	}
 	// The course is suspended again here, as it is on the platform, so it
 	// can be resumed again.
-	if f.count("lms_course_assignments", "user_id=101 AND desired='inactive' AND observed='inactive'") != 1 {
+	if f.count("platform_course_assignments", "user_id=101 AND desired='inactive' AND observed='inactive'") != 1 {
 		t.Fatal("a dismissed resume left the course wanted active")
 	}
 	fail(false)
-	f.lms.mu.Lock()
-	before := f.lms.changes
-	f.lms.mu.Unlock()
-	f.db.Exec("UPDATE lms_course_operations SET next_at=now()-interval '1 hour'")
+	f.remote.mu.Lock()
+	before := f.remote.changes
+	f.remote.mu.Unlock()
+	f.db.Exec("UPDATE platform_course_operations SET next_at=now()-interval '1 hour'")
 	w.ProcessOne(context.Background())
-	if f.lms.changes != before {
+	if f.remote.changes != before {
 		t.Fatal("the worker tried a dismissed operation again")
 	}
 	f.refused(warden, "POST", dismiss, nil, "Failed operation not found in this facility")
 	f.refused(warden, "POST", ops+itoa(op.ID)+"/retry", nil, "Failed operation not found in this facility")
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
 	w.ProcessOne(context.Background())
-	if f.count("lms_course_assignments", "user_id=101 AND desired='active' AND observed='active'") != 1 {
+	if f.count("platform_course_assignments", "user_id=101 AND desired='active' AND observed='active'") != 1 {
 		t.Fatal("the course couldn't be resumed after a dismissed resume")
 	}
 }
@@ -1430,16 +1430,16 @@ func TestDismissedSuspensionKeepsTheEnrollment(t *testing.T) {
 	f := newFixture(t)
 	allocation := f.subscribe("non_reusable", 3)
 	f.approve("5")
-	f.lms.duringCall = func(op providers.Operation) {
+	f.remote.duringCall = func(op providers.Operation) {
 		if op == providers.OpCreateEnrollment {
-			f.lms.duringCall = nil
+			f.remote.duringCall = nil
 			f.setAllocationEnabled(allocation, false)
 		}
 	}
 	if code, _, _ := f.enroll(101, "5"); code != http.StatusBadRequest {
 		t.Fatal("enrollment not refused", code)
 	}
-	f.lms.failChange = true
+	f.remote.failChange = true
 	w := f.worker()
 	w.ProcessOne(context.Background())
 	var op models.CourseOperation
@@ -1449,19 +1449,19 @@ func TestDismissedSuspensionKeepsTheEnrollment(t *testing.T) {
 	}
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/operations/"+itoa(op.ID)+"/dismiss", nil)
 	a := f.lmsAssignment(101, "5")
-	if a.Desired != "active" || a.Observed != "active" || f.lms.state(a.EnrollmentID) != "active" {
-		t.Fatalf("a dismissed suspension left %+v, lms=%q", a, f.lms.state(a.EnrollmentID))
+	if a.Desired != "active" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
+		t.Fatalf("a dismissed suspension left %+v, remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
-	f.lms.failChange = false
+	f.remote.failChange = false
 	// The move to the current restriction role the dismissal queues, which
 	// keeps the enrollment active.
 	f.drain()
-	if a := f.lmsAssignment(101, "5"); a.Desired != "active" || a.Observed != "active" || f.lms.state(a.EnrollmentID) != "active" {
+	if a := f.lmsAssignment(101, "5"); a.Desired != "active" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
 		t.Fatalf("the move closed the kept enrollment: %+v", a)
 	}
-	changes := f.lms.changes
-	f.db.Exec("UPDATE lms_course_operations SET next_at=now()-interval '1 hour'")
-	if w.ProcessOne(context.Background()) || f.lms.changes != changes {
+	changes := f.remote.changes
+	f.db.Exec("UPDATE platform_course_operations SET next_at=now()-interval '1 hour'")
+	if w.ProcessOne(context.Background()) || f.remote.changes != changes {
 		t.Fatal("the worker tried a dismissed suspension again")
 	}
 	var dismissed models.CourseOperation
@@ -1488,31 +1488,31 @@ func TestFailedWithdrawalIsRecheckedLater(t *testing.T) {
 	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
 		t.Fatal(msg)
 	}
-	f.lms.failChange = true
+	f.remote.failChange = true
 	f.withdraw("5")
 	w := f.worker()
 	for range 5 {
-		f.db.Exec("UPDATE lms_course_operations SET next_at=now()-interval '1 hour'")
+		f.db.Exec("UPDATE platform_course_operations SET next_at=now()-interval '1 hour'")
 		w.ProcessOne(context.Background())
 	}
 	spent := "action='suspend' AND user_id=0 AND status='failed' AND attempts=5"
-	if f.count("lms_course_operations", spent) != 1 {
+	if f.count("platform_course_operations", spent) != 1 {
 		t.Fatal("suspension didn't run out of retries")
 	}
 	w.Sweep(context.Background())
-	if f.count("lms_course_operations", spent) != 1 {
+	if f.count("platform_course_operations", spent) != 1 {
 		t.Fatal("re-checked before the interval")
 	}
-	f.lms.failChange = false
-	f.db.Exec("UPDATE lms_course_operations SET updated_at=now()-interval '1 hour'")
+	f.remote.failChange = false
+	f.db.Exec("UPDATE platform_course_operations SET updated_at=now()-interval '1 hour'")
 	w.Sweep(context.Background())
-	if f.count("lms_course_operations", "action='suspend' AND user_id=0 AND status='pending' AND recheck AND attempts=0") != 1 {
+	if f.count("platform_course_operations", "action='suspend' AND user_id=0 AND status='pending' AND recheck AND attempts=0") != 1 {
 		t.Fatal("failed suspension not queued for a re-check")
 	}
 	w.ProcessOne(context.Background())
 	a := f.lmsAssignment(101, "5")
-	if f.count("lms_course_operations", "action='suspend' AND user_id=0 AND status='confirmed'") != 1 || a.Observed != "inactive" || f.lms.state(a.EnrollmentID) != "inactive" {
-		t.Fatalf("re-check didn't close the enrollment: %+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	if f.count("platform_course_operations", "action='suspend' AND user_id=0 AND status='confirmed'") != 1 || a.Observed != "inactive" || f.remote.state(a.EnrollmentID) != "inactive" {
+		t.Fatalf("re-check didn't close the enrollment: %+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
 }
 
@@ -1531,9 +1531,9 @@ func TestDismissKeepsAnotherQueuedResume(t *testing.T) {
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
 	var first models.CourseOperation
 	f.db.Where("action='resume'").Order("id").Take(&first)
-	f.db.Exec("UPDATE lms_course_operations SET status='failed' WHERE id=?", first.ID)
+	f.db.Exec("UPDATE platform_course_operations SET status='failed' WHERE id=?", first.ID)
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/operations/"+itoa(first.ID)+"/dismiss", nil)
-	if f.count("lms_course_assignments", "user_id=101 AND desired='active'") != 1 {
+	if f.count("platform_course_assignments", "user_id=101 AND desired='active'") != 1 {
 		t.Fatal("dismissing an older resume undid the one still queued")
 	}
 }
@@ -1543,8 +1543,8 @@ func TestDismissKeepsAnotherQueuedResume(t *testing.T) {
 // dismiss it.
 func TestOldFailedOperationStaysOnTheAccessPage(t *testing.T) {
 	f := newFixture(t)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,actor_id,status,attempts,message,next_at) VALUES ('old-failed',1,1,'5',101,'suspend',1,9,'failed',5,'old failure',now())`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,actor_id,status,attempts,message,next_at) SELECT 'done-'||n,1,1,'5',101,'suspend',1,9,'confirmed',1,'',now() FROM generate_series(1,120) n`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,actor_id,status,attempts,message,next_at) VALUES ('old-failed',1,1,'5',101,'suspend',1,9,'failed',5,'old failure',now())`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,actor_id,status,attempts,message,next_at) SELECT 'done-'||n,1,1,'5',101,'suspend',1,9,'confirmed',1,'',now() FROM generate_series(1,120) n`)
 	var access struct {
 		Operations []struct {
 			Status  string `json:"status"`

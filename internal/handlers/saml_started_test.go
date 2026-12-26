@@ -27,18 +27,18 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-// startedLMS completes only sign-ins it started, like Essential Education.
-type startedLMS struct {
-	*orgLMS
+// startedPlatform completes only sign-ins it started, like Essential Education.
+type startedPlatform struct {
+	*orgPlatform
 	last *providers.SAMLStudent
 }
 
-func (s *startedLMS) SAMLSubject(student providers.SAMLStudent) (providers.SAMLSubject, error) {
+func (s *startedPlatform) SAMLSubject(student providers.SAMLStudent) (providers.SAMLSubject, error) {
 	s.last = &student
-	return s.orgLMS.SAMLSubject(student)
+	return s.orgPlatform.SAMLSubject(student)
 }
 
-func (s *startedLMS) SAMLLaunchURL(entityID string) (string, error) {
+func (s *startedPlatform) SAMLLaunchURL(entityID string) (string, error) {
 	return entityID + "/launch", nil
 }
 
@@ -64,10 +64,10 @@ func signingSP(t *testing.T) saml.ServiceProvider {
 func TestPlatformStartedLaunch(t *testing.T) {
 	f, org := orgFixture(t)
 	org.schools["6592"] = append(org.schools["6592"], providers.Course{ID: "MATH_ACADEMY", Name: "Math Academy"})
-	started := &startedLMS{orgLMS: org}
+	started := &startedPlatform{orgPlatform: org}
 	registry, err := providers.NewRegistry(
-		providers.Registration{Descriptor: providers.Descriptor{ID: "canvas_oss", Name: "Test connector", Status: providers.StatusAvailable, Operations: f.lms.ops},
-			Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) { return f.lms, nil }},
+		providers.Registration{Descriptor: providers.Descriptor{ID: "canvas_oss", Name: "Test connector", Status: providers.StatusAvailable, Operations: f.remote.ops},
+			Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) { return f.remote, nil }},
 		providers.Registration{Descriptor: providers.Descriptor{ID: "essential_ed", Name: "Test schools", Status: providers.StatusAvailable, Operations: org.ops},
 			Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) { return started, nil }},
 	)
@@ -113,7 +113,7 @@ func TestPlatformStartedLaunch(t *testing.T) {
 	}
 
 	// Its metadata is required, and must be readable, allowed and its own.
-	f.refused(central, "PUT", spPath, settings(""), "Choose Other LMS's signing certificate file")
+	f.refused(central, "PUT", spPath, settings(""), "Choose Other Platform's signing certificate file")
 	f.refused(central, "PUT", spPath, settings(metadataURL), errMetadataNotAllowed.Error())
 	f.cfg.AllowedOrigins = append(f.cfg.AllowedOrigins, metadataSite.URL)
 	f.h = Handler(f.cfg)
@@ -138,10 +138,10 @@ func TestPlatformStartedLaunch(t *testing.T) {
 	for _, course := range []string{"GED_ACADEMY", "MATH_ACADEMY"} {
 		f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/"+course+"/approval?facility_id=1", map[string]string{"decision": "approved"})
 	}
-	coreExec(t, f.owner, `INSERT INTO provider.lms_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (2,1,5,'unverified',true,9)`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) SELECT id,101,'active',9 FROM provider.lms_allocations WHERE provider_id=2`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (2,1,5,'unverified',true,9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_seat_assignments(allocation_id,user_id,status,actor_id) SELECT id,101,'active',9 FROM provider.platform_allocations WHERE provider_id=2`)
 	// Neither course has a platform account yet: the first sign-in makes it.
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES
 		(2,1,'GED_ACADEMY',101,'GED_ACADEMY:awaiting-sign-in:101','active','awaiting_sign_in'),
 		(2,1,'MATH_ACADEMY',101,'MATH_ACADEMY:awaiting-sign-in:101','active','awaiting_sign_in')`)
 
@@ -218,7 +218,7 @@ func TestPlatformStartedLaunch(t *testing.T) {
 	// With the right key but only an expired copy of its certificate on
 	// file, the request is refused too: crewjam doesn't check the dates.
 	var current string
-	if err := f.owner.QueryRow(`SELECT signing_certificates FROM provider.lms_saml_service_providers WHERE provider_id=2`).Scan(&current); err != nil {
+	if err := f.owner.QueryRow(`SELECT signing_certificates FROM provider.platform_saml_service_providers WHERE provider_id=2`).Scan(&current); err != nil {
 		t.Fatal(err)
 	}
 	lapsed := &x509.Certificate{SerialNumber: big.NewInt(3), Subject: pkix.Name{CommonName: "platform"}, NotBefore: time.Now().Add(-48 * time.Hour), NotAfter: time.Now().Add(-time.Hour)}
@@ -226,9 +226,9 @@ func TestPlatformStartedLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET signing_certificates=$1 WHERE provider_id=2`, base64.StdEncoding.EncodeToString(der))
+	coreExec(t, f.owner, `UPDATE provider.platform_saml_service_providers SET signing_certificates=$1 WHERE provider_id=2`, base64.StdEncoding.EncodeToString(der))
 	refusedSignIn(platform)
-	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET signing_certificates=$1 WHERE provider_id=2`, current)
+	coreExec(t, f.owner, `UPDATE provider.platform_saml_service_providers SET signing_certificates=$1 WHERE provider_id=2`, current)
 
 	all := []string{"GED_ACADEMY", "MATH_ACADEMY"}
 	if got := signIn(); got.Course != "MATH_ACADEMY" || !slices.Equal(got.Courses, all) {
@@ -241,11 +241,11 @@ func TestPlatformStartedLaunch(t *testing.T) {
 	}
 	// A stale choice, or one for a course the resident no longer has, is
 	// ignored.
-	coreExec(t, f.owner, `INSERT INTO provider.lms_saml_launches(provider_id,user_id,course_id,created_at) VALUES (2,101,'GED_ACADEMY',now()-interval '10 minutes')`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_saml_launches(provider_id,user_id,course_id,created_at) VALUES (2,101,'GED_ACADEMY',now()-interval '10 minutes')`)
 	if got := signIn(); got.Course != "" {
 		t.Fatal(got)
 	}
-	coreExec(t, f.owner, `UPDATE provider.lms_saml_launches SET course_id='WORK_ESSENTIALS', created_at=now()`)
+	coreExec(t, f.owner, `UPDATE provider.platform_saml_launches SET course_id='WORK_ESSENTIALS', created_at=now()`)
 	if got := signIn(); got.Course != "" {
 		t.Fatal(got)
 	}
@@ -260,12 +260,12 @@ func TestPlatformStartedLaunch(t *testing.T) {
 	s := newServer(f.cfg)
 	s.refreshSPMetadata(context.Background()) // not due yet
 	refusedSignIn(rotated)
-	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET metadata_tried_at=now()-interval '7 hours'`)
+	coreExec(t, f.owner, `UPDATE provider.platform_saml_service_providers SET metadata_tried_at=now()-interval '7 hours'`)
 	s.refreshSPMetadata(context.Background())
 	platform = rotated
 	signIn()
 	serve(nil)
-	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET metadata_tried_at=now()-interval '7 hours'`)
+	coreExec(t, f.owner, `UPDATE provider.platform_saml_service_providers SET metadata_tried_at=now()-interval '7 hours'`)
 	s.refreshSPMetadata(context.Background())
 	signIn()
 
@@ -284,7 +284,7 @@ func TestPlatformStartedLaunch(t *testing.T) {
 	}
 	both := withCert(pem(pastedKey))
 	both["metadata_url"] = metadataURL
-	f.refused(central, "PUT", spPath, both, "Enter Other LMS's SAML metadata URL or paste its signing certificate, not both")
+	f.refused(central, "PUT", spPath, both, "Enter Other Platform's SAML metadata URL or paste its signing certificate, not both")
 	unreadable := "That isn't a certificate UnlockEd can read. Choose the signing certificate file (.crt or .pem) the platform sent."
 	f.refused(central, "PUT", spPath, withCert("not a certificate"), unreadable)
 	f.refused(central, "PUT", spPath, withCert("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"), unreadable)
@@ -301,7 +301,7 @@ func TestPlatformStartedLaunch(t *testing.T) {
 	refusedSignIn(platform)
 	platform = pastedKey
 	signIn()
-	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET metadata_tried_at=now()-interval '7 hours'`)
+	coreExec(t, f.owner, `UPDATE provider.platform_saml_service_providers SET metadata_tried_at=now()-interval '7 hours'`)
 	serve(published(rotated))
 	s.refreshSPMetadata(context.Background())
 	signIn()
@@ -313,7 +313,7 @@ func TestPlatformStartedLaunch(t *testing.T) {
 
 	// Without the facility's school, the course isn't offered and the launch
 	// stops in UnlockEd.
-	coreExec(t, f.owner, `DELETE FROM provider.lms_facility_org_units`)
+	coreExec(t, f.owner, `DELETE FROM provider.platform_facility_org_units`)
 	ready(false)
 	f.refused(residentOne, "GET", "/api/platform-provider/providers/2/courses/MATH_ACADEMY/launch", nil, string(errNoOrgUnit))
 }

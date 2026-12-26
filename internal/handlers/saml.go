@@ -146,7 +146,7 @@ func (noAddressAssertions) MakeAssertion(req *saml.IdpAuthnRequest, session *sam
 }
 
 // samlReplayCache records answered sign-in requests in
-// lms_saml_request_replays, so every serve instance refuses a repeat.
+// platform_saml_request_replays, so every serve instance refuses a repeat.
 type samlReplayCache struct{ store *database.DB }
 
 // Consume has no request context: crewjam's ReplayCache doesn't pass one.

@@ -49,10 +49,10 @@ func TestPlatformSetup(t *testing.T) {
 
 	// Even a token's only account must be confirmed before saving.
 	cv := f.canvasAccounts(`[{"id":4,"name":"Root","parent_account_id":null}]`)
-	f.refused(central, "POST", "/api/platform-provider/platforms", map[string]any{"type": "canvas_cloud", "name": "New Canvas", "base_url": lmsOrigin, "access_key": "new-secret", "state": "disabled"}, "Confirm the Canvas account before adding the platform")
+	f.refused(central, "POST", "/api/platform-provider/platforms", map[string]any{"type": "canvas_cloud", "name": "New Canvas", "base_url": platformOrigin, "access_key": "new-secret", "state": "disabled"}, "Confirm the Canvas account before adding the platform")
 	var created models.Platform
-	_ = json.Unmarshal(f.ok(central, "POST", "/api/platform-provider/platforms", map[string]any{"type": "canvas_cloud", "name": "New Canvas", "base_url": " " + lmsOrigin + " ", "account_id": "4", "access_key": "new-secret", "state": "disabled"}), &created)
-	if created.ID == 0 || created.BaseURL != lmsOrigin || created.AccountID != "4" || created.CreateUserID == nil || *created.CreateUserID != central.UserID {
+	_ = json.Unmarshal(f.ok(central, "POST", "/api/platform-provider/platforms", map[string]any{"type": "canvas_cloud", "name": "New Canvas", "base_url": " " + platformOrigin + " ", "account_id": "4", "access_key": "new-secret", "state": "disabled"}), &created)
+	if created.ID == 0 || created.BaseURL != platformOrigin || created.AccountID != "4" || created.CreateUserID == nil || *created.CreateUserID != central.UserID {
 		t.Fatalf("%+v", created)
 	}
 	if cv.auth != "Bearer new-secret" {
@@ -181,7 +181,7 @@ func (f *fixture) canvasAccounts(body string) *fakeCanvasAccounts {
 
 func TestCanvasAccountChoice(t *testing.T) {
 	f := newFixture(t)
-	add := map[string]any{"type": "canvas_oss", "name": "District", "base_url": lmsOrigin, "access_key": "admin-token", "state": "enabled"}
+	add := map[string]any{"type": "canvas_oss", "name": "District", "base_url": platformOrigin, "access_key": "admin-token", "state": "enabled"}
 	cv := f.canvasAccounts(`[{"id":1,"name":"Root","parent_account_id":null},{"id":9,"name":"Corrections","parent_account_id":1}]`)
 
 	var accounts []canvas.Account
@@ -208,7 +208,7 @@ func TestCanvasAccountChoice(t *testing.T) {
 	cv.mu.Unlock()
 	delete(add, "account_id")
 	f.refused(central, "POST", "/api/platform-provider/platforms/accounts", add, "Canvas didn't list any accounts for this access token. Use a token from a Canvas account administrator.")
-	f.refused(central, "POST", "/api/platform-provider/platforms/accounts", map[string]any{"type": "essential_ed", "base_url": lmsOrigin}, "Only Canvas and Kolibri platforms look up their account")
+	f.refused(central, "POST", "/api/platform-provider/platforms/accounts", map[string]any{"type": "essential_ed", "base_url": platformOrigin}, "Only Canvas and Kolibri platforms look up their account")
 }
 
 type unreachableCanvas struct{ hang bool }
@@ -229,7 +229,7 @@ func TestUnreachableCanvasIsReportedNotSaved(t *testing.T) {
 		f := newFixture(t)
 		f.cfg.Transport = unreachableCanvas{hang: hang}
 		f.h = Handler(f.cfg)
-		add := map[string]any{"type": "canvas_oss", "name": "District", "base_url": lmsOrigin, "access_key": "admin-token", "state": "enabled", "account_id": "1"}
+		add := map[string]any{"type": "canvas_oss", "name": "District", "base_url": platformOrigin, "access_key": "admin-token", "state": "enabled", "account_id": "1"}
 		want := "Canvas couldn't be reached to look up the account. Check the base URL and try again."
 		start := time.Now()
 		f.refused(central, "POST", "/api/platform-provider/platforms/accounts", add, want)
@@ -247,7 +247,7 @@ func TestUnreachableCanvasIsReportedNotSaved(t *testing.T) {
 
 func TestEditRechecksCanvasAccount(t *testing.T) {
 	f := newFixture(t)
-	// Platform 1 is Canvas account 1 at lmsOrigin.
+	// Platform 1 is Canvas account 1 at platformOrigin.
 	cv := f.canvasAccounts(`[{"id":7,"name":"Other","parent_account_id":null}]`)
 
 	f.ok(central, "PATCH", "/api/platform-provider/platforms/1", map[string]any{"name": "Renamed", "state": "disabled"})
@@ -289,10 +289,10 @@ func TestEditRechecksCanvasAccount(t *testing.T) {
 
 func TestDuplicatePlatformsAreRefused(t *testing.T) {
 	f := newFixture(t)
-	// Platform 1 is Canvas account 1 at lmsOrigin.
+	// Platform 1 is Canvas account 1 at platformOrigin.
 	f.canvasAccounts(`[{"id":1,"name":"Root","parent_account_id":null},{"id":9,"name":"Sub","parent_account_id":1}]`)
 	dup := "A platform for this address and account already exists"
-	add := map[string]any{"type": "canvas_oss", "name": "Again", "base_url": strings.ToUpper(lmsOrigin[:8]) + lmsOrigin[8:] + "/", "access_key": "admin-token", "account_id": "1", "state": "enabled"}
+	add := map[string]any{"type": "canvas_oss", "name": "Again", "base_url": strings.ToUpper(platformOrigin[:8]) + platformOrigin[8:] + "/", "access_key": "admin-token", "account_id": "1", "state": "enabled"}
 	f.refused(central, "POST", "/api/platform-provider/platforms", add, dup)
 	add["account_id"] = "9"
 	f.ok(central, "POST", "/api/platform-provider/platforms", add)
@@ -406,7 +406,7 @@ func TestVerifiedAgreementNeedsItsDetails(t *testing.T) {
 		t.Fatalf("verified agreement saved as %+v", saved)
 	}
 	var verifiedBy *int64
-	if err := f.db.Raw("SELECT verified_by FROM lms_subscriptions WHERE id=?", saved.ID).Row().Scan(&verifiedBy); err != nil || verifiedBy == nil {
+	if err := f.db.Raw("SELECT verified_by FROM platform_subscriptions WHERE id=?", saved.ID).Row().Scan(&verifiedBy); err != nil || verifiedBy == nil {
 		t.Fatal("verified_by not stored:", verifiedBy, err)
 	}
 	// Going back to unverified clears the confirmation.
@@ -471,7 +471,7 @@ func TestDatabaseFailureIsNotAUserMessage(t *testing.T) {
 	f.enroll(101, "5")
 	path := "/api/platform-provider/providers/1/courses/5/launch"
 	f.refused(residentOne, "GET", path, nil, "Staff must finish configuring platform launch")
-	coreExec(t, f.owner, "ALTER TABLE provider.lms_launch_configs RENAME TO lms_launch_configs_gone")
+	coreExec(t, f.owner, "ALTER TABLE provider.platform_launch_configs RENAME TO platform_launch_configs_gone")
 	code, msg, _ := f.call(residentOne, "GET", path, nil)
 	if code != http.StatusInternalServerError || msg == "Staff must finish configuring platform launch" {
 		t.Fatalf("got %d %q, want a 500", code, msg)
@@ -487,7 +487,7 @@ func TestPlatformReadFailureIsNotAUserMessage(t *testing.T) {
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	f.enroll(101, "5")
-	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": lmsOrigin})
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": platformOrigin})
 	launch := "/api/platform-provider/providers/1/courses/5/launch"
 	progress := "/api/platform-provider/providers/1/courses/5/progress"
 
@@ -511,22 +511,22 @@ func TestPlatformReadFailureIsNotAUserMessage(t *testing.T) {
 // confirmed.
 func TestAddressChangeClearsSignIn(t *testing.T) {
 	f := newFixture(t)
-	// Platform 1 is Canvas account 1 at lmsOrigin.
+	// Platform 1 is Canvas account 1 at platformOrigin.
 	f.canvasAccounts(`[{"id":1,"name":"Root","parent_account_id":null}]`)
 	const path = "/api/platform-provider/platforms/1"
-	coreExec(t, f.owner, `INSERT INTO provider.lms_saml_service_providers(provider_id,entity_id,acs_url,actor_id) VALUES (1,'https://lms.example/saml2','https://lms.example/login/saml',9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_saml_service_providers(provider_id,entity_id,acs_url,actor_id) VALUES (1,'https://lms.example/saml2','https://lms.example/login/saml',9)`)
 	f.setPlatform(1, map[string]any{"external_auth_provider_id": "77"})
 	signIn := func() (int, string, string) {
 		t.Helper()
 		var rows int
 		var auth, base string
-		_ = f.owner.QueryRow(`SELECT count(*) FROM provider.lms_saml_service_providers WHERE provider_id=1`).Scan(&rows)
+		_ = f.owner.QueryRow(`SELECT count(*) FROM provider.platform_saml_service_providers WHERE provider_id=1`).Scan(&rows)
 		_ = f.owner.QueryRow(`SELECT external_auth_provider_id, base_url FROM provider.provider_platforms WHERE id=1`).Scan(&auth, &base)
 		return rows, auth, base
 	}
 
 	// The same address written another way isn't a change.
-	f.ok(central, "PATCH", path, map[string]any{"name": "Renamed", "base_url": strings.ToUpper(lmsOrigin[:8]) + lmsOrigin[8:] + "/"})
+	f.ok(central, "PATCH", path, map[string]any{"name": "Renamed", "base_url": strings.ToUpper(platformOrigin[:8]) + platformOrigin[8:] + "/"})
 	if rows, auth, _ := signIn(); rows != 1 || auth != "77" {
 		t.Fatal("sign-in cleared without an address change", rows, auth)
 	}
@@ -538,7 +538,7 @@ func TestAddressChangeClearsSignIn(t *testing.T) {
 	if code != http.StatusConflict || msg != want {
 		t.Fatalf("%d %q", code, msg)
 	}
-	if rows, auth, base := signIn(); rows != 1 || auth != "77" || base != lmsOrigin {
+	if rows, auth, base := signIn(); rows != 1 || auth != "77" || base != platformOrigin {
 		t.Fatal("changed before confirming", rows, auth, base)
 	}
 
@@ -549,5 +549,5 @@ func TestAddressChangeClearsSignIn(t *testing.T) {
 		t.Fatal("not cleared", rows, auth, base)
 	}
 	// With nothing set up, the address changes without a warning.
-	f.ok(central, "PATCH", path, map[string]any{"base_url": lmsOrigin})
+	f.ok(central, "PATCH", path, map[string]any{"base_url": platformOrigin})
 }

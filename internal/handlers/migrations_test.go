@@ -22,8 +22,8 @@ func TestMigrationsResetAndRunAgain(t *testing.T) {
 		t.Fatal("provider_platforms after reset:", schema, err)
 	}
 	var left int
-	if err := raw.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_name LIKE 'lms\_%'`).Scan(&left); err != nil || left != 0 {
-		t.Fatal("lms tables left after reset:", left, err)
+	if err := raw.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_name LIKE 'platform\_%'`).Scan(&left); err != nil || left != 0 {
+		t.Fatal("remote tables left after reset:", left, err)
 	}
 	if err := database.Migrate(ctx, raw); err != nil {
 		t.Fatal("migrate again:", err)
@@ -36,7 +36,7 @@ func TestMigrationsResetAndRunAgain(t *testing.T) {
 func TestWorkflowRollbackIsRefusedOutsideAReset(t *testing.T) {
 	_, _, raw := testDB(t)
 	err := database.RollbackTo(context.Background(), raw, 1)
-	if err == nil || !strings.Contains(err.Error(), "Export and explicitly migrate LMS workflow state") {
+	if err == nil || !strings.Contains(err.Error(), "Export and explicitly migrate platform workflow state") {
 		t.Fatal(err)
 	}
 }

@@ -112,14 +112,14 @@ func coreExec(t *testing.T, owner *sql.DB, q string, args ...any) {
 	}
 }
 
-// fakeLMS is an in-memory LMS registered only by these tests.
-type fakeLMS struct {
+// fakePlatform is an in-memory platform registered only by these tests.
+type fakePlatform struct {
 	providers.Unimplemented
 	mu          sync.Mutex
 	ops         []providers.Operation
 	courses     []providers.Course
 	enrollments []providers.Enrollment
-	students    map[string]string // external ID → LMS user ID
+	students    map[string]string // external ID → platform user ID
 	// roles is each enrollment's role, from the restriction reference it
 	// was made under. Like Canvas, making one under another role active
 	// concludes it ("completed", no longer listed) and enrolls again.
@@ -137,11 +137,11 @@ type fakeLMS struct {
 	launchURL     string
 	progress      providers.LearningProgress
 	restriction   providers.RestrictionResult
-	// duringApply, when set, runs while the LMS applies restrictions.
+	// duringApply, when set, runs while the platform applies restrictions.
 	duringApply func()
-	// duringList, when set, runs while the LMS lists enrollments.
+	// duringList, when set, runs while the platform lists enrollments.
 	duringList func()
-	// duringCall, when set, runs as the LMS creates a student, lists
+	// duringCall, when set, runs as the platform creates a student, lists
 	// courses or enrollments, or creates or changes an enrollment.
 	duringCall  func(providers.Operation)
 	lastEnroll  providers.EnrollmentRequest
@@ -157,8 +157,8 @@ type fakeLMS struct {
 	wrapped providers.Connector
 }
 
-func newFakeLMS() *fakeLMS {
-	return &fakeLMS{
+func newFakePlatform() *fakePlatform {
+	return &fakePlatform{
 		ops: []providers.Operation{
 			providers.OpCheckConfiguration, providers.OpCreateStudent, providers.OpListCourses, providers.OpListEnrollments,
 			providers.OpCreateEnrollment, providers.OpChangeEnrollmentState, providers.OpLaunchStudent, providers.OpReadProgress,
@@ -172,15 +172,15 @@ func newFakeLMS() *fakeLMS {
 	}
 }
 
-func (f *fakeLMS) during(op providers.Operation) {
+func (f *fakePlatform) during(op providers.Operation) {
 	if f.duringCall != nil {
 		f.duringCall(op)
 	}
 }
 
-func (f *fakeLMS) SupportedOperations() []providers.Operation { return f.ops }
+func (f *fakePlatform) SupportedOperations() []providers.Operation { return f.ops }
 
-func (f *fakeLMS) CheckConfiguration(ctx context.Context, r providers.SetupRequest) ([]providers.SetupCheck, error) {
+func (f *fakePlatform) CheckConfiguration(ctx context.Context, r providers.SetupRequest) ([]providers.SetupCheck, error) {
 	f.mu.Lock()
 	during := f.duringCheck
 	f.mu.Unlock()
@@ -190,10 +190,10 @@ func (f *fakeLMS) CheckConfiguration(ctx context.Context, r providers.SetupReque
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastSetup = r
-	return []providers.SetupCheck{{ID: "api", Label: "LMS API", Status: "pass", Message: "Reached"}}, nil
+	return []providers.SetupCheck{{ID: "api", Label: "Platform API", Status: "pass", Message: "Reached"}}, nil
 }
 
-func (f *fakeLMS) CreateStudent(_ context.Context, r providers.StudentRequest) (providers.ProvisionedUser, error) {
+func (f *fakePlatform) CreateStudent(_ context.Context, r providers.StudentRequest) (providers.ProvisionedUser, error) {
 	f.during(providers.OpCreateStudent)
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -211,12 +211,12 @@ func (f *fakeLMS) CreateStudent(_ context.Context, r providers.StudentRequest) (
 	return providers.ProvisionedUser{ID: id, LoginID: r.Username}, nil
 }
 
-func (f *fakeLMS) ListCourses(context.Context, providers.CourseQuery) ([]providers.Course, error) {
+func (f *fakePlatform) ListCourses(context.Context, providers.CourseQuery) ([]providers.Course, error) {
 	f.during(providers.OpListCourses)
 	return append([]providers.Course{}, f.courses...), nil
 }
 
-func (f *fakeLMS) ListEnrollments(_ context.Context, q providers.EnrollmentQuery) ([]providers.Enrollment, error) {
+func (f *fakePlatform) ListEnrollments(_ context.Context, q providers.EnrollmentQuery) ([]providers.Enrollment, error) {
 	f.during(providers.OpListEnrollments)
 	if f.duringList != nil {
 		f.duringList()
@@ -232,7 +232,7 @@ func (f *fakeLMS) ListEnrollments(_ context.Context, q providers.EnrollmentQuery
 	return out, nil
 }
 
-func (f *fakeLMS) CreateEnrollment(_ context.Context, r providers.EnrollmentRequest) (providers.Enrollment, error) {
+func (f *fakePlatform) CreateEnrollment(_ context.Context, r providers.EnrollmentRequest) (providers.Enrollment, error) {
 	f.during(providers.OpCreateEnrollment)
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -261,7 +261,7 @@ func (f *fakeLMS) CreateEnrollment(_ context.Context, r providers.EnrollmentRequ
 
 // convert concludes enrollment i when it was made under a role other than
 // role, as the Canvas connector does before enrolling again.
-func (f *fakeLMS) convert(i int, role string) bool {
+func (f *fakePlatform) convert(i int, role string) bool {
 	old := f.roles[f.enrollments[i].ID]
 	if role == "" || old == "" || old == role {
 		return false
@@ -270,7 +270,7 @@ func (f *fakeLMS) convert(i int, role string) bool {
 	return true
 }
 
-func (f *fakeLMS) addEnrollment(student, course, role string) providers.Enrollment {
+func (f *fakePlatform) addEnrollment(student, course, role string) providers.Enrollment {
 	f.nextID++
 	e := providers.Enrollment{ID: fmt.Sprint(f.nextID), StudentID: student, CourseID: course, State: "active"}
 	f.enrollments = append(f.enrollments, e)
@@ -278,7 +278,7 @@ func (f *fakeLMS) addEnrollment(student, course, role string) providers.Enrollme
 	return e
 }
 
-func (f *fakeLMS) ChangeEnrollmentState(_ context.Context, r providers.EnrollmentStateRequest) (providers.Enrollment, error) {
+func (f *fakePlatform) ChangeEnrollmentState(_ context.Context, r providers.EnrollmentStateRequest) (providers.Enrollment, error) {
 	f.during(providers.OpChangeEnrollmentState)
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -318,33 +318,33 @@ func (f *fakeLMS) ChangeEnrollmentState(_ context.Context, r providers.Enrollmen
 	return providers.Enrollment{}, providers.ErrEnrollmentNotFound
 }
 
-func (f *fakeLMS) LaunchStudent(_ context.Context, r providers.LaunchRequest) (providers.LaunchResult, error) {
+func (f *fakePlatform) LaunchStudent(_ context.Context, r providers.LaunchRequest) (providers.LaunchResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastLaunch = r
 	return providers.LaunchResult{URL: f.launchURL, SignIn: f.signIn}, nil
 }
 
-func (f *fakeLMS) RestrictionsChanged(context.Context) ([]string, error) {
+func (f *fakePlatform) RestrictionsChanged(context.Context) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.drift, nil
 }
 
-func (f *fakeLMS) SignsInWithPassword() {}
+func (f *fakePlatform) SignsInWithPassword() {}
 
-func (f *fakeLMS) ReadProgress(context.Context, providers.LearningRecordQuery) (providers.LearningProgress, error) {
+func (f *fakePlatform) ReadProgress(context.Context, providers.LearningRecordQuery) (providers.LearningProgress, error) {
 	return f.progress, nil
 }
 
-func (f *fakeLMS) ApplyRestrictions(context.Context, providers.RestrictionRequest) (providers.RestrictionResult, error) {
+func (f *fakePlatform) ApplyRestrictions(context.Context, providers.RestrictionRequest) (providers.RestrictionResult, error) {
 	if f.duringApply != nil {
 		f.duringApply()
 	}
 	return f.restriction, nil
 }
 
-func (f *fakeLMS) state(id string) string {
+func (f *fakePlatform) state(id string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, e := range f.enrollments {
@@ -359,15 +359,15 @@ func (f *fakeLMS) state(id string) string {
 // 102 at facility 1 and 103 at facility 2, and admins 9 (system) and 8
 // (facility 1).
 type fixture struct {
-	t     *testing.T
-	db    *gorm.DB
-	owner *sql.DB
-	lms   *fakeLMS
-	h     http.Handler
-	cfg   Config
+	t      *testing.T
+	db     *gorm.DB
+	owner  *sql.DB
+	remote *fakePlatform
+	h      http.Handler
+	cfg    Config
 }
 
-const lmsOrigin = "https://lms.example.org"
+const platformOrigin = "https://lms.example.org"
 
 const testAppKey = "test-app-key"
 
@@ -388,14 +388,14 @@ func newFixture(t *testing.T) *fixture {
 		(101,'residentone','Resident','One','student','k-101',1),
 		(102,'residenttwo','Resident','Two','student','k-102',1),
 		(103,'residentthree','Resident','Three','student','k-103',2)`)
-	lms := newFakeLMS()
+	remote := newFakePlatform()
 	registry, err := providers.NewRegistry(providers.Registration{
-		Descriptor: providers.Descriptor{ID: "canvas_oss", Name: "Test connector", Status: providers.StatusAvailable, Operations: lms.ops},
+		Descriptor: providers.Descriptor{ID: "canvas_oss", Name: "Test connector", Status: providers.StatusAvailable, Operations: remote.ops},
 		Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) {
-			if lms.wrapped != nil {
-				return lms.wrapped, nil
+			if remote.wrapped != nil {
+				return remote.wrapped, nil
 			}
-			return lms, nil
+			return remote, nil
 		},
 	})
 	if err != nil {
@@ -403,8 +403,8 @@ func newFixture(t *testing.T) *fixture {
 	}
 	// Platforms 1 and 2, stored as Provider Platforms stored them.
 	for _, p := range []models.Platform{
-		{Type: providerplatforms.CanvasOSS, Name: "Demo LMS", BaseURL: lmsOrigin, AccessKey: "secret-key", AccountID: "1", State: stateEnabled},
-		{Type: providerplatforms.EssentialEd, Name: "Other LMS", BaseURL: "https://ee.example.org", AccessKey: "other-key", State: stateEnabled},
+		{Type: providerplatforms.CanvasOSS, Name: "Demo Platform", BaseURL: platformOrigin, AccessKey: "secret-key", AccountID: "1", State: stateEnabled},
+		{Type: providerplatforms.EssentialEd, Name: "Other Platform", BaseURL: "https://ee.example.org", AccessKey: "other-key", State: stateEnabled},
 	} {
 		key, err := encryptAccessKey(testAppKey, p.AccessKey)
 		if err != nil {
@@ -415,8 +415,8 @@ func newFixture(t *testing.T) *fixture {
 			t.Fatal(err)
 		}
 	}
-	cfg := Config{Token: "svc", Store: fakeStore{}, Registry: registry, DB: db, Locks: locks, AppKey: testAppKey, AllowedOrigins: []string{lmsOrigin, "https://ee.example.org"}}
-	return &fixture{t: t, db: db, owner: owner, lms: lms, h: Handler(cfg), cfg: cfg}
+	cfg := Config{Token: "svc", Store: fakeStore{}, Registry: registry, DB: db, Locks: locks, AppKey: testAppKey, AllowedOrigins: []string{platformOrigin, "https://ee.example.org"}}
+	return &fixture{t: t, db: db, owner: owner, remote: remote, h: Handler(cfg), cfg: cfg}
 }
 
 var (
@@ -569,7 +569,7 @@ func providersProgress(available bool, completed, total *int) providers.Learning
 
 func itoa(n uint) string { return fmt.Sprint(n) }
 
-func (f *fakeLMS) Descriptor() providers.Descriptor {
+func (f *fakePlatform) Descriptor() providers.Descriptor {
 	return providers.Descriptor{ID: "canvas_oss", Name: "Test connector", Status: providers.StatusAvailable, Operations: f.ops}
 }
 

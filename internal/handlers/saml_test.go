@@ -23,7 +23,7 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-func (o *orgLMS) SAMLSubject(s providers.SAMLStudent) (providers.SAMLSubject, error) {
+func (o *orgPlatform) SAMLSubject(s providers.SAMLStudent) (providers.SAMLSubject, error) {
 	school := s.Options[providers.OrgUnitOption]
 	if school == "" {
 		return providers.SAMLSubject{}, providers.ErrOrgUnitRequired
@@ -62,7 +62,7 @@ func TestSAMLSigningKeyIsTheDeploymentsOwn(t *testing.T) {
 		}
 	}
 	var rows int
-	_ = owner.QueryRow(`SELECT count(*) FROM provider.lms_saml_signing_keys`).Scan(&rows)
+	_ = owner.QueryRow(`SELECT count(*) FROM provider.platform_saml_signing_keys`).Scan(&rows)
 	if rows != 1 {
 		t.Fatal("keys stored:", rows)
 	}
@@ -78,7 +78,7 @@ func TestSAMLSigningKeyIsTheDeploymentsOwn(t *testing.T) {
 	// The private key is never stored readable.
 	pkcs8, _ := x509.MarshalPKCS8PrivateKey(again.Key)
 	var sealed []byte
-	_ = owner.QueryRow(`SELECT sealed_private_key FROM provider.lms_saml_signing_keys`).Scan(&sealed)
+	_ = owner.QueryRow(`SELECT sealed_private_key FROM provider.platform_saml_signing_keys`).Scan(&sealed)
 	if len(sealed) == 0 || bytes.Contains(sealed, pkcs8[len(pkcs8)-64:]) {
 		t.Fatal("private key stored in the clear")
 	}
@@ -95,7 +95,7 @@ func TestSAMLSigningKeyIsTheDeploymentsOwn(t *testing.T) {
 	if _, err := LoadOrCreateSAMLKey(gone, database.NewDB(db, locks), testAppKey); err == nil || SAMLKeyUnreadable(err) {
 		t.Fatal("a database failure read as the wrong APP_KEY", err)
 	}
-	_ = owner.QueryRow(`SELECT count(*) FROM provider.lms_saml_signing_keys`).Scan(&rows)
+	_ = owner.QueryRow(`SELECT count(*) FROM provider.platform_saml_signing_keys`).Scan(&rows)
 	if rows != 1 {
 		t.Fatal("a key was replaced:", rows)
 	}
@@ -155,9 +155,9 @@ func TestResidentLaunchPostsASignedAssertion(t *testing.T) {
 	// Resident One has current, approved, seated access at a mapped facility.
 	f.ok(central, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "approved"})
-	coreExec(t, f.owner, `INSERT INTO provider.lms_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (2,1,5,'unverified',true,9)`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) SELECT id,101,'active',9 FROM provider.lms_allocations WHERE provider_id=2`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (2,1,'GED_ACADEMY',101,'GED_ACADEMY:1','active','active')`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (2,1,5,'unverified',true,9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_seat_assignments(allocation_id,user_id,status,actor_id) SELECT id,101,'active',9 FROM provider.platform_allocations WHERE provider_id=2`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (2,1,'GED_ACADEMY',101,'GED_ACADEMY:1','active','active')`)
 
 	rec := f.raw(residentOne, "GET", launch)
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || rec.Header().Get("Cache-Control") != "no-store" {
@@ -174,7 +174,7 @@ func TestResidentLaunchPostsASignedAssertion(t *testing.T) {
 	long := "COURSE_" + strings.Repeat("X", 80)
 	org.schools["6592"] = append(org.schools["6592"], providers.Course{ID: long, Name: "Long"})
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/"+long+"/approval?facility_id=1", map[string]string{"decision": "approved"})
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (2,1,'`+long+`',101,'`+long+`:1','active','active')`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (2,1,'`+long+`',101,'`+long+`:1','active','active')`)
 	rec = f.raw(residentOne, "GET", "/api/platform-provider/providers/2/courses/"+long+"/launch")
 	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, `name="SAMLResponse"`) || !strings.Contains(body, `name="RelayState" value=""`) {
 		t.Fatalf("%d %s", rec.Code, body)
@@ -282,9 +282,9 @@ func TestPlatformStartedSignIn(t *testing.T) {
 	f.ok(central, "PUT", "/api/platform-provider/providers/2/saml", map[string]string{"entity_id": "https://ee.example.org/saml", "acs_url": "https://ee.example.org/saml/acs", "signing_certificate": string(pemEncode(platform.Certificate.Raw))})
 	f.ok(central, "PUT", "/api/platform-provider/providers/2/facility-org-units?facility_id=1", map[string]string{"org_unit_id": "6592"})
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/2/courses/GED_ACADEMY/approval?facility_id=1", map[string]string{"decision": "approved"})
-	coreExec(t, f.owner, `INSERT INTO provider.lms_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (2,1,5,'unverified',true,9)`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) SELECT id,101,'active',9 FROM provider.lms_allocations WHERE provider_id=2`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (2,1,'GED_ACADEMY',101,'GED_ACADEMY:1','active','active')`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_allocations(provider_id,facility_id,quantity,policy,enabled,actor_id) VALUES (2,1,5,'unverified',true,9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_seat_assignments(allocation_id,user_id,status,actor_id) SELECT id,101,'active',9 FROM provider.platform_allocations WHERE provider_id=2`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (2,1,'GED_ACADEMY',101,'GED_ACADEMY:1','active','active')`)
 
 	var md struct {
 		XML string `json:"metadata_xml"`
@@ -338,12 +338,12 @@ func TestPlatformStartedSignIn(t *testing.T) {
 	// The same signed request sent again is refused.
 	sentHome(residentOne, path)
 	// So is any request once the platform's signing certificate is gone.
-	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET signing_certificates='' WHERE provider_id=2`)
+	coreExec(t, f.owner, `UPDATE provider.platform_saml_service_providers SET signing_certificates='' WHERE provider_id=2`)
 	unsigned := platform
 	unsigned.SignatureMethod = ""
 	_, unsignedPath := request(unsigned)
 	sentHome(residentOne, unsignedPath)
-	coreExec(t, f.owner, `UPDATE provider.lms_saml_service_providers SET signing_certificates=$1 WHERE provider_id=2`, string(pemEncode(platform.Certificate.Raw)))
+	coreExec(t, f.owner, `UPDATE provider.platform_saml_service_providers SET signing_certificates=$1 WHERE provider_id=2`, string(pemEncode(platform.Certificate.Raw)))
 
 	// Everyone else ends on the Learning Platforms page, not an error.
 	residentTwo := *residentOne
@@ -351,8 +351,8 @@ func TestPlatformStartedSignIn(t *testing.T) {
 	_, path = request(platform)
 	sentHome(&residentTwo, path) // no course on this platform
 	// Staff are never signed in this way, even with a course row.
-	coreExec(t, f.owner, `INSERT INTO provider.lms_seat_assignments(allocation_id,user_id,status,actor_id) SELECT id,8,'active',9 FROM provider.lms_allocations WHERE provider_id=2`)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (2,1,'GED_ACADEMY',8,'GED_ACADEMY:8','active','active')`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_seat_assignments(allocation_id,user_id,status,actor_id) SELECT id,8,'active',9 FROM provider.platform_allocations WHERE provider_id=2`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed) VALUES (2,1,'GED_ACADEMY',8,'GED_ACADEMY:8','active','active')`)
 	sentHome(warden, path)
 	unknown := platform
 	unknown.EntityID = "https://elsewhere.example/saml"

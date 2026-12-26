@@ -85,10 +85,10 @@ func (s *server) handleInstitution(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-// ensureAccount uses the resident's linked LMS account or creates one through
+// ensureAccount uses the resident's linked platform account or creates one through
 // the connector. The caller holds the resident's lock, so the account is
 // created with no transaction open, and its link is committed right after:
-// an account created at the LMS is never forgotten when a later step fails.
+// an account created on the platform is never forgotten when a later step fails.
 func (s *server) ensureAccount(ctx context.Context, p models.Platform, c providers.Connector, f, user, actor uint) error {
 	if _, found, e := rules.ResidentAccount(ctx, s.store, p.ID, user); e != nil {
 		return e
@@ -112,10 +112,10 @@ func (s *server) ensureAccount(ctx context.Context, p models.Platform, c provide
 		Options: platformOptions(p),
 	})
 	if e != nil {
-		return providerFailed(providers.OpCreateStudent, e, "The resident's LMS account could not be created")
+		return providerFailed(providers.OpCreateStudent, e, "The resident's platform account could not be created")
 	}
 	if created.ID == "" {
-		return fail("The LMS did not return the resident's account")
+		return fail("The platform did not return the resident's account")
 	}
 	m := models.UserMapping{ProviderPlatformID: p.ID, UserID: res.ID, ExternalUserID: created.ID, ExternalUsername: res.Username, CreateUserID: &actor, UpdateUserID: &actor}
 	if created.LoginID != "" {
@@ -150,7 +150,7 @@ func (s *server) adoptOldAccount(ctx context.Context, c providers.Connector, pro
 		ExternalID: *res.KratosID, UserNumber: strconv.FormatUint(uint64(res.ID), 10), Username: res.Username,
 	})
 	if e != nil {
-		return providerFailed(providers.OpCreateStudent, e, "The resident's LMS account could not be taken over")
+		return providerFailed(providers.OpCreateStudent, e, "The resident's platform account could not be taken over")
 	}
 	return s.store.ConvertKolibriLink(context.WithoutCancel(ctx), provider, user, adopted.ID)
 }
@@ -217,7 +217,7 @@ func (s *server) handleResidentEnroll(w http.ResponseWriter, r *http.Request) er
 	})
 	if e != nil {
 		// Failure is visible and retryable; the recorded account link prevents
-		// a duplicate LMS account on retry.
+		// a duplicate platform account on retry.
 		return failed(e)
 	}
 	writeData(w, http.StatusOK, req)
@@ -268,7 +268,7 @@ func (s *server) enroll(ctx context.Context, p models.Platform, conn providers.C
 	if e != nil {
 		return e
 	}
-	message := "Enrollment verified in the LMS"
+	message := "Enrollment verified on the platform"
 	if result.State == database.ObservedAwaitingSignIn && result.ID == database.AwaitingEnrollmentID(course, user) {
 		message = "Enrolled. The resident's platform account and course access are created the first time they open the course from UnlockEd."
 	} else if result.State == database.ObservedAwaitingSignIn {
@@ -303,7 +303,7 @@ func reenrollAtPlatform(ctx context.Context, conn providers.Connector, plan rule
 		return enrollAtPlatform(ctx, conn, plan, user, existing.CourseID)
 	}
 	if !plan.Linked {
-		return providers.Enrollment{}, fail("LMS account link changed; retry the enrollment")
+		return providers.Enrollment{}, fail("Platform account link changed; retry the enrollment")
 	}
 	if e := require(conn, providers.OpChangeEnrollmentState); e != nil {
 		return providers.Enrollment{}, e
@@ -314,10 +314,10 @@ func reenrollAtPlatform(ctx context.Context, conn providers.Connector, plan rule
 	}
 	result, e := conn.ChangeEnrollmentState(ctx, request)
 	if e != nil {
-		return providers.Enrollment{}, providerFailed(providers.OpChangeEnrollmentState, e, "The LMS enrollment could not be reactivated")
+		return providers.Enrollment{}, providerFailed(providers.OpChangeEnrollmentState, e, "The platform enrollment could not be reactivated")
 	}
 	if result.ID == "" || result.State != "active" {
-		return providers.Enrollment{}, fail("The LMS did not confirm an active enrollment")
+		return providers.Enrollment{}, fail("The platform did not confirm an active enrollment")
 	}
 	return result, nil
 }
@@ -410,7 +410,7 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 	var failed error
 	if found {
 		ended.Account = account.ExternalUserID
-		rows, e := residentEnrollments(ctx, conn, options, account.ExternalUserID, "LMS enrollments could not be listed; the seat remains assigned")
+		rows, e := residentEnrollments(ctx, conn, options, account.ExternalUserID, "Platform enrollments could not be listed; the seat remains assigned")
 		if e != nil {
 			return "", e
 		}
@@ -431,10 +431,10 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 				if e != nil {
 					slog.Warn("platform request failed", "operation", providers.OpDeactivateStudent, "error", e)
 				}
-				return "", fail("LMS suspension is not confirmed; the seat remains assigned")
+				return "", fail("Platform suspension is not confirmed; the seat remains assigned")
 			}
 			if rows, e = sp.StudentEnrollments(ctx, account.ExternalUserID); e != nil {
-				return "", providerFailed(providers.OpListEnrollments, e, "LMS enrollments could not be listed; the seat remains assigned")
+				return "", providerFailed(providers.OpListEnrollments, e, "Platform enrollments could not be listed; the seat remains assigned")
 			}
 		}
 		for _, row := range rows {
@@ -460,7 +460,7 @@ func (s *server) endAccessLocked(ctx context.Context, p models.Platform, f, user
 						slog.Warn("platform request failed", "operation", providers.OpChangeEnrollmentState, "error", e)
 						fallthrough
 					default:
-						failed = fail("LMS suspension is not confirmed; the seat remains assigned")
+						failed = fail("Platform suspension is not confirmed; the seat remains assigned")
 					}
 					ended.Complete = false
 					break

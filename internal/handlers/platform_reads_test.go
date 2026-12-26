@@ -9,14 +9,14 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-// studentListingLMS is the fake LMS listing one student's enrollments in a
+// studentListingPlatform is the fake platform listing one student's enrollments in a
 // call, as Canvas and Kolibri do.
-type studentListingLMS struct {
-	*fakeLMS
+type studentListingPlatform struct {
+	*fakePlatform
 	listed int
 }
 
-func (l *studentListingLMS) StudentEnrollments(_ context.Context, student string) ([]providers.Enrollment, error) {
+func (l *studentListingPlatform) StudentEnrollments(_ context.Context, student string) ([]providers.Enrollment, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.listed++
@@ -29,14 +29,14 @@ func (l *studentListingLMS) StudentEnrollments(_ context.Context, student string
 	return out, nil
 }
 
-// rosterLMS is the fake LMS listing every course's enrollments in one pass,
+// rosterPlatform is the fake platform listing every course's enrollments in one pass,
 // as Essential Education does.
-type rosterLMS struct {
-	*fakeLMS
+type rosterPlatform struct {
+	*fakePlatform
 	rosters int
 }
 
-func (l *rosterLMS) RosterEnrollments(context.Context, providers.EnrollmentQuery) (map[string][]providers.Enrollment, error) {
+func (l *rosterPlatform) RosterEnrollments(context.Context, providers.EnrollmentQuery) (map[string][]providers.Enrollment, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.rosters++
@@ -49,11 +49,11 @@ func (l *rosterLMS) RosterEnrollments(context.Context, providers.EnrollmentQuery
 	return out, nil
 }
 
-// countReads counts the fake LMS's course and per-course enrollment lists
+// countReads counts the fake platform's course and per-course enrollment lists
 // from now on.
 func (f *fixture) countReads() (courses, enrollments *atomic.Int32) {
 	courses, enrollments = &atomic.Int32{}, &atomic.Int32{}
-	f.lms.duringCall = func(op providers.Operation) {
+	f.remote.duringCall = func(op providers.Operation) {
 		switch op {
 		case providers.OpListCourses:
 			courses.Add(1)
@@ -69,8 +69,8 @@ func (f *fixture) countReads() (courses, enrollments *atomic.Int32) {
 // and ends every one of the resident's courses and nobody else's.
 func TestEndAccessReadsOnlyTheResidentsEnrollments(t *testing.T) {
 	f := newFixture(t)
-	l := &studentListingLMS{fakeLMS: f.lms}
-	f.lms.wrapped = l
+	l := &studentListingPlatform{fakePlatform: f.remote}
+	f.remote.wrapped = l
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	f.approve("6")
@@ -93,14 +93,14 @@ func TestEndAccessReadsOnlyTheResidentsEnrollments(t *testing.T) {
 		t.Fatalf("End access read %d student lists, %d course lists, %d course enrollment lists", l.listed, courses.Load(), enrollments.Load())
 	}
 	for _, id := range mine {
-		if f.lms.state(id) != "inactive" {
+		if f.remote.state(id) != "inactive" {
 			t.Fatal("enrollment not ended", id)
 		}
 	}
-	if f.count("lms_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
 		t.Fatal("seat not closed")
 	}
-	if f.count("lms_course_assignments", "user_id=102 AND desired='active' AND observed='active'") != 1 {
+	if f.count("platform_course_assignments", "user_id=102 AND desired='active' AND observed='active'") != 1 {
 		t.Fatal("another resident's enrollment changed")
 	}
 }
@@ -111,9 +111,9 @@ func TestEndAccessReadsOnlyTheResidentsEnrollments(t *testing.T) {
 // new enrollment made at the platform.
 func TestRosterPlatformReadsEachStudentOnce(t *testing.T) {
 	f := newFixture(t)
-	l := &rosterLMS{fakeLMS: f.lms}
-	f.lms.wrapped = l
-	f.lms.courses = append(f.lms.courses, providers.Course{ID: "7", Name: "Plumbing"})
+	l := &rosterPlatform{fakePlatform: f.remote}
+	f.remote.wrapped = l
+	f.remote.courses = append(f.remote.courses, providers.Course{ID: "7", Name: "Plumbing"})
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	if code, msg, _ := f.enroll(101, "5"); code != 200 {
@@ -129,14 +129,14 @@ func TestRosterPlatformReadsEachStudentOnce(t *testing.T) {
 		t.Fatalf("review read %d rosters and %d course lists", l.rosters, enrollments.Load())
 	}
 
-	f.lms.mu.Lock()
-	student := f.lms.students["k-101"]
-	f.lms.enrollments = append(f.lms.enrollments, providersEnrollment("950", student, "6", "active"))
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	student := f.remote.students["k-101"]
+	f.remote.enrollments = append(f.remote.enrollments, providersEnrollment("950", student, "6", "active"))
+	f.remote.mu.Unlock()
 	w := f.worker()
 	f.ageOperations()
 	w.Sweep(context.Background())
-	if n := f.count("lms_course_operations", "recheck AND status='pending'"); n != 2 {
+	if n := f.count("platform_course_operations", "recheck AND status='pending'"); n != 2 {
 		t.Fatalf("want 2 re-checks queued, got %d", n)
 	}
 	l.rosters, _ = 0, enrollments.Swap(0)
@@ -145,10 +145,10 @@ func TestRosterPlatformReadsEachStudentOnce(t *testing.T) {
 	if l.rosters != 1 || enrollments.Load() != 0 {
 		t.Fatalf("re-checks read %d rosters and %d course lists", l.rosters, enrollments.Load())
 	}
-	if f.count("lms_course_operations", "recheck AND status='confirmed'") != 2 {
+	if f.count("platform_course_operations", "recheck AND status='confirmed'") != 2 {
 		t.Fatal("re-checks not confirmed")
 	}
-	if f.lms.state("950") != "inactive" {
+	if f.remote.state("950") != "inactive" {
 		t.Fatal("the new enrollment in a withdrawn course wasn't suspended")
 	}
 }

@@ -18,14 +18,14 @@ func recordPolicyEvent(tx *gorm.DB, p models.ResidentPolicy) error {
 	if e != nil {
 		return e
 	}
-	return tx.Exec("INSERT INTO lms_resident_policy_events(allocation_id,revision,actor_id,policy,status,message,created_at) VALUES(?,?,?,?,?,?,?)", p.AllocationID, p.Revision, p.ActorID, string(raw), p.Status, p.Message, time.Now()).Error
+	return tx.Exec("INSERT INTO platform_resident_policy_events(allocation_id,revision,actor_id,policy,status,message,created_at) VALUES(?,?,?,?,?,?,?)", p.AllocationID, p.Revision, p.ActorID, string(raw), p.Status, p.Message, time.Now()).Error
 }
 
 // GetPlatformsWithVerifiedRestrictions lists the platforms with a facility
 // whose restrictions are verified.
 func (db *DB) GetPlatformsWithVerifiedRestrictions(ctx context.Context) ([]uint, error) {
 	var providerIDs []uint
-	err := db.WithContext(ctx).Table("lms_resident_policies rp").Joins("JOIN lms_allocations al ON al.id=rp.allocation_id").
+	err := db.WithContext(ctx).Table("platform_resident_policies rp").Joins("JOIN platform_allocations al ON al.id=rp.allocation_id").
 		Where("rp.status='verified'").Distinct().Pluck("al.provider_id", &providerIDs).Error
 	if err != nil {
 		return nil, newGetRecordsDBError(err, "resident restrictions")
@@ -37,7 +37,7 @@ func (db *DB) GetPlatformsWithVerifiedRestrictions(ctx context.Context) ([]uint,
 // verified before read.
 func (q *Queries) VerifiedPoliciesBefore(provider uint, read time.Time) ([]models.ResidentPolicy, error) {
 	var rows []models.ResidentPolicy
-	if e := q.tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("status='verified' AND verified_at < ? AND allocation_id IN (SELECT id FROM lms_allocations WHERE provider_id=?)", read, provider).Find(&rows).Error; e != nil {
+	if e := q.tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("status='verified' AND verified_at < ? AND allocation_id IN (SELECT id FROM platform_allocations WHERE provider_id=?)", read, provider).Find(&rows).Error; e != nil {
 		return nil, newGetRecordsDBError(e, "resident restrictions")
 	}
 	return rows, nil

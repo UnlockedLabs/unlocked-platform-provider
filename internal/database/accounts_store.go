@@ -13,10 +13,10 @@ import (
 )
 
 // lockScope serializes workflow changes for one platform at one institution.
-// Every course-access change takes it, and every LMS change is recorded as a
+// Every course-access change takes it, and every platform change is recorded as a
 // durable operation before it is attempted.
 func lockScope(tx *gorm.DB, provider, facility uint) error {
-	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("lms-access/%d/%d", provider, facility)).Error
+	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("platform-access/%d/%d", provider, facility)).Error
 }
 
 // residentMappings returns the platform's linked resident accounts by
@@ -171,8 +171,8 @@ var openSeatStatuses = []string{"reserved", "active", "ending"}
 // access failed until their retry is due.
 func (db *DB) GetDepartedSeats(ctx context.Context) ([]models.DepartedSeat, error) {
 	var open []models.DepartedSeat
-	err := db.WithContext(ctx).Table("lms_seat_assignments s").Select("a.provider_id,a.facility_id,s.user_id,u.deleted_at IS NOT NULL AS deleted").
-		Joins("JOIN lms_allocations a ON a.id=s.allocation_id").
+	err := db.WithContext(ctx).Table("platform_seat_assignments s").Select("a.provider_id,a.facility_id,s.user_id,u.deleted_at IS NOT NULL AS deleted").
+		Joins("JOIN platform_allocations a ON a.id=s.allocation_id").
 		Joins("JOIN users u ON u.id=s.user_id").
 		Where("(u.deleted_at IS NOT NULL OR u.facility_id IS DISTINCT FROM a.facility_id) AND s.status IN ?", openSeatStatuses).
 		Where("s.end_retry_at IS NULL OR s.end_retry_at <= now()").
@@ -197,7 +197,7 @@ func (q *Queries) DeletedResidentsLinks() ([]models.UserMapping, error) {
 // hold access, at any facility.
 func (q *Queries) CountOpenSeats(provider, user uint) (int64, error) {
 	var n int64
-	err := q.tx.Table("lms_seat_assignments s").Joins("JOIN lms_allocations a ON a.id=s.allocation_id").
+	err := q.tx.Table("platform_seat_assignments s").Joins("JOIN platform_allocations a ON a.id=s.allocation_id").
 		Where("s.user_id=? AND a.provider_id=? AND s.status IN ?", user, provider, openSeatStatuses).Count(&n).Error
 	if err != nil {
 		return 0, newGetRecordsDBError(err, "seats")

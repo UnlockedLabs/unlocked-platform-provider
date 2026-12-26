@@ -49,7 +49,7 @@ func (db *DB) GetCourseAccess(ctx context.Context, provider, facility uint) (Cou
 		return out, newGetRecordsDBError(err, "course settings")
 	}
 	out.Enabled = setting.Enabled
-	if err := tx.Table("lms_course_assignments a").Select("a.*,u.name_first || ' ' || u.name_last AS resident_name").Joins("JOIN users u ON u.id=a.user_id").Where("a.provider_id=? AND a.facility_id=?", provider, facility).Scan(&out.Assignments).Error; err != nil {
+	if err := tx.Table("platform_course_assignments a").Select("a.*,u.name_first || ' ' || u.name_last AS resident_name").Joins("JOIN users u ON u.id=a.user_id").Where("a.provider_id=? AND a.facility_id=?", provider, facility).Scan(&out.Assignments).Error; err != nil {
 		return out, newGetRecordsDBError(err, "course assignments")
 	}
 	return out, nil

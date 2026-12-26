@@ -18,9 +18,9 @@ import (
 // ruleMessages word the rules the store checks under its locks.
 var ruleMessages = map[error]string{
 	database.ErrAccountLinkConflict:       "This resident has more than one account link for this platform. Review resident account links before enrolling.",
-	database.ErrAccountLinkedElsewhere:    "LMS account link is ambiguous; review resident account links before enrolling",
-	database.ErrAccountLinkChanged:        "LMS account link changed; retry ending access",
-	database.ErrAccountLinkUnreconciled:   "LMS account link must be reconciled before releasing this seat",
+	database.ErrAccountLinkedElsewhere:    "Platform account link is ambiguous; review resident account links before enrolling",
+	database.ErrAccountLinkChanged:        "Platform account link changed; retry ending access",
+	database.ErrAccountLinkUnreconciled:   "Platform account link must be reconciled before releasing this seat",
 	database.ErrAccountShared:             "Your account on this platform is also linked to another resident. Ask staff to fix the account links.",
 	database.ErrAccountAlreadyLinked:      "This account is already linked to a resident. Review again to see it.",
 	database.ErrAccountNotCandidate:       "Choose one of the residents this account is linked to",
@@ -159,7 +159,7 @@ func notFound(err error, thing string) bool {
 // platform has applied.
 func restrictionsMessage(r rules.AppliedRestrictions, moving int) string {
 	if r.Verified && len(r.Issues) == 0 {
-		msg := "LMS resident restrictions verified. New enrollments use the verified restrictions."
+		msg := "Platform resident restrictions verified. New enrollments use the verified restrictions."
 		switch {
 		case moving == 1:
 			msg += " 1 existing enrollment is being moved to the resident role. That resident can't open courses on this platform until it's moved."

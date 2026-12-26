@@ -68,7 +68,7 @@ func TestSavingSettingsChecksThePlatform(t *testing.T) {
 	}
 
 	// A day later it's checked again.
-	f.db.Exec("UPDATE lms_platform_checks SET checked_at=now()-interval '25 hours'")
+	f.db.Exec("UPDATE platform_checks SET checked_at=now()-interval '25 hours'")
 	w.CheckPlatforms(context.Background())
 	if c := f.platformCheck("1"); c.Trigger != "daily" || !c.CheckedAt.After(first) {
 		t.Fatalf("%+v", c)
@@ -181,19 +181,19 @@ func TestWarningIsInTheOverallStatus(t *testing.T) {
 	}
 }
 
-// readyLMS is a connector that names its required checks.
-type readyLMS struct {
-	fakeLMS
+// readyPlatform is a connector that names its required checks.
+type readyPlatform struct {
+	fakePlatform
 	required []string
 }
 
-func (r *readyLMS) RequiredChecks() []string { return r.required }
+func (r *readyPlatform) RequiredChecks() []string { return r.required }
 
 // TestRequiredChecksMustPass checks a platform isn't ready when one of its
 // connector's required checks is missing or didn't pass, and that a test
 // that already failed is left as it is.
 func TestRequiredChecksMustPass(t *testing.T) {
-	c := &readyLMS{required: []string{"enabled", "users"}}
+	c := &readyPlatform{required: []string{"enabled", "users"}}
 	check := func(id, status string) providers.SetupCheck { return providers.SetupCheck{ID: id, Status: status} }
 	if got := checksStatus(withRequiredChecks(c, []providers.SetupCheck{check("enabled", "pass"), check("users", "pass")})); got != "checks_passed" {
 		t.Fatalf("every required check passed: %s", got)
@@ -209,7 +209,7 @@ func TestRequiredChecksMustPass(t *testing.T) {
 	if got := withRequiredChecks(c, failed); len(got) != 1 {
 		t.Fatalf("an already failed test changed: %+v", got)
 	}
-	if got := checksStatus(withRequiredChecks(&fakeLMS{}, nil)); got != "checks_passed" {
+	if got := checksStatus(withRequiredChecks(&fakePlatform{}, nil)); got != "checks_passed" {
 		t.Fatalf("a connector without required checks: %s", got)
 	}
 }
@@ -220,16 +220,16 @@ func TestRequiredChecksMustPass(t *testing.T) {
 func TestOneCheckOfAPlatformAtATime(t *testing.T) {
 	f := newFixture(t)
 	runs := 0
-	f.lms.mu.Lock()
-	f.lms.duringCheck = func(context.Context) {
+	f.remote.mu.Lock()
+	f.remote.duringCheck = func(context.Context) {
 		runs++
 		if runs > 1 {
 			return
 		}
 		f.worker().CheckPlatforms(context.Background())
-		f.refused(central, "POST", "/api/platform-provider/providers/1/checks", nil, "A connection test of Demo LMS is running now. Its result shows here when it finishes.")
+		f.refused(central, "POST", "/api/platform-provider/providers/1/checks", nil, "A connection test of Demo Platform is running now. Its result shows here when it finishes.")
 	}
-	f.lms.mu.Unlock()
+	f.remote.mu.Unlock()
 	f.worker().CheckPlatforms(context.Background())
 	if c := f.platformCheck("1"); runs != 1 || c.Trigger != "daily" {
 		t.Fatalf("runs %d: %+v", runs, c)
@@ -256,14 +256,14 @@ func TestSaveDuringACheckIsTestedToo(t *testing.T) {
 	f := newFixture(t)
 	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://lms.state.example"})
 	saved := false
-	f.lms.mu.Lock()
-	f.lms.duringCheck = func(context.Context) {
+	f.remote.mu.Lock()
+	f.remote.duringCheck = func(context.Context) {
 		if !saved {
 			saved = true
 			f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://learn.state.example"})
 		}
 	}
-	f.lms.mu.Unlock()
+	f.remote.mu.Unlock()
 	w := f.worker()
 	w.CheckPlatforms(context.Background())
 	if c := f.platformCheck("1"); !saved || !c.Pending || c.CheckedAt == nil {
@@ -292,9 +292,9 @@ func TestSaveDuringACheckIsTestedToo(t *testing.T) {
 func TestStoppedCheckIsNotSaved(t *testing.T) {
 	f := newFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	f.lms.mu.Lock()
-	f.lms.duringCheck = func(context.Context) { cancel() }
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.duringCheck = func(context.Context) { cancel() }
+	f.remote.mu.Unlock()
 	f.worker().CheckPlatforms(ctx)
 	if c := f.platformCheck("1"); c.CheckedAt != nil || c.Status != "not_checked" {
 		t.Fatalf("stopped test saved: %+v", c)
@@ -306,7 +306,7 @@ func TestStoppedCheckIsNotSaved(t *testing.T) {
 // the page shows it and the worker doesn't test the platform again.
 func TestWarningResultIsSaved(t *testing.T) {
 	f := newFixture(t)
-	coreExec(t, f.owner, `INSERT INTO provider.lms_saml_service_providers(provider_id,entity_id,acs_url,actor_id,signing_certificates) VALUES (1,'https://lms.example.org/saml','https://lms.example.org/saml/acs',9,$1)`,
+	coreExec(t, f.owner, `INSERT INTO provider.platform_saml_service_providers(provider_id,entity_id,acs_url,actor_id,signing_certificates) VALUES (1,'https://lms.example.org/saml','https://lms.example.org/saml/acs',9,$1)`,
 		testCertificate(t, time.Now().Add(30*24*time.Hour)))
 	var manual savedCheck
 	_ = json.Unmarshal(f.ok(central, "POST", "/api/platform-provider/providers/1/checks", nil), &manual)

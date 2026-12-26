@@ -12,4 +12,4 @@ type FacilityOrgUnit struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-func (FacilityOrgUnit) TableName() string { return "lms_facility_org_units" }
+func (FacilityOrgUnit) TableName() string { return "platform_facility_org_units" }

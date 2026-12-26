@@ -30,7 +30,7 @@ Laid out like Programs and Open Content:
 | Package | What it holds |
 |---|---|
 | `cmd/app` | The commands above. |
-| `internal/models` | The tables as Go types: the service's own `lms_*` tables, Provider Platforms' tables and the rows of core's `users` and `facilities` it reads. |
+| `internal/models` | The tables as Go types: the service's own `platform_*` tables, Provider Platforms' tables and the rows of core's `users` and `facilities` it reads. |
 | `internal/database` | The connection, which runs as the `provider` role (with a pool of its own for the locks held across platform calls), the migrations, and every query, as `*database.DB` methods in one `<area>_store.go` file per area. `InScope` opens a transaction holding a platform's lock at a facility and hands the caller `*database.Queries`, the queries a rule reads and writes with. It decides nothing. |
 | `internal/rules` | The business rules: seats and terms, agreements and allocations, course approvals and enforcement, resident restrictions, End access, account links, schools and duplicate platforms, the worker's retries and order, and which suspensions and resumes still apply. Each runs in one `InScope` transaction, reads with `Queries`, decides, and writes, or refuses with a named error such as `database.ErrNoSeatsLeft`. |
 | `internal/handlers` | The `/api/platform-provider` routes and their access checks, and the HTTP side of the agreement, seat, enrollment and launch workflow, resident sign-in (SAML identity provider, Kolibri one-time passwords, Canvas SAML sign-in setup) and the worker's jobs. They call the platforms, `internal/rules` and `internal/database`, never a query of their own, and word what the page shows, the rules' refusals included (`messages.go`). |
@@ -171,7 +171,7 @@ which it takes over from Provider Platforms. Its queries run as the
 
 - read and write only the `provider` schema: `provider_platforms` (access
   keys encrypted with `APP_KEY`), `provider_user_mappings` and the
-  workflow's `lms_*` tables (Provider Platforms' `oidc_clients` moves there
+  workflow's `platform_*` tables (Provider Platforms' `oidc_clients` moves there
   too, unused since Canvas signs in with SAML);
 - read core's `users` and `facilities`.
 

@@ -14,4 +14,4 @@ type PlatformCheck struct {
 	RequestedAt *time.Time `json:"requested_at"`
 }
 
-func (PlatformCheck) TableName() string { return "lms_platform_checks" }
+func (PlatformCheck) TableName() string { return "platform_checks" }

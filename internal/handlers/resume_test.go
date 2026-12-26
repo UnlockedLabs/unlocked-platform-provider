@@ -9,10 +9,10 @@ import (
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/providers"
 )
 
-// removingLMS has no suspended enrollment, like Kolibri.
-type removingLMS struct{ *fakeLMS }
+// removingPlatform has no suspended enrollment, like Kolibri.
+type removingPlatform struct{ *fakePlatform }
 
-func (l removingLMS) CreateEnrollment(_ context.Context, r providers.EnrollmentRequest) (providers.Enrollment, error) {
+func (l removingPlatform) CreateEnrollment(_ context.Context, r providers.EnrollmentRequest) (providers.Enrollment, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e := providers.Enrollment{ID: r.CourseID + ":" + r.StudentID, StudentID: r.StudentID, CourseID: r.CourseID, State: "active"}
@@ -25,7 +25,7 @@ func (l removingLMS) CreateEnrollment(_ context.Context, r providers.EnrollmentR
 	return e, nil
 }
 
-func (l removingLMS) ChangeEnrollmentState(_ context.Context, r providers.EnrollmentStateRequest) (providers.Enrollment, error) {
+func (l removingPlatform) ChangeEnrollmentState(_ context.Context, r providers.EnrollmentStateRequest) (providers.Enrollment, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.changes++
@@ -43,15 +43,15 @@ func (l removingLMS) ChangeEnrollmentState(_ context.Context, r providers.Enroll
 	return e, nil
 }
 
-func (l removingLMS) SuspendedEnrollment(student, course string) providers.Enrollment {
+func (l removingPlatform) SuspendedEnrollment(student, course string) providers.Enrollment {
 	return providers.Enrollment{ID: course + ":" + student, StudentID: student, CourseID: course, State: "inactive"}
 }
 
-func useRemovingLMS(f *fixture) removingLMS {
+func useRemovingPlatform(f *fixture) removingPlatform {
 	f.t.Helper()
-	l := removingLMS{f.lms}
+	l := removingPlatform{f.remote}
 	registry, err := providers.NewRegistry(providers.Registration{
-		Descriptor: f.lms.Descriptor(),
+		Descriptor: f.remote.Descriptor(),
 		Open: func(providers.Connection, http.RoundTripper) (providers.Connector, error) {
 			return l, nil
 		},
@@ -66,7 +66,7 @@ func useRemovingLMS(f *fixture) removingLMS {
 
 func TestResumeRecreatesARemovedEnrollment(t *testing.T) {
 	f := newFixture(t)
-	l := useRemovingLMS(f)
+	l := useRemovingPlatform(f)
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	if status, msg, _ := f.enroll(101, "5"); status != http.StatusOK {
@@ -90,16 +90,16 @@ func TestResumeRecreatesARemovedEnrollment(t *testing.T) {
 	}
 	f.db.Where("user_id=101").Take(&a)
 	if a.Desired != "active" || a.Observed != "active" || l.state(a.EnrollmentID) != "active" {
-		t.Fatalf("not resumed: %+v lms=%q", a, l.state(a.EnrollmentID))
+		t.Fatalf("not resumed: %+v remote=%q", a, l.state(a.EnrollmentID))
 	}
-	if f.count("lms_course_assignments", "user_id=101") != 1 {
+	if f.count("platform_course_assignments", "user_id=101") != 1 {
 		t.Fatal("resume added a second assignment")
 	}
 }
 
-func TestResumeOnARemovingLMSNeedsTheResidentsAccount(t *testing.T) {
+func TestResumeOnARemovingPlatformNeedsTheResidentsAccount(t *testing.T) {
 	f := newFixture(t)
-	useRemovingLMS(f)
+	useRemovingPlatform(f)
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
 	f.enroll(101, "5")

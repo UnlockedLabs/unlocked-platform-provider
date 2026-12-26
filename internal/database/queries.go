@@ -67,7 +67,7 @@ func (q *Queries) LockAccount(provider uint, account string) error {
 	if err != nil {
 		return newGetRecordsDBError(err, "account links")
 	}
-	return q.tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("lms-account/%d/%s", provider, key(account))).Error
+	return q.tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("platform-account/%d/%s", provider, key(account))).Error
 }
 
 // LockScope takes the lock InScope takes, inside InSubscriptions.
@@ -171,7 +171,7 @@ func (q *Queries) PlatformType(provider uint) (providerplatforms.ProviderType, e
 // at the facility.
 func (q *Queries) ResidentPolicyAt(provider, facility uint) (models.ResidentPolicy, bool, error) {
 	var p models.ResidentPolicy
-	err := q.tx.Table("lms_resident_policies rp").Select("rp.*").Joins("JOIN lms_allocations al ON al.id=rp.allocation_id").Where("al.provider_id=? AND al.facility_id=?", provider, facility).Take(&p).Error
+	err := q.tx.Table("platform_resident_policies rp").Select("rp.*").Joins("JOIN platform_allocations al ON al.id=rp.allocation_id").Where("al.provider_id=? AND al.facility_id=?", provider, facility).Take(&p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return p, false, nil
 	}
@@ -259,7 +259,7 @@ func (q *Queries) Allocation(provider, facility uint, enabled bool) (models.Allo
 }
 
 func (q *Queries) CountAllocations(provider, facility uint) (int64, error) {
-	return count(q.tx.Table("lms_allocations").Where("provider_id=? AND facility_id=?", provider, facility), "allocations")
+	return count(q.tx.Table("platform_allocations").Where("provider_id=? AND facility_id=?", provider, facility), "allocations")
 }
 
 func (q *Queries) SaveAllocation(a *models.Allocation) error {
@@ -296,7 +296,7 @@ func (q *Queries) CountSeats(allocation uint, withReleased bool) (int64, error) 
 // empty when they have none.
 func (q *Queries) SeatStatus(provider, facility, user uint) (string, error) {
 	var status string
-	if err := q.tx.Table("lms_seat_assignments sa").Joins("JOIN lms_allocations al ON al.id=sa.allocation_id").Where("al.provider_id=? AND al.facility_id=? AND sa.user_id=?", provider, facility, user).Select("sa.status").Scan(&status).Error; err != nil {
+	if err := q.tx.Table("platform_seat_assignments sa").Joins("JOIN platform_allocations al ON al.id=sa.allocation_id").Where("al.provider_id=? AND al.facility_id=? AND sa.user_id=?", provider, facility, user).Select("sa.status").Scan(&status).Error; err != nil {
 		return "", newGetRecordsDBError(err, "seat")
 	}
 	return status, nil
@@ -305,7 +305,7 @@ func (q *Queries) SeatStatus(provider, facility, user uint) (string, error) {
 // SetReservedSeatStatus sets the resident's seat at the platform and
 // facility to status while it's reserved.
 func (q *Queries) SetReservedSeatStatus(provider, facility, user uint, status string) error {
-	if err := q.tx.Exec("UPDATE lms_seat_assignments sa SET status=?, updated_at=now() FROM lms_allocations al WHERE al.id=sa.allocation_id AND al.provider_id=? AND al.facility_id=? AND sa.user_id=? AND sa.status='reserved'", status, provider, facility, user).Error; err != nil {
+	if err := q.tx.Exec("UPDATE platform_seat_assignments sa SET status=?, updated_at=now() FROM platform_allocations al WHERE al.id=sa.allocation_id AND al.provider_id=? AND al.facility_id=? AND sa.user_id=? AND sa.status='reserved'", status, provider, facility, user).Error; err != nil {
 		return newUpdateDBError(err, "seat")
 	}
 	return nil
@@ -315,7 +315,7 @@ func (q *Queries) SetReservedSeatStatus(provider, facility, user uint, status st
 // facility where the resident's seat is active.
 func (q *Queries) ActiveSeatAllocations(provider, facility, user uint) ([]models.Allocation, error) {
 	rows := []models.Allocation{}
-	if err := q.tx.Table("lms_allocations a").Select("a.*").Joins("JOIN lms_seat_assignments ss ON ss.allocation_id=a.id").
+	if err := q.tx.Table("platform_allocations a").Select("a.*").Joins("JOIN platform_seat_assignments ss ON ss.allocation_id=a.id").
 		Where("a.provider_id=? AND a.facility_id=? AND a.enabled AND ss.user_id=? AND ss.status='active'", provider, facility, user).Scan(&rows).Error; err != nil {
 		return nil, newGetRecordsDBError(err, "seats")
 	}

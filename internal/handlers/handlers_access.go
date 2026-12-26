@@ -78,7 +78,7 @@ func (s *server) handleProviderCourses(w http.ResponseWriter, r *http.Request) e
 	}
 	rows, err := c.ListCourses(r.Context(), query)
 	if err != nil {
-		return providerFailed(providers.OpListCourses, err, "The connector could not retrieve LMS courses")
+		return providerFailed(providers.OpListCourses, err, "The connector could not retrieve platform courses")
 	}
 	if rows == nil {
 		rows = []providers.Course{}

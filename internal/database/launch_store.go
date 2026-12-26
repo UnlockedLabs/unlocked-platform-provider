@@ -7,15 +7,15 @@ import (
 )
 
 // currentAccessJoins and currentAccessWhere are the condition, over
-// lms_course_assignments a, that the resident's assignment is approved,
+// platform_course_assignments a, that the resident's assignment is approved,
 // active on both sides (or awaiting the first sign-in that creates it at the
 // platform), on an enabled allocation with an active seat. Whether it's
 // within the allocation's term and its agreement's dates is rules.TermOpen,
 // on the termColumns.
-const currentAccessJoins = "JOIN lms_course_policies cp ON cp.provider_id=a.provider_id AND cp.facility_id=a.facility_id AND cp.course_id=a.course_id AND cp.decision='approved' " +
-	"JOIN lms_allocations al ON al.provider_id=a.provider_id AND al.facility_id=a.facility_id AND al.enabled " +
-	"JOIN lms_seat_assignments ss ON ss.allocation_id=al.id AND ss.user_id=a.user_id AND ss.status='active' " +
-	"LEFT JOIN lms_subscriptions sub ON sub.id=al.subscription_id"
+const currentAccessJoins = "JOIN platform_course_policies cp ON cp.provider_id=a.provider_id AND cp.facility_id=a.facility_id AND cp.course_id=a.course_id AND cp.decision='approved' " +
+	"JOIN platform_allocations al ON al.provider_id=a.provider_id AND al.facility_id=a.facility_id AND al.enabled " +
+	"JOIN platform_seat_assignments ss ON ss.allocation_id=al.id AND ss.user_id=a.user_id AND ss.status='active' " +
+	"LEFT JOIN platform_subscriptions sub ON sub.id=al.subscription_id"
 
 const currentAccessWhere = "a.desired='active' AND a.observed IN ('active','awaiting_sign_in')"
 
@@ -69,7 +69,7 @@ func (db *DB) SaveLaunchConfig(ctx context.Context, config *models.LaunchConfig)
 // platform, with their terms, by the rule My Learning lists by.
 func (db *DB) GetResidentCourses(ctx context.Context, provider, facility, user uint) ([]models.ResidentCourse, error) {
 	rows := []models.ResidentCourse{}
-	err := db.WithContext(ctx).Table("lms_course_assignments a").Select("a.provider_id,a.course_id,a.enrollment_id,"+termColumns).
+	err := db.WithContext(ctx).Table("platform_course_assignments a").Select("a.provider_id,a.course_id,a.enrollment_id,"+termColumns).
 		Joins(currentAccessJoins).
 		Joins("JOIN users u ON u.id=a.user_id AND u.deleted_at IS NULL AND u.deactivated_at IS NULL").
 		Where("a.provider_id=? AND a.facility_id=? AND a.user_id=?", provider, facility, user).

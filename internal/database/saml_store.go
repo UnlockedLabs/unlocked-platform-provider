@@ -40,15 +40,15 @@ func (db *DB) CreateSAMLSigningKey(ctx context.Context, row *models.SAMLSigningK
 }
 
 // ConsumeSAMLRequest records an answered sign-in request in
-// lms_saml_request_replays, so every serve instance refuses a repeat. It
+// platform_saml_request_replays, so every serve instance refuses a repeat. It
 // returns false when key was already recorded.
 func (db *DB) ConsumeSAMLRequest(ctx context.Context, key string, expiresAt time.Time) (bool, error) {
 	consumed := false
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("DELETE FROM lms_saml_request_replays WHERE expires_at < now()").Error; err != nil {
+		if err := tx.Exec("DELETE FROM platform_saml_request_replays WHERE expires_at < now()").Error; err != nil {
 			return newDeleteDBError(err, "SAML request replays")
 		}
-		res := tx.Exec("INSERT INTO lms_saml_request_replays(key, expires_at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING", key, expiresAt)
+		res := tx.Exec("INSERT INTO platform_saml_request_replays(key, expires_at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING", key, expiresAt)
 		if res.Error != nil {
 			return newCreateDBError(res.Error, "SAML request replay")
 		}
@@ -83,7 +83,7 @@ func (db *DB) GetSAMLServiceProviderByEntityID(ctx context.Context, entityID str
 // samlSaveError names a save refused because another platform already has
 // the entity ID.
 func samlSaveError(err error) error {
-	if strings.Contains(err.Error(), "lms_saml_service_providers_entity_id_key") {
+	if strings.Contains(err.Error(), "platform_saml_service_providers_entity_id_key") {
 		return newBadRequestDBError(ErrSAMLEntityIDTaken, ErrSAMLEntityIDTaken.Error())
 	}
 	return newUpdateDBError(err, "SAML settings")

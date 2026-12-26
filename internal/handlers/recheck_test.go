@@ -20,7 +20,7 @@ func (f *fixture) withdraw(course string) {
 // past the re-check interval.
 func (f *fixture) ageOperations() {
 	f.t.Helper()
-	coreExec(f.t, f.owner, "UPDATE provider.lms_course_operations SET updated_at=now()-interval '1 hour' WHERE status='confirmed'")
+	coreExec(f.t, f.owner, "UPDATE provider.platform_course_operations SET updated_at=now()-interval '1 hour' WHERE status='confirmed'")
 }
 
 // TestNewWorkGoesBeforeRechecks: a backlog of withdrawn courses' re-checks
@@ -28,7 +28,7 @@ func (f *fixture) ageOperations() {
 func TestNewWorkGoesBeforeRechecks(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)
-	f.lms.courses = append(f.lms.courses, providers.Course{ID: "7", Name: "Plumbing"}, providers.Course{ID: "8", Name: "Masonry"}, providers.Course{ID: "9", Name: "Drafting"})
+	f.remote.courses = append(f.remote.courses, providers.Course{ID: "7", Name: "Plumbing"}, providers.Course{ID: "8", Name: "Masonry"}, providers.Course{ID: "9", Name: "Drafting"})
 	f.approve("5")
 	f.approve("9")
 	if code, msg, _ := f.enroll(101, "5"); code != 200 {
@@ -42,20 +42,20 @@ func TestNewWorkGoesBeforeRechecks(t *testing.T) {
 	f.approve("5")
 	f.ageOperations()
 	w.Sweep(context.Background())
-	if n := f.count("lms_course_operations", "recheck AND status='pending'"); n != 3 {
+	if n := f.count("platform_course_operations", "recheck AND status='pending'"); n != 3 {
 		t.Fatalf("want 3 re-checks queued, got %d", n)
 	}
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
 	f.withdraw("9")
 	w.ProcessOne(context.Background())
-	if f.count("lms_course_operations", "action='resume' AND status='confirmed'") != 1 {
+	if f.count("platform_course_operations", "action='resume' AND status='confirmed'") != 1 {
 		t.Fatal("the resume waited behind re-checks")
 	}
 	w.ProcessOne(context.Background())
-	if f.count("lms_course_operations", "course_id='9' AND action='suspend' AND status='confirmed'") != 1 {
+	if f.count("platform_course_operations", "course_id='9' AND action='suspend' AND status='confirmed'") != 1 {
 		t.Fatal("a new withdrawal waited behind re-checks")
 	}
-	if n := f.count("lms_course_operations", "recheck AND status='pending'"); n != 3 {
+	if n := f.count("platform_course_operations", "recheck AND status='pending'"); n != 3 {
 		t.Fatalf("re-checks ran before new work: %d still pending", n)
 	}
 }
@@ -73,22 +73,22 @@ func TestRecheckThatChangesNothingRecordsNothing(t *testing.T) {
 	f.withdraw("5")
 	w := f.worker()
 	f.drain()
-	events := f.count("lms_course_events", "action='inactive_verified'")
+	events := f.count("platform_course_events", "action='inactive_verified'")
 	if events != 1 {
 		t.Fatalf("want one verified suspension, got %d", events)
 	}
 	var before models.CourseAssignment
 	f.db.Where("course_id='5' AND user_id=101").Take(&before)
-	changes := f.lms.changes
+	changes := f.remote.changes
 	f.ageOperations()
 	w.Sweep(context.Background())
 	if !w.ProcessOne(context.Background()) {
 		t.Fatal("withdrawn course not re-checked")
 	}
-	if f.count("lms_course_operations", "recheck AND status='confirmed'") != 1 {
+	if f.count("platform_course_operations", "recheck AND status='confirmed'") != 1 {
 		t.Fatal("re-check not confirmed")
 	}
-	if f.count("lms_course_events", "action='inactive_verified'") != events || f.lms.changes != changes {
+	if f.count("platform_course_events", "action='inactive_verified'") != events || f.remote.changes != changes {
 		t.Fatal("a re-check that changed nothing recorded a verification or changed the platform")
 	}
 	var after models.CourseAssignment
@@ -98,11 +98,11 @@ func TestRecheckThatChangesNothingRecordsNothing(t *testing.T) {
 	}
 	// An enrollment made at the platform since is still found and suspended.
 	f.ageOperations()
-	f.lms.addEnrollment("u-102", "5", "StudentEnrollment")
+	f.remote.addEnrollment("u-102", "5", "StudentEnrollment")
 	f.link(1, 102, "u-102")
 	w.Sweep(context.Background())
 	f.drain()
-	if f.count("lms_course_events", "action='inactive_verified' AND user_id=102") != 1 {
+	if f.count("platform_course_events", "action='inactive_verified' AND user_id=102") != 1 {
 		t.Fatal("a re-check missed a new platform enrollment")
 	}
 }
@@ -123,11 +123,11 @@ func TestRecheckWaitsForTheInterval(t *testing.T) {
 	f.approve("5")
 	f.withdraw("5")
 	f.drain()
-	if f.count("lms_course_operations", "action='suspend' AND user_id=0 AND status='confirmed'") != 2 {
+	if f.count("platform_course_operations", "action='suspend' AND user_id=0 AND status='confirmed'") != 2 {
 		t.Fatal("want two confirmed withdrawals")
 	}
 	w.Sweep(context.Background())
-	if f.count("lms_course_operations", "status<>'confirmed'") != 0 {
+	if f.count("platform_course_operations", "status<>'confirmed'") != 0 {
 		t.Fatal("re-queued within the interval")
 	}
 	f.ageOperations()
@@ -154,17 +154,17 @@ func TestSweepKeepsAnApprovalSavedMeanwhile(t *testing.T) {
 	if err := rules.WithdrawUndecidedCourse(ctx, store, 1, 1, 9, "6"); err != nil {
 		t.Fatal(err)
 	}
-	if f.count("lms_course_policies", "course_id='6' AND decision='approved'") != 1 {
+	if f.count("platform_course_policies", "course_id='6' AND decision='approved'") != 1 {
 		t.Fatal("the sweep overwrote an approval")
 	}
-	if f.count("lms_course_operations", "course_id='6' AND action='suspend'") != 0 {
+	if f.count("platform_course_operations", "course_id='6' AND action='suspend'") != 0 {
 		t.Fatal("the sweep queued a suspension of an approved course")
 	}
 	// Still undecided: withdrawn and suspended.
 	if err := rules.WithdrawUndecidedCourse(ctx, store, 1, 1, 9, "7"); err != nil {
 		t.Fatal(err)
 	}
-	if f.count("lms_course_policies", "course_id='7' AND decision='withdrawn'") != 1 || f.count("lms_course_operations", "course_id='7' AND action='suspend'") != 1 {
+	if f.count("platform_course_policies", "course_id='7' AND decision='withdrawn'") != 1 || f.count("platform_course_operations", "course_id='7' AND action='suspend'") != 1 {
 		t.Fatal("an undecided course wasn't withdrawn")
 	}
 }
@@ -174,7 +174,7 @@ func TestSweepKeepsAnApprovalSavedMeanwhile(t *testing.T) {
 func TestResumesAndRoleMovesGoFirst(t *testing.T) {
 	f := newFixture(t)
 	for _, op := range []string{"suspend", "resume", "move_role"} {
-		coreExec(t, f.owner, "INSERT INTO provider.lms_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,status,actor_id) VALUES ($1,1,1,'5',101,$1,1,'pending',9)", op)
+		coreExec(t, f.owner, "INSERT INTO provider.platform_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,status,actor_id) VALUES ($1,1,1,'5',101,$1,1,'pending',9)", op)
 	}
 	db := database.NewDB(f.db, nil)
 	var order []string

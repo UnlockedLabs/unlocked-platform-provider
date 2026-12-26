@@ -77,7 +77,7 @@ listed in the README.
   verify against an authorized vendor environment. Unit tests with fakes only
   establish interface and failure behavior.
 
-## What the LMS workflow relies on
+## Whon the platform workflow relies on
 
 The `/api/platform-provider` workflow (`internal/handlers`) calls connectors this way, so
 an adapter used there must behave accordingly:
@@ -85,7 +85,7 @@ an adapter used there must behave accordingly:
 - **Enrollment states.** `Enrollment.State` is `active`, `invited` or
   `inactive`. Anything else is treated as neither active nor suspended.
   `CreateEnrollment` must return the enrollment as `active`, and
-  `ChangeEnrollmentState` must return the state the LMS now reports, which the
+  `ChangeEnrollmentState` must return the state the platform now reports, which the
   workflow compares with the state it asked for.
 - **Student identity.** `CreateStudent` receives the resident's UnlockEd login
   identity as `ExternalID`. Creating the same `ExternalID` twice should return

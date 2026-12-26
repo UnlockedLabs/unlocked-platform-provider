@@ -47,7 +47,7 @@ func (db *DB) FacilityTimezones(ctx context.Context, facilities []uint) ([]strin
 // once (create their account twice). It holds no transaction, so fn can call
 // the platform, and it doesn't block other residents at the facility.
 func (db *DB) WithResidentLock(ctx context.Context, provider, user uint, fn func() error) error {
-	return db.withSessionLock(ctx, fmt.Sprintf("lms-resident/%d/%d", provider, user), fn)
+	return db.withSessionLock(ctx, fmt.Sprintf("platform-resident/%d/%d", provider, user), fn)
 }
 
 // TryWithSignOnLock runs fn holding a lock on the platform's sign-on
@@ -55,7 +55,7 @@ func (db *DB) WithResidentLock(ctx context.Context, provider, user uint, fn func
 // platform. It refuses with ErrSignOnBusy while another holds the lock, and
 // like WithResidentLock it holds no transaction.
 func (db *DB) TryWithSignOnLock(ctx context.Context, provider uint, fn func() error) error {
-	return db.trySessionLock(ctx, fmt.Sprintf("lms-sign-on/%d", provider), ErrSignOnBusy, fn)
+	return db.trySessionLock(ctx, fmt.Sprintf("platform-sign-on/%d", provider), ErrSignOnBusy, fn)
 }
 
 // lockWait is how long withSessionLock waits for a lock connection and

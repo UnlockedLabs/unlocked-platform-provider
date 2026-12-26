@@ -1,4 +1,4 @@
-// Package handlers serves /api/platform-provider/*, the LMS workflow ported
+// Package handlers serves /api/platform-provider/*, the platform workflow ported
 // from core's /api/lms handlers. Core checks the session, CSRF and the Learning
 // Platforms feature, then forwards with the service token and the caller's
 // identity claims; this package trusts nothing else and makes its own role

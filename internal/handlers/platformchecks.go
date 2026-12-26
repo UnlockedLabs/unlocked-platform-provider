@@ -55,7 +55,7 @@ func (s *server) platformChecks(ctx context.Context, p models.Platform) ([]provi
 		if validBrowserOrigin(launch.PublicOrigin) {
 			add("browser_origin", "Resident browser address", "pass", "A valid browser address is saved. Browser reachability and resident sign-in still need a live resident test.")
 		} else {
-			add("browser_origin", "Resident browser address", "fail", "Save a valid resident-facing LMS browser address in the platform details.")
+			add("browser_origin", "Resident browser address", "fail", "Save a valid resident-facing platform browser address in the platform details.")
 		}
 	}
 	options := platformOptions(p)
@@ -86,7 +86,7 @@ func (s *server) platformChecks(ctx context.Context, p models.Platform) ([]provi
 		checks = append(checks, check)
 	}
 	if err != nil {
-		add("connector", "Connector and LMS checks", "fail", err.Error())
+		add("connector", "Connector and platform checks", "fail", err.Error())
 		return checks, nil
 	}
 	if _, ok := c.(providers.OrgDirectory); ok {
@@ -103,7 +103,7 @@ func (s *server) platformChecks(ctx context.Context, p models.Platform) ([]provi
 	}
 	result, err := c.CheckConfiguration(ctx, providers.SetupRequest{Options: options})
 	if err != nil {
-		add("connector", "Connector and LMS checks", "fail", providerFailed(providers.OpCheckConfiguration, err, "The connector could not complete the setup test. Check the platform's address, credentials and permissions.").Error())
+		add("connector", "Connector and platform checks", "fail", providerFailed(providers.OpCheckConfiguration, err, "The connector could not complete the setup test. Check the platform's address, credentials and permissions.").Error())
 		return checks, nil
 	}
 	return withRequiredChecks(c, append(checks, result...)), nil
@@ -240,7 +240,7 @@ func (s *server) testPlatform(ctx context.Context, p models.Platform, trigger st
 	}
 	if err != nil {
 		slog.Warn("platform check failed", "provider_id", p.ID, "error", err)
-		checks = []providers.SetupCheck{{ID: "connector", Label: "Connector and LMS checks", Status: "fail", Message: "The check couldn't finish. It runs again after the next save or tomorrow."}}
+		checks = []providers.SetupCheck{{ID: "connector", Label: "Connector and platform checks", Status: "fail", Message: "The check couldn't finish. It runs again after the next save or tomorrow."}}
 	}
 	raw, err := json.Marshal(checks)
 	if err != nil {

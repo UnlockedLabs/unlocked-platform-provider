@@ -23,9 +23,9 @@ func TestDeletedResidentLosesPlatformAccess(t *testing.T) {
 	ctx := context.Background()
 	w := NewWorker(f.cfg)
 
-	f.lms.failChange = true
+	f.remote.failChange = true
 	w.EndDepartedAccess(ctx)
-	if f.count("lms_seat_assignments", "user_id=101 AND status='ending'") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='ending'") != 1 {
 		t.Fatal("seat not held while the platform refuses the change")
 	}
 	if f.count("provider_user_mappings", "user_id=101 AND deleted_at IS NULL") != 1 {
@@ -33,8 +33,8 @@ func TestDeletedResidentLosesPlatformAccess(t *testing.T) {
 	}
 	// The failure is kept for staff, and the sweep waits a minute, then
 	// twice as long after each further failure.
-	failed := "user_id=101 AND end_attempts=? AND end_error='LMS suspension is not confirmed; the seat remains assigned' AND end_retry_at BETWEEN now()+?::interval AND now()+?::interval"
-	if f.count("lms_seat_assignments", failed, 1, "50 seconds", "70 seconds") != 1 {
+	failed := "user_id=101 AND end_attempts=? AND end_error='Platform suspension is not confirmed; the seat remains assigned' AND end_retry_at BETWEEN now()+?::interval AND now()+?::interval"
+	if f.count("platform_seat_assignments", failed, 1, "50 seconds", "70 seconds") != 1 {
 		t.Fatal("failure not recorded with a one-minute wait")
 	}
 	var page struct {
@@ -48,39 +48,39 @@ func TestDeletedResidentLosesPlatformAccess(t *testing.T) {
 	if !shown {
 		t.Fatal("the failure isn't on the institution page", page.Seats)
 	}
-	changes := f.lms.changes
+	changes := f.remote.changes
 	w.EndDepartedAccess(ctx)
-	if f.lms.changes != changes || f.count("lms_seat_assignments", failed, 1, "50 seconds", "70 seconds") != 1 {
+	if f.remote.changes != changes || f.count("platform_seat_assignments", failed, 1, "50 seconds", "70 seconds") != 1 {
 		t.Fatal("the sweep tried again before the wait was over")
 	}
-	due := "UPDATE provider.lms_seat_assignments SET end_retry_at=now() WHERE user_id=101"
+	due := "UPDATE provider.platform_seat_assignments SET end_retry_at=now() WHERE user_id=101"
 	coreExec(t, f.owner, due)
 	w.EndDepartedAccess(ctx)
-	if f.count("lms_seat_assignments", failed, 2, "110 seconds", "130 seconds") != 1 {
+	if f.count("platform_seat_assignments", failed, 2, "110 seconds", "130 seconds") != 1 {
 		t.Fatal("second failure didn't double the wait")
 	}
 
-	f.lms.failChange = false
+	f.remote.failChange = false
 	coreExec(t, f.owner, due)
 	w.EndDepartedAccess(ctx)
-	if f.count("lms_seat_assignments", "user_id=101 AND status='consumed' AND end_attempts=0 AND end_error='' AND end_retry_at IS NULL") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='consumed' AND end_attempts=0 AND end_error='' AND end_retry_at IS NULL") != 1 {
 		t.Fatal("deleted resident's seat not closed, or the failure not cleared")
 	}
-	if f.count("lms_course_assignments", "user_id=101 AND desired='inactive' AND observed='inactive'") != 1 {
+	if f.count("platform_course_assignments", "user_id=101 AND desired='inactive' AND observed='inactive'") != 1 {
 		t.Fatal("deleted resident's enrollment not suspended")
 	}
-	if f.count("lms_course_events", "user_id=101 AND actor_id=8 AND action='platform_access_ended_consumed_resident_deleted'") != 1 {
+	if f.count("platform_course_events", "user_id=101 AND actor_id=8 AND action='platform_access_ended_consumed_resident_deleted'") != 1 {
 		t.Fatal("access ending not recorded under the enrolling administrator with the reason")
 	}
 	if f.count("provider_user_mappings", "user_id=101 AND deleted_at IS NOT NULL") != 1 || f.count("provider_user_mappings", "user_id=101 AND deleted_at IS NULL") != 0 {
 		t.Fatal("deleted resident's link not removed")
 	}
-	if f.count("lms_seat_assignments", "user_id=102 AND status='active'") != 1 || f.count("provider_user_mappings", "user_id=102 AND deleted_at IS NULL") != 1 || f.count("lms_course_assignments", "user_id=102 AND desired='active'") != 1 {
+	if f.count("platform_seat_assignments", "user_id=102 AND status='active'") != 1 || f.count("provider_user_mappings", "user_id=102 AND deleted_at IS NULL") != 1 || f.count("platform_course_assignments", "user_id=102 AND desired='active'") != 1 {
 		t.Fatal("another resident was changed")
 	}
 
 	w.EndDepartedAccess(ctx)
-	if f.count("lms_course_events", "user_id=101 AND action LIKE 'platform_access_ended%'") != 1 {
+	if f.count("platform_course_events", "user_id=101 AND action LIKE 'platform_access_ended%'") != 1 {
 		t.Fatal("a later sweep ended access again")
 	}
 }
@@ -98,23 +98,23 @@ func TestMovedResidentLosesPlatformAccess(t *testing.T) {
 	ctx := context.Background()
 	w := NewWorker(f.cfg)
 	w.EndDepartedAccess(ctx)
-	if f.count("lms_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
 		t.Fatal("moved resident's seat at the old facility not closed")
 	}
-	if f.count("lms_course_assignments", "user_id=101 AND desired='inactive' AND observed='inactive'") != 1 {
+	if f.count("platform_course_assignments", "user_id=101 AND desired='inactive' AND observed='inactive'") != 1 {
 		t.Fatal("moved resident's enrollment not suspended")
 	}
-	if f.count("lms_course_events", "user_id=101 AND action='platform_access_ended_consumed_resident_moved'") != 1 {
+	if f.count("platform_course_events", "user_id=101 AND action='platform_access_ended_consumed_resident_moved'") != 1 {
 		t.Fatal("access ending not recorded with the reason")
 	}
 	if f.count("provider_user_mappings", "user_id=101 AND deleted_at IS NULL") != 1 {
 		t.Fatal("moved resident's account link removed")
 	}
-	if f.count("lms_seat_assignments", "user_id=102 AND status='active'") != 1 {
+	if f.count("platform_seat_assignments", "user_id=102 AND status='active'") != 1 {
 		t.Fatal("another resident was changed")
 	}
 	w.EndDepartedAccess(ctx)
-	if f.count("lms_course_events", "user_id=101 AND action LIKE 'platform_access_ended%'") != 1 {
+	if f.count("platform_course_events", "user_id=101 AND action LIKE 'platform_access_ended%'") != 1 {
 		t.Fatal("a later sweep ended access again")
 	}
 }
@@ -128,10 +128,10 @@ func TestMovedThenDeletedResidentLosesPlatformAccess(t *testing.T) {
 	f.enroll(101, "5")
 	coreExec(t, f.owner, "UPDATE public.users SET facility_id=2, deleted_at=now() WHERE id=101")
 	NewWorker(f.cfg).EndDepartedAccess(context.Background())
-	if f.count("lms_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
 		t.Fatal("moved-then-deleted resident's seat not closed")
 	}
-	if f.count("lms_course_events", "user_id=101 AND action='platform_access_ended_consumed_resident_deleted'") != 1 {
+	if f.count("platform_course_events", "user_id=101 AND action='platform_access_ended_consumed_resident_deleted'") != 1 {
 		t.Fatal("access ending not recorded")
 	}
 }
@@ -149,12 +149,12 @@ func TestMovedResidentKeepsTheNewFacilitysEnrollment(t *testing.T) {
 	coreExec(t, f.owner, "UPDATE public.users SET facility_id=2 WHERE id=101")
 	// The new facility enrolled them in the same course before the old
 	// facility's access was ended.
-	coreExec(t, f.owner, `INSERT INTO provider.lms_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,2,'5',101,$1,'active','active',now())`, old.EnrollmentID)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_course_assignments(provider_id,facility_id,course_id,user_id,enrollment_id,desired,observed,updated_at) VALUES (1,2,'5',101,$1,'active','active',now())`, old.EnrollmentID)
 	NewWorker(f.cfg).EndDepartedAccess(context.Background())
-	if f.count("lms_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status IN ('consumed','released')") != 1 {
 		t.Fatal("old facility's seat not closed")
 	}
-	if f.lms.state(old.EnrollmentID) != "active" {
+	if f.remote.state(old.EnrollmentID) != "active" {
 		t.Fatal("suspended the enrollment the new facility wants active")
 	}
 }

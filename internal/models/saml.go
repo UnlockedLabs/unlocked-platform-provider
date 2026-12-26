@@ -14,7 +14,7 @@ type SAMLServiceProvider struct {
 	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
-func (SAMLServiceProvider) TableName() string { return "lms_saml_service_providers" }
+func (SAMLServiceProvider) TableName() string { return "platform_saml_service_providers" }
 
 type SAMLSigningKey struct {
 	ID               int64
@@ -24,7 +24,7 @@ type SAMLSigningKey struct {
 	Active           bool
 }
 
-func (SAMLSigningKey) TableName() string { return "lms_saml_signing_keys" }
+func (SAMLSigningKey) TableName() string { return "platform_saml_signing_keys" }
 
 type SAMLLaunchChoice struct {
 	ProviderID uint `gorm:"primaryKey"`
@@ -33,4 +33,4 @@ type SAMLLaunchChoice struct {
 	CreatedAt  time.Time
 }
 
-func (SAMLLaunchChoice) TableName() string { return "lms_saml_launches" }
+func (SAMLLaunchChoice) TableName() string { return "platform_saml_launches" }

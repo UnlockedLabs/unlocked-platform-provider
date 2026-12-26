@@ -43,12 +43,12 @@ func TestEnrollAndEndAccessCallThePlatformWithNoFacilityLock(t *testing.T) {
 	f.approve("5")
 	calls := map[providers.Operation]int{}
 	var underFacilityLock, withoutResidentLock []providers.Operation
-	f.lms.duringCall = func(op providers.Operation) {
+	f.remote.duringCall = func(op providers.Operation) {
 		calls[op]++
-		if lockHeld(t, f.owner, "lms-access/1/1") {
+		if lockHeld(t, f.owner, "platform-access/1/1") {
 			underFacilityLock = append(underFacilityLock, op)
 		}
-		if !lockHeld(t, f.owner, "lms-resident/1/101") {
+		if !lockHeld(t, f.owner, "platform-resident/1/101") {
 			withoutResidentLock = append(withoutResidentLock, op)
 		}
 	}
@@ -80,9 +80,9 @@ func TestEnrollmentWithdrawnDuringThePlatformCallIsRecorded(t *testing.T) {
 	f := newFixture(t)
 	f.subscribe("non_reusable", 3)
 	f.approve("5")
-	f.lms.duringCall = func(op providers.Operation) {
+	f.remote.duringCall = func(op providers.Operation) {
 		if op == providers.OpCreateEnrollment {
-			f.lms.duringCall = nil
+			f.remote.duringCall = nil
 			f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 		}
 	}
@@ -94,18 +94,18 @@ func TestEnrollmentWithdrawnDuringThePlatformCallIsRecorded(t *testing.T) {
 	if err := f.db.Where("user_id=101 AND course_id='5'").Take(&a).Error; err != nil {
 		t.Fatal("platform enrollment not recorded: ", err)
 	}
-	if a.Desired != "inactive" || a.Observed != "active" || f.lms.state(a.EnrollmentID) != "active" {
-		t.Fatalf("%+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	if a.Desired != "inactive" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
+		t.Fatalf("%+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
-	if f.count("lms_enrollment_requests", "user_id=101 AND status='failed' AND message=?", msg) != 1 {
+	if f.count("platform_enrollment_requests", "user_id=101 AND status='failed' AND message=?", msg) != 1 {
 		t.Fatal("request not failed with the refusal")
 	}
 	// The platform may have enrolled the resident, so the seat stays held.
-	if f.count("lms_seat_assignments", "user_id=101 AND status='reserved'") != 1 {
+	if f.count("platform_seat_assignments", "user_id=101 AND status='reserved'") != 1 {
 		t.Fatal("seat given back")
 	}
 	f.worker().ProcessOne(context.Background())
-	if f.lms.state(a.EnrollmentID) != "inactive" {
+	if f.remote.state(a.EnrollmentID) != "inactive" {
 		t.Fatal("withdrawal didn't suspend the recorded enrollment")
 	}
 }
@@ -126,21 +126,21 @@ func TestEndAccessKeepsWhatClosedBeforeAFailure(t *testing.T) {
 	var first, second models.CourseAssignment
 	f.db.Where("user_id=101 AND course_id='5'").Take(&first)
 	f.db.Where("user_id=101 AND course_id='6'").Take(&second)
-	f.lms.failChangeFor = second.EnrollmentID
+	f.remote.failChangeFor = second.EnrollmentID
 	end := "/api/platform-provider/providers/1/residents/101/end-access"
-	f.refused(warden, "POST", end, nil, "LMS suspension is not confirmed; the seat remains assigned")
+	f.refused(warden, "POST", end, nil, "Platform suspension is not confirmed; the seat remains assigned")
 	f.db.Where("id=?", first.ID).Take(&first)
 	f.db.Where("id=?", second.ID).Take(&second)
-	if f.lms.state(first.EnrollmentID) != "inactive" || first.Observed != "inactive" {
-		t.Fatalf("first suspension not recorded: %+v lms=%q", first, f.lms.state(first.EnrollmentID))
+	if f.remote.state(first.EnrollmentID) != "inactive" || first.Observed != "inactive" {
+		t.Fatalf("first suspension not recorded: %+v remote=%q", first, f.remote.state(first.EnrollmentID))
 	}
-	if second.Observed != "active" || f.count("lms_seat_assignments", "user_id=101 AND status='ending'") != 1 {
+	if second.Observed != "active" || f.count("platform_seat_assignments", "user_id=101 AND status='ending'") != 1 {
 		t.Fatalf("seat closed though a suspension failed: %+v", second)
 	}
-	f.lms.failChangeFor = ""
+	f.remote.failChangeFor = ""
 	f.ok(warden, "POST", end, nil)
 	f.db.Where("id=?", second.ID).Take(&second)
-	if second.Observed != "inactive" || f.count("lms_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
+	if second.Observed != "inactive" || f.count("platform_seat_assignments", "user_id=101 AND status='consumed'") != 1 {
 		t.Fatalf("retry didn't finish: %+v", second)
 	}
 }
@@ -155,11 +155,11 @@ func TestEnrollmentDatabaseFailureIsNotAUserMessage(t *testing.T) {
 	}
 	end := "/api/platform-provider/providers/1/residents/102/end-access"
 	f.refused(warden, "POST", end, nil, "Resident has no assigned seat")
-	coreExec(t, f.owner, "ALTER TABLE provider.lms_course_policies RENAME TO lms_course_policies_gone")
+	coreExec(t, f.owner, "ALTER TABLE provider.platform_course_policies RENAME TO platform_course_policies_gone")
 	if code, msg, _ := f.enroll(101, "5"); code != http.StatusInternalServerError || msg == "The course must be approved for this facility" {
 		t.Fatalf("enroll: got %d %q, want a 500", code, msg)
 	}
-	coreExec(t, f.owner, "ALTER TABLE provider.lms_seat_assignments RENAME TO lms_seat_assignments_gone")
+	coreExec(t, f.owner, "ALTER TABLE provider.platform_seat_assignments RENAME TO platform_seat_assignments_gone")
 	if code, msg, _ := f.call(warden, "POST", end, nil); code != http.StatusInternalServerError || msg == "Resident has no assigned seat" {
 		t.Fatalf("end access: got %d %q, want a 500", code, msg)
 	}
@@ -177,12 +177,12 @@ func TestWorkerCallsThePlatformWithNoFacilityLock(t *testing.T) {
 	}
 	calls := map[providers.Operation]int{}
 	var underFacilityLock, withoutResidentLock []providers.Operation
-	f.lms.duringCall = func(op providers.Operation) {
+	f.remote.duringCall = func(op providers.Operation) {
 		calls[op]++
-		if lockHeld(t, f.owner, "lms-access/1/1") {
+		if lockHeld(t, f.owner, "platform-access/1/1") {
 			underFacilityLock = append(underFacilityLock, op)
 		}
-		if op == providers.OpChangeEnrollmentState && !lockHeld(t, f.owner, "lms-resident/1/101") {
+		if op == providers.OpChangeEnrollmentState && !lockHeld(t, f.owner, "platform-resident/1/101") {
 			withoutResidentLock = append(withoutResidentLock, op)
 		}
 	}
@@ -192,7 +192,7 @@ func TestWorkerCallsThePlatformWithNoFacilityLock(t *testing.T) {
 	f.approve("5")
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
 	w.ProcessOne(context.Background())
-	if n := f.count("lms_course_operations", "status='confirmed'"); n != 2 {
+	if n := f.count("platform_course_operations", "status='confirmed'"); n != 2 {
 		t.Fatalf("%d operations confirmed, want 2", n)
 	}
 	if calls[providers.OpChangeEnrollmentState] != 2 || calls[providers.OpListEnrollments] != 2 {
@@ -218,9 +218,9 @@ func TestResumeWithdrawnDuringThePlatformCallIsRecorded(t *testing.T) {
 	w.ProcessOne(context.Background())
 	f.approve("5")
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
-	f.lms.duringCall = func(op providers.Operation) {
+	f.remote.duringCall = func(op providers.Operation) {
 		if op == providers.OpChangeEnrollmentState {
-			f.lms.duringCall = nil
+			f.remote.duringCall = nil
 			f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
 		}
 	}
@@ -232,13 +232,13 @@ func TestResumeWithdrawnDuringThePlatformCallIsRecorded(t *testing.T) {
 	}
 	var a models.CourseAssignment
 	f.db.Where("user_id=101 AND course_id='5'").Take(&a)
-	if a.Desired != "inactive" || a.Observed != "active" || f.lms.state(a.EnrollmentID) != "active" {
-		t.Fatalf("platform's resume not recorded: %+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	if a.Desired != "inactive" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
+		t.Fatalf("platform's resume not recorded: %+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
 	w.ProcessOne(context.Background())
 	f.db.Where("id=?", a.ID).Take(&a)
-	if a.Observed != "inactive" || f.lms.state(a.EnrollmentID) != "inactive" {
-		t.Fatalf("withdrawal didn't suspend the resumed enrollment: %+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	if a.Observed != "inactive" || f.remote.state(a.EnrollmentID) != "inactive" {
+		t.Fatalf("withdrawal didn't suspend the resumed enrollment: %+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
 }
 
@@ -253,7 +253,7 @@ func TestWorkerDatabaseFailureIsNotAUserMessage(t *testing.T) {
 		t.Fatal(code, msg)
 	}
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
-	coreExec(t, f.owner, "ALTER TABLE provider.lms_course_policies RENAME TO lms_course_policies_gone")
+	coreExec(t, f.owner, "ALTER TABLE provider.platform_course_policies RENAME TO platform_course_policies_gone")
 	if !f.worker().ProcessOne(context.Background()) {
 		t.Fatal("no operation processed")
 	}
@@ -326,9 +326,9 @@ func TestEnrollmentRefusedDuringThePlatformCallIsClosed(t *testing.T) {
 	f := newFixture(t)
 	allocation := f.subscribe("non_reusable", 3)
 	f.approve("5")
-	f.lms.duringCall = func(op providers.Operation) {
+	f.remote.duringCall = func(op providers.Operation) {
 		if op == providers.OpCreateEnrollment {
-			f.lms.duringCall = nil
+			f.remote.duringCall = nil
 			f.setAllocationEnabled(allocation, false)
 		}
 	}
@@ -337,22 +337,22 @@ func TestEnrollmentRefusedDuringThePlatformCallIsClosed(t *testing.T) {
 		t.Fatalf("got %d %q", code, msg)
 	}
 	a := f.lmsAssignment(101, "5")
-	if a.Desired != "inactive" || a.Observed != "active" || f.lms.state(a.EnrollmentID) != "active" {
-		t.Fatalf("%+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	if a.Desired != "inactive" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
+		t.Fatalf("%+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
-	if f.count("lms_course_operations", "action='suspend' AND user_id=101 AND course_id='5' AND status='pending'") != 1 {
+	if f.count("platform_course_operations", "action='suspend' AND user_id=101 AND course_id='5' AND status='pending'") != 1 {
 		t.Fatal("no suspension queued for the resident")
 	}
 	f.worker().ProcessOne(context.Background())
-	if a = f.lmsAssignment(101, "5"); a.Observed != "inactive" || f.lms.state(a.EnrollmentID) != "inactive" {
-		t.Fatalf("not closed: %+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	if a = f.lmsAssignment(101, "5"); a.Observed != "inactive" || f.remote.state(a.EnrollmentID) != "inactive" {
+		t.Fatalf("not closed: %+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
 	f.setAllocationEnabled(allocation, true)
 	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
 		t.Fatal(code, msg)
 	}
-	if a = f.lmsAssignment(101, "5"); a.Desired != "active" || f.lms.state(a.EnrollmentID) != "active" {
-		t.Fatalf("not enrolled again: %+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	if a = f.lmsAssignment(101, "5"); a.Desired != "active" || f.remote.state(a.EnrollmentID) != "active" {
+		t.Fatalf("not enrolled again: %+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
 }
 
@@ -363,9 +363,9 @@ func TestEnrollmentUnderAStaleRestrictionRoleIsClosed(t *testing.T) {
 	f := newFixture(t)
 	allocation := f.subscribe("non_reusable", 3)
 	f.approve("5")
-	f.lms.duringCall = func(op providers.Operation) {
+	f.remote.duringCall = func(op providers.Operation) {
 		if op == providers.OpCreateEnrollment {
-			f.lms.duringCall = nil
+			f.remote.duringCall = nil
 			// An apply that verified another role, counting no enrollments
 			// since this one isn't recorded yet.
 			if err := f.db.Model(&models.ResidentPolicy{}).Where("allocation_id=?", allocation).Updates(map[string]any{"role_id": "student-restricted-2", "revision": 2}).Error; err != nil {
@@ -377,15 +377,15 @@ func TestEnrollmentUnderAStaleRestrictionRoleIsClosed(t *testing.T) {
 	if code != http.StatusBadRequest || !strings.HasPrefix(msg, "The resident restrictions changed. The platform enrolled the resident") {
 		t.Fatalf("got %d %q", code, msg)
 	}
-	if role := f.lms.lastEnroll.Options[RestrictionReferenceOption]; role != "student-restricted" {
+	if role := f.remote.lastEnroll.Options[RestrictionReferenceOption]; role != "student-restricted" {
 		t.Fatalf("enrolled under %q", role)
 	}
 	a := f.lmsAssignment(101, "5")
-	if a.Desired != "inactive" || f.count("lms_course_operations", "action='suspend' AND user_id=101 AND status='pending'") != 1 {
+	if a.Desired != "inactive" || f.count("platform_course_operations", "action='suspend' AND user_id=101 AND status='pending'") != 1 {
 		t.Fatalf("not queued to close: %+v", a)
 	}
 	f.worker().ProcessOne(context.Background())
-	if f.lms.state(a.EnrollmentID) != "inactive" {
+	if f.remote.state(a.EnrollmentID) != "inactive" {
 		t.Fatal("stale enrollment not closed")
 	}
 }
@@ -403,9 +403,9 @@ func TestDismissedSuspensionOfAStaleRoleEnrollmentMovesIt(t *testing.T) {
 	if code, msg, _ := f.enroll(101, "6"); code != http.StatusOK {
 		t.Fatal(code, msg)
 	}
-	f.lms.duringCall = func(op providers.Operation) {
+	f.remote.duringCall = func(op providers.Operation) {
 		if op == providers.OpCreateEnrollment {
-			f.lms.duringCall = nil
+			f.remote.duringCall = nil
 			if err := f.db.Model(&models.ResidentPolicy{}).Where("allocation_id=?", allocation).Updates(map[string]any{"role_id": "student-restricted-2", "revision": 2}).Error; err != nil {
 				t.Error(err)
 			}
@@ -414,7 +414,7 @@ func TestDismissedSuspensionOfAStaleRoleEnrollmentMovesIt(t *testing.T) {
 	if code, _, _ := f.enroll(101, "5"); code != http.StatusBadRequest {
 		t.Fatal("enrollment not refused", code)
 	}
-	f.lms.failChange = true
+	f.remote.failChange = true
 	f.worker().ProcessOne(context.Background())
 	var op models.CourseOperation
 	f.db.Where("action='suspend' AND user_id=101").Take(&op)
@@ -426,19 +426,19 @@ func TestDismissedSuspensionOfAStaleRoleEnrollmentMovesIt(t *testing.T) {
 	if a.Desired != "active" || a.Observed != "active" {
 		t.Fatalf("%+v", a)
 	}
-	if f.count("lms_course_operations", "action='move_role' AND user_id=101 AND course_id='5' AND status='pending'") != 1 {
+	if f.count("platform_course_operations", "action='move_role' AND user_id=101 AND course_id='5' AND status='pending'") != 1 {
 		t.Fatal("no move to the current role queued")
 	}
-	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": lmsOrigin})
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": platformOrigin})
 	launch := "/api/platform-provider/providers/1/courses/5/launch"
 	if w := f.raw(residentOne, "GET", launch); w.Code == http.StatusSeeOther || !strings.Contains(w.Body.String(), ruleMessages[database.ErrRoleMovePending]) {
 		t.Fatalf("launched under the old role: %d %s", w.Code, w.Body.String())
 	}
-	f.lms.failChange = false
+	f.remote.failChange = false
 	f.drain()
 	a = f.lmsAssignment(101, "5")
-	if a.Desired != "active" || a.Observed != "active" || f.lms.roles[a.EnrollmentID] != "student-restricted-2" {
-		t.Fatalf("not moved: %+v role=%q", a, f.lms.roles[a.EnrollmentID])
+	if a.Desired != "active" || a.Observed != "active" || f.remote.roles[a.EnrollmentID] != "student-restricted-2" {
+		t.Fatalf("not moved: %+v role=%q", a, f.remote.roles[a.EnrollmentID])
 	}
 	if w := f.raw(residentOne, "GET", launch); w.Code != http.StatusSeeOther {
 		t.Fatalf("not launched after the move: %d %s", w.Code, w.Body.String())
@@ -460,9 +460,9 @@ func TestResumeSupersededDuringThePlatformCallIsClosed(t *testing.T) {
 	w.ProcessOne(context.Background())
 	f.approve("5")
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/courses/5/resume/101", nil)
-	f.lms.duringCall = func(op providers.Operation) {
+	f.remote.duringCall = func(op providers.Operation) {
 		if op == providers.OpChangeEnrollmentState {
-			f.lms.duringCall = nil
+			f.remote.duringCall = nil
 			f.setAllocationEnabled(allocation, false)
 		}
 	}
@@ -472,15 +472,15 @@ func TestResumeSupersededDuringThePlatformCallIsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := f.lmsAssignment(101, "5")
-	if resume.Status != "cancelled" || a.Desired != "inactive" || a.Observed != "active" || f.lms.state(a.EnrollmentID) != "active" {
-		t.Fatalf("resume %+v, assignment %+v lms=%q", resume, a, f.lms.state(a.EnrollmentID))
+	if resume.Status != "cancelled" || a.Desired != "inactive" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
+		t.Fatalf("resume %+v, assignment %+v remote=%q", resume, a, f.remote.state(a.EnrollmentID))
 	}
-	if f.count("lms_course_operations", "action='suspend' AND user_id=101 AND status='pending'") != 1 {
+	if f.count("platform_course_operations", "action='suspend' AND user_id=101 AND status='pending'") != 1 {
 		t.Fatal("no suspension queued for the resident")
 	}
 	w.ProcessOne(context.Background())
-	if a = f.lmsAssignment(101, "5"); a.Observed != "inactive" || f.lms.state(a.EnrollmentID) != "inactive" {
-		t.Fatalf("not closed: %+v lms=%q", a, f.lms.state(a.EnrollmentID))
+	if a = f.lmsAssignment(101, "5"); a.Observed != "inactive" || f.remote.state(a.EnrollmentID) != "inactive" {
+		t.Fatalf("not closed: %+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
 }
 
@@ -495,31 +495,31 @@ func TestPasswordLaunchWaitsForEndingAccess(t *testing.T) {
 	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
 		t.Fatal(code, msg)
 	}
-	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": lmsOrigin})
-	f.lms.signIn = &providers.SignInForm{Action: lmsOrigin + "/api/auth/session/", Fields: map[string]string{"username": "ue101", "password": "pw"}}
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": platformOrigin})
+	f.remote.signIn = &providers.SignInForm{Action: platformOrigin + "/api/auth/session/", Fields: map[string]string{"username": "ue101", "password": "pw"}}
 
 	held, err := f.owner.Conn(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = held.Close() }()
-	if _, err := held.ExecContext(t.Context(), `SELECT pg_advisory_lock(hashtextextended('lms-resident/1/101',0))`); err != nil {
+	if _, err := held.ExecContext(t.Context(), `SELECT pg_advisory_lock(hashtextextended('platform-resident/1/101',0))`); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- f.raw(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch") }()
 	time.Sleep(500 * time.Millisecond)
-	f.lms.mu.Lock()
-	early := f.lms.lastLaunch.StudentID
-	f.lms.mu.Unlock()
+	f.remote.mu.Lock()
+	early := f.remote.lastLaunch.StudentID
+	f.remote.mu.Unlock()
 	if early != "" {
 		t.Fatal("the password was set while another held the resident's lock")
 	}
 	// Access ends while the launch waits.
 	f.ok(warden, "PATCH", "/api/platform-provider/providers/1/courses/5/approval", map[string]string{"decision": "withdrawn"})
-	_, _ = held.ExecContext(t.Context(), `SELECT pg_advisory_unlock(hashtextextended('lms-resident/1/101',0))`)
+	_, _ = held.ExecContext(t.Context(), `SELECT pg_advisory_unlock(hashtextextended('platform-resident/1/101',0))`)
 	w := <-done
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "This course has not been approved and assigned to you") || f.lms.lastLaunch.StudentID != "" {
-		t.Fatalf("%d %s launched=%q", w.Code, w.Body, f.lms.lastLaunch.StudentID)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "This course has not been approved and assigned to you") || f.remote.lastLaunch.StudentID != "" {
+		t.Fatalf("%d %s launched=%q", w.Code, w.Body, f.remote.lastLaunch.StudentID)
 	}
 }

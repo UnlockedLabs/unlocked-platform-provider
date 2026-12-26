@@ -45,7 +45,7 @@ func (q *Queries) MarkNotResident(mark models.NonResidentAccount) error {
 	if err != nil {
 		return newGetRecordsDBError(err, "account links")
 	}
-	if err := q.tx.Exec(`INSERT INTO lms_non_resident_accounts(provider_id,external_user_id,facility_id,actor_id,created_at)
+	if err := q.tx.Exec(`INSERT INTO platform_non_resident_accounts(provider_id,external_user_id,facility_id,actor_id,created_at)
 		VALUES (?,?,?,?,?) ON CONFLICT (provider_id,external_user_id) DO NOTHING`,
 		mark.ProviderID, key(mark.ExternalUserID), mark.FacilityID, mark.ActorID, mark.CreatedAt).Error; err != nil {
 		return newCreateDBError(err, "account marked not a resident")
@@ -108,7 +108,7 @@ func (q *Queries) CountOtherLinksInUse(provider uint, account string, user uint)
 		return 0, err
 	}
 	var busy int64
-	err = others.Where("EXISTS (SELECT 1 FROM lms_seat_assignments s JOIN lms_allocations a ON a.id=s.allocation_id WHERE s.user_id=m.user_id AND a.provider_id=m.provider_platform_id AND s.status IN ?) OR EXISTS (SELECT 1 FROM lms_course_operations o WHERE o.user_id=m.user_id AND o.provider_id=m.provider_platform_id AND o.status IN ?)", openSeatStatuses, []string{"pending", "running", "failed"}).
+	err = others.Where("EXISTS (SELECT 1 FROM platform_seat_assignments s JOIN platform_allocations a ON a.id=s.allocation_id WHERE s.user_id=m.user_id AND a.provider_id=m.provider_platform_id AND s.status IN ?) OR EXISTS (SELECT 1 FROM platform_course_operations o WHERE o.user_id=m.user_id AND o.provider_id=m.provider_platform_id AND o.status IN ?)", openSeatStatuses, []string{"pending", "running", "failed"}).
 		Count(&busy).Error
 	if err != nil {
 		return 0, newGetRecordsDBError(err, "account links")

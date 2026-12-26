@@ -188,7 +188,7 @@ func (s *server) bindSAMLLogin(ctx context.Context, p models.Platform, conn prov
 		return "", err
 	}
 	if !found {
-		return "", fail("Your LMS account link is not ready")
+		return "", fail("Your platform account link is not ready")
 	}
 	login := ""
 	if account.ExternalLoginID != nil {

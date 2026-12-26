@@ -13,13 +13,13 @@ import (
 // platform twice at once. It refuses with ErrCheckRunning while another
 // holds the lock.
 func (db *DB) TryWithPlatformCheckLock(ctx context.Context, provider uint, fn func() error) error {
-	return db.trySessionLock(ctx, fmt.Sprintf("lms-platform-check/%d", provider), ErrCheckRunning, fn)
+	return db.trySessionLock(ctx, fmt.Sprintf("platform-platform-check/%d", provider), ErrCheckRunning, fn)
 }
 
 // RequestPlatformCheck asks the worker to test the platform soon, such as
 // after its settings are saved.
 func (db *DB) RequestPlatformCheck(ctx context.Context, provider uint) error {
-	err := db.WithContext(ctx).Exec(`INSERT INTO lms_platform_checks(provider_id,requested_at) VALUES (?,now())
+	err := db.WithContext(ctx).Exec(`INSERT INTO platform_checks(provider_id,requested_at) VALUES (?,now())
 		ON CONFLICT (provider_id) DO UPDATE SET requested_at=now()`, provider).Error
 	if err != nil {
 		return newUpdateDBError(err, "platform check")
@@ -32,10 +32,10 @@ func (db *DB) RequestPlatformCheck(ctx context.Context, provider uint) error {
 // listed: a "saved" test while a save is newer than the last test, a daily
 // one while the last test is older than every.
 func (db *DB) PlatformCheckDue(ctx context.Context, provider uint, trigger string, every time.Duration) (bool, error) {
-	q := `SELECT NOT EXISTS (SELECT 1 FROM lms_platform_checks WHERE provider_id=? AND checked_at > ?)`
+	q := `SELECT NOT EXISTS (SELECT 1 FROM platform_checks WHERE provider_id=? AND checked_at > ?)`
 	args := []any{provider, time.Now().Add(-every)}
 	if trigger == "saved" {
-		q = `SELECT EXISTS (SELECT 1 FROM lms_platform_checks WHERE provider_id=? AND requested_at IS NOT NULL AND (checked_at IS NULL OR requested_at > checked_at))`
+		q = `SELECT EXISTS (SELECT 1 FROM platform_checks WHERE provider_id=? AND requested_at IS NOT NULL AND (checked_at IS NULL OR requested_at > checked_at))`
 		args = args[:1]
 	}
 	var due bool
@@ -59,9 +59,9 @@ func (db *DB) Now(ctx context.Context) (time.Time, error) {
 // newer than that stays, so settings saved while it ran are tested too.
 func (db *DB) SavePlatformCheck(ctx context.Context, provider uint, status, checks, trigger string, started time.Time) (models.PlatformCheck, error) {
 	tx := db.WithContext(ctx)
-	err := tx.Exec(`INSERT INTO lms_platform_checks(provider_id,status,checks,trigger,checked_at) VALUES (?,?,?::jsonb,?,?)
+	err := tx.Exec(`INSERT INTO platform_checks(provider_id,status,checks,trigger,checked_at) VALUES (?,?,?::jsonb,?,?)
 		ON CONFLICT (provider_id) DO UPDATE SET status=EXCLUDED.status, checks=EXCLUDED.checks, trigger=EXCLUDED.trigger, checked_at=EXCLUDED.checked_at,
-		requested_at=CASE WHEN lms_platform_checks.requested_at > EXCLUDED.checked_at THEN lms_platform_checks.requested_at END`,
+		requested_at=CASE WHEN platform_checks.requested_at > EXCLUDED.checked_at THEN platform_checks.requested_at END`,
 		provider, status, checks, trigger, started).Error
 	if err != nil {
 		return models.PlatformCheck{}, newUpdateDBError(err, "platform check")
