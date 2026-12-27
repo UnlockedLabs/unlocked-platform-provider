@@ -233,7 +233,7 @@ func (s *server) handleRetry(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return fail("Invalid operation")
 	}
-	if e = s.store.RetryCourseOperation(r.Context(), p.ID, f, claims.UserID, id); e != nil {
+	if e = rules.RetryCourseOperation(r.Context(), s.store, p.ID, f, claims.UserID, id); e != nil {
 		return e
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "pending"})

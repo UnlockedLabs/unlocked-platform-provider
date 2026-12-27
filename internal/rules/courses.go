@@ -100,6 +100,29 @@ func ResumeCourseAccess(ctx context.Context, db *database.DB, provider, facility
 	})
 }
 
+// RetryCourseOperation queues a failed operation again.
+func RetryCourseOperation(ctx context.Context, db *database.DB, provider, facility, actor, id uint) error {
+	return db.InScope(ctx, provider, facility, func(q *database.Queries) error {
+		o, found, err := q.FailedOperation(provider, facility, id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return database.NotFound("failed operation")
+		}
+		if err := q.AddEvent(models.CourseEvent{ProviderID: provider, FacilityID: facility, CourseID: o.CourseID, UserID: o.UserID, ActorID: actor, Action: "operation_retry"}); err != nil {
+			return err
+		}
+		// Only while still failed: the worker may have claimed it since.
+		if requeued, err := q.RequeueFailedOperation(o.ID, actor); err != nil {
+			return err
+		} else if !requeued {
+			return database.Refuse(database.ErrOperationRetrying)
+		}
+		return nil
+	})
+}
+
 // DismissCourseOperation stops a failed operation for one resident that
 // staff have given up on. note says why on its row; the platform is left as
 // it is, and so is the record of it, unless another operation of the same

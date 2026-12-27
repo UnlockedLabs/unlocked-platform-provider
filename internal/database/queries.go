@@ -558,6 +558,16 @@ func (q *Queries) CancelFailedOperation(id, actor uint, note string) (bool, erro
 	return r.RowsAffected > 0, nil
 }
 
+// RequeueFailedOperation queues operation id again for actor while it's
+// still failed, and reports whether it was.
+func (q *Queries) RequeueFailedOperation(id, actor uint) (bool, error) {
+	r := q.tx.Model(&models.CourseOperation{}).Where("id=? AND status='failed'", id).Updates(map[string]any{"status": "pending", "attempts": 0, "next_at": time.Now(), "actor_id": actor, "recheck": false})
+	if r.Error != nil {
+		return false, newUpdateDBError(r.Error, "course operation")
+	}
+	return r.RowsAffected > 0, nil
+}
+
 // CountOpenOperations counts the resident's operations on the course with
 // action that are pending, running or failed, leaving out except.
 func (q *Queries) CountOpenOperations(provider, facility, user uint, course, action string, except uint) (int64, error) {
