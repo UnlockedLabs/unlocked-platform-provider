@@ -1,10 +1,10 @@
-// Package handlers serves /api/platform-provider/*, the platform workflow ported
-// from core's /api/lms handlers. Core checks the session, CSRF and the Learning
-// Platforms feature, then forwards with the service token and the caller's
-// identity claims; this package trusts nothing else and makes its own role
-// decisions from those claims. Platform records, sign-on clients and account
-// links are Provider Platforms' tables, which this service owns; residents and
-// facilities are read from core's tables.
+// Package handlers serves /api/platform-provider/*, the platform workflow
+// ported from core's old platform handlers. Core checks the session, CSRF and
+// the Learning Platforms feature, then forwards with the service token and the
+// caller's identity claims; this package trusts nothing else and makes its own
+// role decisions from those claims. Platform records, sign-on clients and
+// account links are Provider Platforms' tables, which this service owns;
+// residents and facilities are read from core's tables.
 package handlers
 
 import (
@@ -126,7 +126,7 @@ func status(cfg Config) http.HandlerFunc {
 }
 
 // access levels match core's adminFeatureRoute, systemAdminFeatureRoute and
-// featureRoute for the original /api/lms routes.
+// featureRoute for the routes ported from core.
 type access int
 
 const (
@@ -165,7 +165,7 @@ type route struct {
 	h       handlerFunc
 }
 
-// routeTable is core's /api/lms route table under /api/platform-provider,
+// routeTable is the ported route table under /api/platform-provider,
 // with the same access level for each. Core's own gate for these is
 // unlocked-contracts' platformprovider.Routes.
 func (s *server) routeTable() []route {
@@ -299,7 +299,7 @@ func (s *server) pageErrors(h func(http.ResponseWriter, *http.Request) error) fu
 		}
 		message, code, ok := pageMessage(err)
 		if !ok {
-			slog.Error("platpro request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+			slog.Error("platform provider request failed", "method", r.Method, "path", r.URL.Path, "error", err)
 			code, message = http.StatusInternalServerError, "Something went wrong opening this course. Try again, and contact support if it continues."
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

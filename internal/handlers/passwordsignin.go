@@ -10,7 +10,7 @@ import (
 
 // launchMessage is what the launch page tells the My Learning page that
 // opened it: the address to send the window to once signed in.
-const launchMessage = "unlocked-lms-launch"
+const launchMessage = "unlocked-platform-launch"
 
 var signInPage = template.Must(template.New("signin").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">

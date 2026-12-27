@@ -849,7 +849,7 @@ func TestMyLearningLaunchAndProgress(t *testing.T) {
 		t.Fatalf("%+v", out.Available)
 	}
 	f.refused(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch", nil, "Staff must finish configuring platform launch")
-	f.refused(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "http://lms.example.org"}, "Enter the public HTTPS platform origin, without a path; HTTP is accepted only for a local loopback demonstration")
+	f.refused(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "http://platform.example.org"}, "Enter the public HTTPS platform origin, without a path; HTTP is accepted only for a local loopback demonstration")
 	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": platformOrigin})
 	_ = json.Unmarshal(f.ok(residentOne, "GET", "/api/platform-provider/my-learning", nil), &out)
 	if out.Courses[0]["launch_ready"] != true {
@@ -1006,7 +1006,7 @@ func TestPasswordSignInLaunch(t *testing.T) {
 	f.remote.signIn = &providers.SignInForm{Action: platformOrigin + "/api/auth/session/", Fields: map[string]string{"username": "ue101", "password": `one"time<pw>`}}
 	w := f.raw(residentOne, "GET", "/api/platform-provider/providers/1/courses/5/launch")
 	body := w.Body.String()
-	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(body, `action="`+platformOrigin+`/api/auth/session/"`) || !strings.Contains(body, `name="username" value="ue101"`) || !strings.Contains(body, "unlocked-lms-launch") || !strings.Contains(body, f.remote.launchURL) {
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(body, `action="`+platformOrigin+`/api/auth/session/"`) || !strings.Contains(body, `name="username" value="ue101"`) || !strings.Contains(body, "unlocked-platform-launch") || !strings.Contains(body, f.remote.launchURL) {
 		t.Fatalf("%d %s", w.Code, body)
 	}
 	if strings.Contains(body, `one"time<pw>`) || !strings.Contains(body, "one&#34;time&lt;pw&gt;") {
@@ -1448,7 +1448,7 @@ func TestDismissedSuspensionKeepsTheEnrollment(t *testing.T) {
 		t.Fatalf("%+v", op)
 	}
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/operations/"+itoa(op.ID)+"/dismiss", nil)
-	a := f.lmsAssignment(101, "5")
+	a := f.platformAssignment(101, "5")
 	if a.Desired != "active" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
 		t.Fatalf("a dismissed suspension left %+v, remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
@@ -1456,7 +1456,7 @@ func TestDismissedSuspensionKeepsTheEnrollment(t *testing.T) {
 	// The move to the current restriction role the dismissal queues, which
 	// keeps the enrollment active.
 	f.drain()
-	if a := f.lmsAssignment(101, "5"); a.Desired != "active" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
+	if a := f.platformAssignment(101, "5"); a.Desired != "active" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
 		t.Fatalf("the move closed the kept enrollment: %+v", a)
 	}
 	changes := f.remote.changes
@@ -1473,7 +1473,7 @@ func TestDismissedSuspensionKeepsTheEnrollment(t *testing.T) {
 	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
 		t.Fatal("resident can't be enrolled again after a dismissed suspension:", msg)
 	}
-	if a := f.lmsAssignment(101, "5"); a.Desired != "active" || a.Observed != "active" {
+	if a := f.platformAssignment(101, "5"); a.Desired != "active" || a.Observed != "active" {
 		t.Fatalf("%+v", a)
 	}
 }
@@ -1510,7 +1510,7 @@ func TestFailedWithdrawalIsRecheckedLater(t *testing.T) {
 		t.Fatal("failed suspension not queued for a re-check")
 	}
 	w.ProcessOne(context.Background())
-	a := f.lmsAssignment(101, "5")
+	a := f.platformAssignment(101, "5")
 	if f.count("platform_course_operations", "action='suspend' AND user_id=0 AND status='confirmed'") != 1 || a.Observed != "inactive" || f.remote.state(a.EnrollmentID) != "inactive" {
 		t.Fatalf("re-check didn't close the enrollment: %+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}

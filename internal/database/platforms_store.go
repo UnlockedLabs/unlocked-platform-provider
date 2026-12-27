@@ -55,7 +55,7 @@ func (db *DB) GetPlatformsPage(ctx context.Context, offset, limit int) ([]models
 // add and edit takes, so two can't both find an address free.
 func (db *DB) InPlatforms(ctx context.Context, fn func(q *Queries) error) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('provider-platforms-write',0))").Error; err != nil {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('platforms-write',0))").Error; err != nil {
 			return newGetRecordsDBError(err, "platforms")
 		}
 		return fn(&Queries{tx: tx})

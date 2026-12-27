@@ -35,7 +35,7 @@ func TestRestrictedPlatformTypesMatchConnectors(t *testing.T) {
 		if pt == providerplatforms.Kolibri {
 			account = "0123456789abcdef0123456789abcdef"
 		}
-		c, err := factory(providers.Connection{BaseURL: "https://lms.example", AccessKey: `{"username":"u","password":"p"}`, AccountID: account}, http.DefaultTransport)
+		c, err := factory(providers.Connection{BaseURL: "https://platform.example", AccessKey: `{"username":"u","password":"p"}`, AccountID: account}, http.DefaultTransport)
 		if err != nil || c == nil {
 			t.Fatalf("%s: open connector: %v", pt, err)
 		}

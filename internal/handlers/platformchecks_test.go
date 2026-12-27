@@ -42,7 +42,7 @@ func TestSavingSettingsChecksThePlatform(t *testing.T) {
 	}
 	f.refused(warden, "GET", "/api/platform-provider/providers/1/checks", nil, "System administrator access required")
 
-	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://lms.state.example"})
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://platform.state.example"})
 	if c := f.platformCheck("1"); !c.Pending {
 		t.Fatalf("save didn't ask for a check: %+v", c)
 	}
@@ -254,7 +254,7 @@ func TestOneCheckOfAPlatformAtATime(t *testing.T) {
 // doesn't ask for a test while saving them does.
 func TestSaveDuringACheckIsTestedToo(t *testing.T) {
 	f := newFixture(t)
-	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://lms.state.example"})
+	f.ok(central, "PUT", "/api/platform-provider/launch-configs", map[string]any{"provider_id": 1, "public_origin": "https://platform.state.example"})
 	saved := false
 	f.remote.mu.Lock()
 	f.remote.duringCheck = func(context.Context) {
@@ -276,7 +276,7 @@ func TestSaveDuringACheckIsTestedToo(t *testing.T) {
 	}
 
 	// Reading SAML settings asks for nothing; saving them asks for a test.
-	f.ok(central, "PUT", "/api/platform-provider/providers/1/saml", map[string]string{"entity_id": "https://lms.example.org/saml", "acs_url": "https://lms.example.org/saml/acs"})
+	f.ok(central, "PUT", "/api/platform-provider/providers/1/saml", map[string]string{"entity_id": "https://platform.example.org/saml", "acs_url": "https://platform.example.org/saml/acs"})
 	if !f.platformCheck("1").Pending {
 		t.Fatal("saving the SAML settings didn't ask for a test")
 	}
@@ -306,7 +306,7 @@ func TestStoppedCheckIsNotSaved(t *testing.T) {
 // the page shows it and the worker doesn't test the platform again.
 func TestWarningResultIsSaved(t *testing.T) {
 	f := newFixture(t)
-	coreExec(t, f.owner, `INSERT INTO provider.platform_saml_service_providers(provider_id,entity_id,acs_url,actor_id,signing_certificates) VALUES (1,'https://lms.example.org/saml','https://lms.example.org/saml/acs',9,$1)`,
+	coreExec(t, f.owner, `INSERT INTO provider.platform_saml_service_providers(provider_id,entity_id,acs_url,actor_id,signing_certificates) VALUES (1,'https://platform.example.org/saml','https://platform.example.org/saml/acs',9,$1)`,
 		testCertificate(t, time.Now().Add(30*24*time.Hour)))
 	var manual savedCheck
 	_ = json.Unmarshal(f.ok(central, "POST", "/api/platform-provider/providers/1/checks", nil), &manual)

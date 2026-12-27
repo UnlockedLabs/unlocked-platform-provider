@@ -514,7 +514,7 @@ func TestAddressChangeClearsSignIn(t *testing.T) {
 	// Platform 1 is Canvas account 1 at platformOrigin.
 	f.canvasAccounts(`[{"id":1,"name":"Root","parent_account_id":null}]`)
 	const path = "/api/platform-provider/platforms/1"
-	coreExec(t, f.owner, `INSERT INTO provider.platform_saml_service_providers(provider_id,entity_id,acs_url,actor_id) VALUES (1,'https://lms.example/saml2','https://lms.example/login/saml',9)`)
+	coreExec(t, f.owner, `INSERT INTO provider.platform_saml_service_providers(provider_id,entity_id,acs_url,actor_id) VALUES (1,'https://platform.example/saml2','https://platform.example/login/saml',9)`)
 	f.setPlatform(1, map[string]any{"external_auth_provider_id": "77"})
 	signIn := func() (int, string, string) {
 		t.Helper()

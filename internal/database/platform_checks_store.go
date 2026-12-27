@@ -13,7 +13,7 @@ import (
 // platform twice at once. It refuses with ErrCheckRunning while another
 // holds the lock.
 func (db *DB) TryWithPlatformCheckLock(ctx context.Context, provider uint, fn func() error) error {
-	return db.trySessionLock(ctx, fmt.Sprintf("platform-platform-check/%d", provider), ErrCheckRunning, fn)
+	return db.trySessionLock(ctx, fmt.Sprintf("platform-check/%d", provider), ErrCheckRunning, fn)
 }
 
 // RequestPlatformCheck asks the worker to test the platform soon, such as

@@ -167,7 +167,7 @@ func newFakePlatform() *fakePlatform {
 		courses:   []providers.Course{{ID: "5", Name: "Carpentry"}, {ID: "6", Name: "Welding"}},
 		students:  map[string]string{},
 		roles:     map[string]string{},
-		launchURL: "https://lms.example.org/courses/5",
+		launchURL: "https://platform.example.org/courses/5",
 		nextID:    100,
 	}
 }
@@ -367,7 +367,7 @@ type fixture struct {
 	cfg    Config
 }
 
-const platformOrigin = "https://lms.example.org"
+const platformOrigin = "https://platform.example.org"
 
 const testAppKey = "test-app-key"
 

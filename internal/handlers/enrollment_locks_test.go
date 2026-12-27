@@ -309,8 +309,8 @@ func (f *fixture) setAllocationEnabled(allocation uint, enabled bool) {
 	}
 }
 
-// lmsAssignment is the resident's assignment to the course on platform 1.
-func (f *fixture) lmsAssignment(user uint, course string) models.CourseAssignment {
+// platformAssignment is the resident's assignment to the course on platform 1.
+func (f *fixture) platformAssignment(user uint, course string) models.CourseAssignment {
 	f.t.Helper()
 	var a models.CourseAssignment
 	if err := f.db.Where("provider_id=1 AND facility_id=1 AND user_id=? AND course_id=?", user, course).Take(&a).Error; err != nil {
@@ -336,7 +336,7 @@ func TestEnrollmentRefusedDuringThePlatformCallIsClosed(t *testing.T) {
 	if code != http.StatusBadRequest || msg != "Seats must be allocated for this platform and facility. The platform enrolled the resident before this changed; that enrollment is recorded and queued to be closed." {
 		t.Fatalf("got %d %q", code, msg)
 	}
-	a := f.lmsAssignment(101, "5")
+	a := f.platformAssignment(101, "5")
 	if a.Desired != "inactive" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
 		t.Fatalf("%+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
@@ -344,14 +344,14 @@ func TestEnrollmentRefusedDuringThePlatformCallIsClosed(t *testing.T) {
 		t.Fatal("no suspension queued for the resident")
 	}
 	f.worker().ProcessOne(context.Background())
-	if a = f.lmsAssignment(101, "5"); a.Observed != "inactive" || f.remote.state(a.EnrollmentID) != "inactive" {
+	if a = f.platformAssignment(101, "5"); a.Observed != "inactive" || f.remote.state(a.EnrollmentID) != "inactive" {
 		t.Fatalf("not closed: %+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
 	f.setAllocationEnabled(allocation, true)
 	if code, msg, _ := f.enroll(101, "5"); code != http.StatusOK {
 		t.Fatal(code, msg)
 	}
-	if a = f.lmsAssignment(101, "5"); a.Desired != "active" || f.remote.state(a.EnrollmentID) != "active" {
+	if a = f.platformAssignment(101, "5"); a.Desired != "active" || f.remote.state(a.EnrollmentID) != "active" {
 		t.Fatalf("not enrolled again: %+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
 }
@@ -380,7 +380,7 @@ func TestEnrollmentUnderAStaleRestrictionRoleIsClosed(t *testing.T) {
 	if role := f.remote.lastEnroll.Options[RestrictionReferenceOption]; role != "student-restricted" {
 		t.Fatalf("enrolled under %q", role)
 	}
-	a := f.lmsAssignment(101, "5")
+	a := f.platformAssignment(101, "5")
 	if a.Desired != "inactive" || f.count("platform_course_operations", "action='suspend' AND user_id=101 AND status='pending'") != 1 {
 		t.Fatalf("not queued to close: %+v", a)
 	}
@@ -422,7 +422,7 @@ func TestDismissedSuspensionOfAStaleRoleEnrollmentMovesIt(t *testing.T) {
 		t.Fatalf("%+v", op)
 	}
 	f.ok(warden, "POST", "/api/platform-provider/providers/1/operations/"+itoa(op.ID)+"/dismiss", nil)
-	a := f.lmsAssignment(101, "5")
+	a := f.platformAssignment(101, "5")
 	if a.Desired != "active" || a.Observed != "active" {
 		t.Fatalf("%+v", a)
 	}
@@ -436,7 +436,7 @@ func TestDismissedSuspensionOfAStaleRoleEnrollmentMovesIt(t *testing.T) {
 	}
 	f.remote.failChange = false
 	f.drain()
-	a = f.lmsAssignment(101, "5")
+	a = f.platformAssignment(101, "5")
 	if a.Desired != "active" || a.Observed != "active" || f.remote.roles[a.EnrollmentID] != "student-restricted-2" {
 		t.Fatalf("not moved: %+v role=%q", a, f.remote.roles[a.EnrollmentID])
 	}
@@ -471,7 +471,7 @@ func TestResumeSupersededDuringThePlatformCallIsClosed(t *testing.T) {
 	if err := f.db.Where("action='resume'").Take(&resume).Error; err != nil {
 		t.Fatal(err)
 	}
-	a := f.lmsAssignment(101, "5")
+	a := f.platformAssignment(101, "5")
 	if resume.Status != "cancelled" || a.Desired != "inactive" || a.Observed != "active" || f.remote.state(a.EnrollmentID) != "active" {
 		t.Fatalf("resume %+v, assignment %+v remote=%q", resume, a, f.remote.state(a.EnrollmentID))
 	}
@@ -479,7 +479,7 @@ func TestResumeSupersededDuringThePlatformCallIsClosed(t *testing.T) {
 		t.Fatal("no suspension queued for the resident")
 	}
 	w.ProcessOne(context.Background())
-	if a = f.lmsAssignment(101, "5"); a.Observed != "inactive" || f.remote.state(a.EnrollmentID) != "inactive" {
+	if a = f.platformAssignment(101, "5"); a.Observed != "inactive" || f.remote.state(a.EnrollmentID) != "inactive" {
 		t.Fatalf("not closed: %+v remote=%q", a, f.remote.state(a.EnrollmentID))
 	}
 }

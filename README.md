@@ -43,7 +43,7 @@ Laid out like Programs and Open Content:
 To add a platform, implement `providers.Connector` (embed
 `providers.Unimplemented` and add the optional interfaces it supports),
 register it in `internal/providers/registry/registry.go` and give it a
-profile in core's `frontend/src/lms/providers`. `CONNECTORS.md` lists the
+profile in core's `frontend/src/features/platform-provider/providers`. `CONNECTORS.md` lists the
 interfaces.
 
 ## Run it locally
@@ -82,7 +82,7 @@ Settings, all from the environment:
 - **Requests:** core checks the browser session, CSRF and the Learning
   Platforms feature, then forwards `/api/platform-provider/*` with
   `PLATFORM_PROVIDER_TOKEN` and the caller's claims in `X-Identity-Claims`
-  (`backend/src/handlers/platpro_proxy.go` in core). This service refuses
+  (`backend/src/handlers/platform_provider_proxy.go` in core). This service refuses
   anything without the token, then checks each route's role: system admins
   for Platform Setup, any admin for Resident Enrollment, residents for My
   Learning, launch and progress.
