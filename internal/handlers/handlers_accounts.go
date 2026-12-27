@@ -3,7 +3,6 @@ package handlers
 import (
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
@@ -99,7 +98,7 @@ func (s *server) reviewedAccount(r *http.Request) (models.Platform, uint, *ident
 	if e != nil {
 		return p, f, claims, "", e
 	}
-	if !slices.ContainsFunc(rv.Accounts, func(a unmatchedAccount) bool { return a.ID == account }) {
+	if !rv.has(account) {
 		return p, f, claims, "", fail(msgAccountNotReviewed)
 	}
 	return p, f, claims, account, nil
@@ -127,7 +126,7 @@ func (s *server) handleLinkAccount(w http.ResponseWriter, r *http.Request) error
 	if !decode(w, r, 1024, &in) || in.UserID == 0 {
 		return fail("Choose a resident")
 	}
-	if !slices.ContainsFunc(rv.Accounts, func(a unmatchedAccount) bool { return a.ID == account }) {
+	if !rv.has(account) {
 		linked, e := rules.LinkedTo(r.Context(), s.store, p.ID, f, account, in.UserID)
 		if e != nil {
 			return e
@@ -138,19 +137,12 @@ func (s *server) handleLinkAccount(w http.ResponseWriter, r *http.Request) error
 		writeData(w, http.StatusOK, map[string]string{"status": "linked"})
 		return nil
 	}
-	c, e := s.connector(p, providers.OpListCourses)
-	if e != nil {
-		return e
-	}
+	c, options := rv.connector, rv.options
 	linker, ok := c.(providers.AccountLinker)
 	if !ok {
 		return fail("This platform's accounts can't be linked by hand. A resident's account is linked when they first sign in to the platform.")
 	}
 	ctx := r.Context()
-	options, e := s.facilityOptions(ctx, p, c, f)
-	if e != nil {
-		return e
-	}
 	e = s.store.WithResidentLock(ctx, p.ID, in.UserID, func() error {
 		acct, e := linker.CheckLinkableAccount(ctx, account)
 		if errors.Is(e, providers.ErrStaffEnrollment) {

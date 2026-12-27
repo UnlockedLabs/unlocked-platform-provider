@@ -160,6 +160,7 @@ func (s *server) reviewAccess(r *http.Request) (models.Platform, uint, *identity
 		return p, f, claims, review{}, providerFailed(providers.OpListCourses, e, "Course inventory could not be verified")
 	}
 	rv, e := s.buildReview(r.Context(), p, c, f, courses, options)
+	rv.connector, rv.options = c, options
 	return p, f, claims, rv, e
 }
 

@@ -53,6 +53,15 @@ type review struct {
 	Affected    int                               `json:"affected"`
 	Unresolved  int                               `json:"unresolved"`
 	Elsewhere   int                               `json:"unresolved_elsewhere"`
+
+	// The connector and options it was read with, for a change that follows.
+	connector providers.Connector
+	options   providers.ProviderOptions
+}
+
+// has reports whether account is one of the review's unmatched accounts.
+func (rv review) has(account string) bool {
+	return slices.ContainsFunc(rv.Accounts, func(a unmatchedAccount) bool { return a.ID == account })
 }
 
 // buildReview must be given the facility's connector options
