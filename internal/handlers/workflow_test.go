@@ -943,6 +943,15 @@ func TestInstitutionView(t *testing.T) {
 	if len(access.Assignments) != 1 || access.Assignments[0]["resident_name"] != "Resident One" || access.Assignments[0]["course_id"] != "5" || access.Assignments[0]["user_id"] != float64(101) || len(access.Policies) != 1 {
 		t.Fatalf("%+v", access)
 	}
+	// The used-up seat gives no access; an active one does.
+	if access.Assignments[0]["has_seat"] != false {
+		t.Fatalf("consumed seat shown as held: %+v", access.Assignments[0])
+	}
+	coreExec(t, f.owner, "UPDATE provider.platform_seat_assignments SET status='active' WHERE user_id=101")
+	_ = json.Unmarshal(f.ok(warden, "GET", "/api/platform-provider/providers/1/access", nil), &access)
+	if access.Assignments[0]["has_seat"] != true {
+		t.Fatalf("active seat not shown: %+v", access.Assignments[0])
+	}
 }
 
 func TestInternalErrorsAreNotEchoed(t *testing.T) {

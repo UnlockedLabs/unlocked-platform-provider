@@ -187,11 +187,12 @@ type CourseAssignment struct {
 
 func (CourseAssignment) TableName() string { return "platform_course_assignments" }
 
-// CourseAssignmentView is an assignment with the resident's name, for the
-// course access page.
+// CourseAssignmentView is an assignment with the resident's name and
+// whether they hold an active seat, for the course access page.
 type CourseAssignmentView struct {
 	CourseAssignmentFields
 	ResidentName string `json:"resident_name"`
+	HasSeat      bool   `json:"has_seat"`
 }
 
 // CourseAssignmentFields is CourseAssignment's columns: gorm fills an

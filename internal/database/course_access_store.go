@@ -49,7 +49,10 @@ func (db *DB) GetCourseAccess(ctx context.Context, provider, facility uint) (Cou
 		return out, newGetRecordsDBError(err, "course settings")
 	}
 	out.Enabled = setting.Enabled
-	if err := tx.Table("platform_course_assignments a").Select("a.*,u.name_first || ' ' || u.name_last AS resident_name").Joins("JOIN users u ON u.id=a.user_id").Where("a.provider_id=? AND a.facility_id=?", provider, facility).Scan(&out.Assignments).Error; err != nil {
+	// A resident linked to a platform account has no seat until enrolled.
+	hasSeat := "EXISTS(SELECT 1 FROM platform_seat_assignments s JOIN platform_allocations al ON al.id=s.allocation_id " +
+		"WHERE al.provider_id=a.provider_id AND al.facility_id=a.facility_id AND s.user_id=a.user_id AND s.status='active') AS has_seat"
+	if err := tx.Table("platform_course_assignments a").Select("a.*,u.name_first || ' ' || u.name_last AS resident_name,"+hasSeat).Joins("JOIN users u ON u.id=a.user_id").Where("a.provider_id=? AND a.facility_id=?", provider, facility).Scan(&out.Assignments).Error; err != nil {
 		return out, newGetRecordsDBError(err, "course assignments")
 	}
 	return out, nil
