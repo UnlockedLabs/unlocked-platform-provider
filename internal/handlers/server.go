@@ -253,8 +253,8 @@ func pageOr(err error, msg string) error {
 
 // pageMessage is err's message for the page and its status, when err is one
 // for the page: a userError, a missing record, a platform refusal worded by
-// providerMessages, or a DBError for the caller's mistake, such as a row that isn't there,
-// worded by dbMessage.
+// providerMessages, or a DBError for the caller's mistake, such as a row
+// that isn't there, worded by dbMessage.
 func pageMessage(err error) (string, int, bool) {
 	var ue userError
 	if errors.As(err, &ue) {
