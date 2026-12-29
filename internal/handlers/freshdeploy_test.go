@@ -45,15 +45,16 @@ func TestFreshDeploymentReadsReturnEmptyLists(t *testing.T) {
 	for _, c := range []struct {
 		who  *identity.Claims
 		path string
+		code int
 	}{
-		{central, "/api/platform-provider/platforms/1"},
-		{central, "/api/platform-provider/allocations/1/resident-policy"},
-		{staff, "/api/platform-provider/providers/1/access"},
-		{residentOne, "/api/platform-provider/providers/1/courses/1/progress"},
-		{residentOne, "/api/platform-provider/providers/1/courses/1/launch"},
+		{central, "/api/platform-provider/platforms/1", http.StatusNotFound},
+		{central, "/api/platform-provider/allocations/1/resident-policy", http.StatusBadRequest},
+		{staff, "/api/platform-provider/providers/1/access", http.StatusBadRequest},
+		{residentOne, "/api/platform-provider/providers/1/courses/1/progress", http.StatusBadRequest},
+		{residentOne, "/api/platform-provider/providers/1/courses/1/launch", http.StatusBadRequest},
 	} {
 		code, msg, _ := f.call(c.who, "GET", c.path, nil)
-		if code != http.StatusBadRequest || msg == "" {
+		if code != c.code || msg == "" {
 			t.Errorf("%s: %d %q", c.path, code, msg)
 		}
 	}

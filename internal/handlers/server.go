@@ -230,6 +230,12 @@ func (e userError) Error() string { return string(e) }
 
 func fail(msg string) error { return userError(msg) }
 
+// missing is a message for a record the request's path names that isn't
+// there; it is answered as a 404.
+type missing string
+
+func (e missing) Error() string { return string(e) }
+
 // confirmFirst is a warning the person must confirm before the request is
 // sent again with their confirmation; it is answered as a 409.
 type confirmFirst string
@@ -246,8 +252,8 @@ func pageOr(err error, msg string) error {
 }
 
 // pageMessage is err's message for the page and its status, when err is one
-// for the page: a userError, a platform refusal worded by providerMessages,
-// or a DBError for the caller's mistake, such as a row that isn't there,
+// for the page: a userError, a missing record, a platform refusal worded by
+// providerMessages, or a DBError for the caller's mistake, such as a row that isn't there,
 // worded by dbMessage.
 func pageMessage(err error) (string, int, bool) {
 	var ue userError
@@ -257,6 +263,10 @@ func pageMessage(err error) (string, int, bool) {
 	var cf confirmFirst
 	if errors.As(err, &cf) {
 		return string(cf), http.StatusConflict, true
+	}
+	var m missing
+	if errors.As(err, &m) {
+		return string(m), http.StatusNotFound, true
 	}
 	for refusal, msg := range providerMessages {
 		if errors.Is(err, refusal) {

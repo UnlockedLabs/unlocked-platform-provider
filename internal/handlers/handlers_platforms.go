@@ -291,7 +291,7 @@ func (s *server) platformByPath(r *http.Request) (models.Platform, error) {
 		return models.Platform{}, err
 	}
 	if !found {
-		return models.Platform{}, fail("Platform not found")
+		return models.Platform{}, missing("Platform not found")
 	}
 	return p, nil
 }

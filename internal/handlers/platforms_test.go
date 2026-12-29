@@ -90,7 +90,9 @@ func TestPlatformSetup(t *testing.T) {
 	if code, _, _ := f.call(central, "DELETE", "/api/platform-provider/platforms/"+itoa(created.ID), nil); code != http.StatusNoContent {
 		t.Fatal(code)
 	}
-	f.refused(central, "GET", "/api/platform-provider/platforms/"+itoa(created.ID), nil, "Platform not found")
+	if code, msg, _ := f.call(central, "GET", "/api/platform-provider/platforms/"+itoa(created.ID), nil); code != http.StatusNotFound || msg != "Platform not found" {
+		t.Fatalf("deleted platform: got %d %q, want 404", code, msg)
+	}
 	var deleted int
 	_ = f.owner.QueryRow("SELECT count(*) FROM provider.provider_platforms WHERE id=$1 AND deleted_at IS NOT NULL", created.ID).Scan(&deleted)
 	if deleted != 1 {
