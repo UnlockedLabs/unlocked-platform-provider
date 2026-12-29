@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/UnlockedLabs/unlocked-platform-provider/internal/models"
 )
@@ -156,5 +157,52 @@ func TestMovedResidentKeepsTheNewFacilitysEnrollment(t *testing.T) {
 	}
 	if f.remote.state(old.EnrollmentID) != "active" {
 		t.Fatal("suspended the enrollment the new facility wants active")
+	}
+}
+
+// TestDeletedResidentLinkWaitsForQueuedWork checks the link removal waits
+// for a change holding the resident's facility lock, and keeps the link
+// when that change queued an operation for them.
+func TestDeletedResidentLinkWaitsForQueuedWork(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe("non_reusable", 3)
+	f.approve("5")
+	f.enroll(101, "5")
+	// Access already ended, so only the link is left to remove.
+	coreExec(t, f.owner, "UPDATE provider.platform_seat_assignments SET status='consumed' WHERE user_id=101")
+	coreExec(t, f.owner, "UPDATE public.users SET deleted_at=now() WHERE id=101")
+
+	tx, err := f.owner.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('platform-access/1/1',0))"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`INSERT INTO provider.platform_course_operations(operation_key,provider_id,facility_id,course_id,user_id,action,revision,actor_id)
+		VALUES ('suspend/test/101',1,1,'5',101,'suspend',1,8)`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		NewWorker(f.cfg).EndDepartedAccess(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("the link removal didn't wait for the facility lock")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the link removal never finished")
+	}
+	if f.count("provider_user_mappings", "user_id=101 AND deleted_at IS NULL") != 1 {
+		t.Fatal("link removed while an operation was queued for the resident")
 	}
 }

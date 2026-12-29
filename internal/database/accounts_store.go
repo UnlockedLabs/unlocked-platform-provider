@@ -216,6 +216,20 @@ func (q *Queries) CountUnfinishedOperations(provider, user uint) (int64, error) 
 	return n, nil
 }
 
+// ResidentWorkFacilities lists the facilities where the resident has course
+// assignments, seats or course operations on the platform.
+func (q *Queries) ResidentWorkFacilities(provider, user uint) ([]uint, error) {
+	var ids []uint
+	err := q.tx.Raw(`SELECT facility_id FROM platform_course_assignments WHERE provider_id=? AND user_id=?
+		UNION SELECT a.facility_id FROM platform_seat_assignments s JOIN platform_allocations a ON a.id=s.allocation_id WHERE a.provider_id=? AND s.user_id=?
+		UNION SELECT facility_id FROM platform_course_operations WHERE provider_id=? AND user_id=?
+		ORDER BY 1`, provider, user, provider, user, provider, user).Scan(&ids).Error
+	if err != nil {
+		return nil, newGetRecordsDBError(err, "resident's facilities")
+	}
+	return ids, nil
+}
+
 // DeleteLink removes the account link id.
 func (q *Queries) DeleteLink(id uint) error {
 	if err := q.tx.Delete(&models.UserMapping{}, id).Error; err != nil {

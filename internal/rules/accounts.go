@@ -259,30 +259,48 @@ func LinkSignedInAccount(ctx context.Context, db *database.DB, facility uint, m 
 // RemoveDeletedResidentsLinks removes the account links of residents core
 // has deleted once nothing is left to undo for them at the platform: no
 // seat still holding access and no course operation unfinished. It returns
-// how many it removed.
+// how many it removed. Each is checked and removed holding the locks of the
+// facilities where the resident has work, which queuing more takes.
 func RemoveDeletedResidentsLinks(ctx context.Context, db *database.DB) (int64, error) {
-	q := db.Read(ctx)
-	links, err := q.DeletedResidentsLinks()
+	links, err := db.Read(ctx).DeletedResidentsLinks()
 	if err != nil {
 		return 0, err
 	}
 	var removed int64
 	for _, m := range links {
-		seats, err := q.CountOpenSeats(m.ProviderPlatformID, m.UserID)
+		provider, user := m.ProviderPlatformID, m.UserID
+		locked, err := db.Read(ctx).ResidentWorkFacilities(provider, user)
 		if err != nil {
 			return removed, err
 		}
-		ops, err := q.CountUnfinishedOperations(m.ProviderPlatformID, m.UserID)
+		gone := false
+		err = db.InScopes(ctx, provider, locked, func(q *database.Queries) error {
+			// Work at a facility not locked is left for the next sweep.
+			now, err := q.ResidentWorkFacilities(provider, user)
+			if err != nil || !isSubset(now, locked) {
+				return err
+			}
+			seats, err := q.CountOpenSeats(provider, user)
+			if err != nil || seats > 0 {
+				return err
+			}
+			ops, err := q.CountUnfinishedOperations(provider, user)
+			if err != nil || ops > 0 {
+				return err
+			}
+			gone = true
+			return q.DeleteLink(m.ID)
+		})
 		if err != nil {
 			return removed, err
 		}
-		if seats > 0 || ops > 0 {
-			continue
+		if gone {
+			removed++
 		}
-		if err := q.DeleteLink(m.ID); err != nil {
-			return removed, err
-		}
-		removed++
 	}
 	return removed, nil
+}
+
+func isSubset(a, b []uint) bool {
+	return !slices.ContainsFunc(a, func(x uint) bool { return !slices.Contains(b, x) })
 }
