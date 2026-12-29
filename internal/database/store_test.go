@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -113,5 +114,51 @@ func TestLockWaitIsLimited(t *testing.T) {
 	cancel()
 	if err := db.WithResidentLock(canceled, 1, 9, func() error { return nil }); errors.Is(err, ErrLockBusy) || err == nil {
 		t.Fatalf("a canceled request got %v, want its own context error", err)
+	}
+}
+
+// TestInScopesTakeLocksInOrder checks a caller takes its facilities' locks
+// lowest first: waiting for facility 1, it holds none of the others, so a
+// caller holding 1 and wanting 2 isn't waiting on it.
+func TestInScopesTakeLocksInOrder(t *testing.T) {
+	db, locks := lockTestDB(t)
+	ctx := context.Background()
+	const provider = 9301
+	scope := func(f int) string { return fmt.Sprintf("platform-access/%d/%d", provider, f) }
+	holder, err := locks.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback() }()
+	if _, err := holder.Exec("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", scope(1)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- db.InScopes(ctx, provider, []uint{2, 1, 2}, func(*Queries) error { return nil })
+	}()
+	time.Sleep(300 * time.Millisecond)
+	var free bool
+	if err := holder.QueryRow("SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", scope(2)).Scan(&free); err != nil {
+		t.Fatal(err)
+	}
+	if !free {
+		t.Fatal("facility 2 was locked before facility 1")
+	}
+	select {
+	case <-done:
+		t.Fatal("the caller didn't wait for facility 1")
+	default:
+	}
+	if err := holder.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the caller never finished")
 	}
 }

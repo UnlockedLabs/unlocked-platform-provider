@@ -60,9 +60,20 @@ func UnmarkNotResident(ctx context.Context, db *database.DB, provider, facility 
 // for the account they had: reactivating one would give the course back to
 // that account, so enrolling them again starts a new enrollment for the
 // account they have now.
+//
+// Keeping one link of a shared account changes the other residents' too, so
+// their facilities are locked with this one, all at once in order.
 func LinkUnmatchedAccount(ctx context.Context, db *database.DB, facility uint, m *models.UserMapping, enrollments map[string][]ReviewedEnrollment) error {
 	provider := m.ProviderPlatformID
-	return db.InScope(ctx, provider, facility, func(q *database.Queries) error {
+	before, err := db.Read(ctx).AccountMappings(provider, m.ExternalUserID)
+	if err != nil {
+		return err
+	}
+	facilities := []uint{facility}
+	for _, r := range before {
+		facilities = append(facilities, r.FacilityID)
+	}
+	return db.InScopes(ctx, provider, facilities, func(q *database.Queries) error {
 		if _, found, err := q.ActiveResident(m.UserID, facility); err != nil {
 			return err
 		} else if !found {
@@ -81,8 +92,9 @@ func LinkUnmatchedAccount(ctx context.Context, db *database.DB, facility uint, m
 			if !slices.ContainsFunc(linked, func(r models.ResidentMapping) bool { return r.UserID == m.UserID }) {
 				return database.Refuse(database.ErrAccountNotCandidate)
 			}
-			if err := lockLinkedFacilities(q, provider, facility, m.ExternalUserID, linked); err != nil {
-				return err
+			// Only the facilities read before are locked.
+			if !sameLinks(linked, before) {
+				return database.Refuse(database.ErrAccountLinksChanged)
 			}
 			busy, err := q.CountOtherLinksInUse(provider, m.ExternalUserID, m.UserID)
 			if err != nil {
@@ -132,37 +144,13 @@ func LinkedTo(ctx context.Context, db *database.DB, provider, facility uint, acc
 	return len(linked) == 1 && linked[0].UserID == user, err
 }
 
-// lockLinkedFacilities takes the locks of the other facilities whose
-// residents share the account, since keeping one link changes theirs too,
-// then checks the links are still the ones read before.
-func lockLinkedFacilities(q *database.Queries, provider, facility uint, account string, linked []models.ResidentMapping) error {
-	var others []uint
-	for _, r := range linked {
-		if r.FacilityID != 0 && r.FacilityID != facility && !slices.Contains(others, r.FacilityID) {
-			others = append(others, r.FacilityID)
-		}
-	}
-	if len(others) == 0 {
-		return nil
-	}
-	slices.Sort(others)
-	for _, f := range others {
-		if err := q.LockScope(provider, f); err != nil {
-			return err
-		}
-	}
-	now, err := q.AccountMappings(provider, account)
-	if err != nil {
-		return err
-	}
-	same := func(a, b models.ResidentMapping) int { return cmp.Compare(a.UserID, b.UserID) }
-	slices.SortFunc(now, same)
-	before := slices.Clone(linked)
-	slices.SortFunc(before, same)
-	if !slices.Equal(now, before) {
-		return database.Refuse(database.ErrAccountLinksChanged)
-	}
-	return nil
+// sameLinks reports whether a and b link the same residents.
+func sameLinks(a, b []models.ResidentMapping) bool {
+	byUser := func(x, y models.ResidentMapping) int { return cmp.Compare(x.UserID, y.UserID) }
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.SortFunc(a, byUser)
+	slices.SortFunc(b, byUser)
+	return slices.Equal(a, b)
 }
 
 // SignInAccount is the resident's account at the platform, for signing them

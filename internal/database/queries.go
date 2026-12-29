@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/providerplatforms"
@@ -26,6 +27,22 @@ func (db *DB) InScope(ctx context.Context, provider, facility uint, fn func(q *Q
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockScope(tx, provider, facility); err != nil {
 			return err
+		}
+		return fn(&Queries{tx: tx})
+	})
+}
+
+// InScopes is InScope for several facilities. Their locks are taken in
+// facility order, so two callers sharing facilities can't wait on each
+// other. Facility 0 is left out.
+func (db *DB) InScopes(ctx context.Context, provider uint, facilities []uint, fn func(q *Queries) error) error {
+	ids := slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(facilities), func(f uint) bool { return f == 0 })))
+	ids = slices.Compact(ids)
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, f := range ids {
+			if err := lockScope(tx, provider, f); err != nil {
+				return err
+			}
 		}
 		return fn(&Queries{tx: tx})
 	})
@@ -70,7 +87,8 @@ func (q *Queries) LockAccount(provider uint, account string) error {
 	return q.tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("platform-account/%d/%s", provider, key(account))).Error
 }
 
-// LockScope takes the lock InScope takes, inside InSubscriptions.
+// LockScope takes the lock InScope takes, for InSubscriptions to lock each
+// allocation's facility in facility order.
 func (q *Queries) LockScope(provider, facility uint) error {
 	return lockScope(q.tx, provider, facility)
 }
